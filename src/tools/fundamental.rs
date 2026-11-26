@@ -92,7 +92,10 @@ pub async fn financial_report(
         return crate::tools::tool_json(&result);
     }
     let client = mctx.create_http_client();
-    let kind = p.kind.unwrap_or_else(|| "ALL".to_string());
+    // The upstream only knows IS/BS/CF/ALL and answers any other value
+    // (including lowercase "cf") with an empty list the model reads as "no
+    // data". Normalise the case and reject the rest, as financial_statement does.
+    let kind = normalize_report_kind(p.kind.as_deref())?;
     let mut params: Vec<(&str, &str)> =
         vec![("symbol", p.symbol.as_str()), ("kind", kind.as_str())];
     let report_type = p.report_type.unwrap_or_default();
@@ -793,6 +796,20 @@ pub struct InstitutionRatingIndustryRankParam {
     pub page: Option<u32>,
     /// Page size (default: 20)
     pub size: Option<u32>,
+}
+
+/// Uppercases and validates the `kind` of the financial-reports endpoint
+/// (IS / BS / CF / ALL); absent means ALL.
+fn normalize_report_kind(kind: Option<&str>) -> Result<String, McpError> {
+    let kind = kind.map(|k| k.trim().to_uppercase()).unwrap_or_default();
+    match kind.as_str() {
+        "" => Ok("ALL".to_string()),
+        "IS" | "BS" | "CF" | "ALL" => Ok(kind),
+        other => Err(McpError::invalid_params(
+            format!("invalid kind `{other}`: expected IS, BS, CF or ALL"),
+            None,
+        )),
+    }
 }
 
 /// Get financial statements (income statement, balance sheet, or cash flow).
@@ -1797,5 +1814,24 @@ mod tests {
         assert_eq!(text, "null");
         // An empty-but-successful response is not a failure.
         assert!(warning.is_none());
+    }
+}
+
+#[cfg(test)]
+mod report_kind_tests {
+    use super::normalize_report_kind;
+
+    #[test]
+    fn uppercases_and_defaults() {
+        assert_eq!(normalize_report_kind(Some("cf")).unwrap(), "CF");
+        assert_eq!(normalize_report_kind(Some(" is ")).unwrap(), "IS");
+        assert_eq!(normalize_report_kind(None).unwrap(), "ALL");
+        assert_eq!(normalize_report_kind(Some("")).unwrap(), "ALL");
+    }
+
+    #[test]
+    fn rejects_unknown() {
+        assert!(normalize_report_kind(Some("___")).is_err());
+        assert!(normalize_report_kind(Some("cash")).is_err());
     }
 }
