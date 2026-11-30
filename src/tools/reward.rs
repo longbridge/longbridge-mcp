@@ -1,40 +1,25 @@
 //! Reward-center read tools: the user's activity reward records, coupon
 //! cards, and the orders a coupon was applied to.
+//!
+//! `reward_records` and `coupon_orders` read through the SDK's typed
+//! `AssetContext`. `coupons` stays on the raw gateway path: it passes every
+//! card field through (minus app styling), including ones the SDK's `Coupon`
+//! does not model (e.g. `fund_interest`).
 
+use longbridge::asset::{
+    CouponOrder, CouponOrderType, GetRewardRecordsOptions, RewardDetailKind, RewardRecord,
+    RewardType,
+};
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 use rmcp::schemars::JsonSchema;
 use rmcp::serde::Deserialize;
 use serde_json::{Value, json};
+use time::OffsetDateTime;
 
 use crate::serialize::{convert_unix_paths, drop_keys, strip_empty_strings, strip_nulls};
-use crate::tools::support::http_client::{
-    http_get_value, http_get_value_paced, value_result_hong_kong,
-};
-
-/// Fields kept from each reward sub-object (`card` / `cash` / `prize`). This is
-/// an allowlist: prize rewards also carry redemption secrets (`coupon_secret`)
-/// and the shipping contact (`express_info`, `addresses`), which must never
-/// reach a model.
-const REWARD_FIELDS: &[&str] = &[
-    "record_id",
-    "activity_title",
-    "title",
-    "description",
-    "card_type",
-    "card_status",
-    "prize_type",
-    "amount",
-    "currency",
-    "status",
-    "deliver_status",
-    "exit_status",
-    "send_time",
-    "start_time",
-    "end_time",
-    "effective_time",
-    "receive_deadline",
-];
+use crate::tools::support::account::{self, decimal_number, decimal_text, hk_time, sdk_call_paced};
+use crate::tools::support::http_client::{http_get_value, value_result_hong_kong};
 
 /// Reward-center `status` codes (from the app's reward page).
 const REWARD_STATUS: &[(i64, &str)] = &[
@@ -105,15 +90,6 @@ fn code_name(value: Option<&Value>, names: &[(i64, &'static str)]) -> Option<&'s
         .find_map(|(c, name)| (*c == code).then_some(*name))
 }
 
-/// Reward fields that are unix seconds.
-const REWARD_TIME_KEYS: &[&str] = &[
-    "send_time",
-    "start_time",
-    "end_time",
-    "effective_time",
-    "receive_deadline",
-];
-
 /// Coupon-card fields that only style the app's card list.
 const CARD_UI_KEYS: &[&str] = &[
     "cover",
@@ -152,19 +128,6 @@ const CARD_ZERO_UNSET: &[&str] = &[
     "commission_expired_time",
     "current_end_time",
     "settled_store_id",
-];
-
-/// Fields kept from a coupon's related order (allowlist).
-const ORDER_FIELDS: &[&str] = &[
-    "order_id",
-    "state",
-    "state_val",
-    "executed_price",
-    "executed_quantity",
-    "currency",
-    "settlement_currency",
-    "rebate",
-    "rebate_dt",
 ];
 
 /// Remove `"0"` / `0` placeholders under `keys` at any depth.
@@ -293,74 +256,80 @@ fn page_params(page: Option<u32>, size: Option<u32>) -> (String, String) {
     )
 }
 
-/// Flatten one reward-list item into `{kind, reward_type, …allowlisted fields}`.
-fn shape_reward(item: &Value) -> Option<Value> {
-    // Upstream sends the unused detail objects as null (`"cash": null,
-    // "card": {...}`), so take the first one that is an object.
-    let found = ["cash", "card", "prize"].iter().find_map(|kind| {
-        item.get(*kind)
-            .filter(|detail| detail.is_object())
-            .map(|detail| (*kind, detail))
+/// Flatten one reward record into `{reward_type, reward_type_label, …the
+/// fields of its detail object}`. The SDK reads the first of the `cash` /
+/// `card` / `prize` detail objects (upstream sends the unused ones as null)
+/// and models only the allowlisted fields: prize rewards also carry
+/// redemption secrets (`coupon_secret`) and the shipping contact
+/// (`express_info`, `addresses`), which must never reach a model.
+fn shape_reward(record: &RewardRecord) -> Option<Value> {
+    let has_detail = record.detail_kind != RewardDetailKind::None;
+    // A record with neither a known detail object nor a type has nothing to
+    // show. One without a detail object (e.g. task coins) keeps its type, so
+    // it is not silently lost.
+    if !has_detail && record.reward_type_raw.is_none() {
+        return None;
+    }
+    // Name the type after upstream's code; without a known code, after the
+    // detail object, in the same words as the `kind` filter.
+    let type_label =
+        account::code_name(record.reward_type_raw, REWARD_TYPES).or(match record.detail_kind {
+            RewardDetailKind::Cash => Some("cash"),
+            RewardDetailKind::Card => Some("coupon"),
+            RewardDetailKind::Prize => Some("gift"),
+            RewardDetailKind::None => None,
+        });
+    let mut row = json!({
+        "reward_type": account::code(record.reward_type_raw),
+        "reward_type_label": type_label,
     });
-    let mut row = serde_json::Map::new();
-    if let Some(reward_type) = item.get("reward_type") {
-        row.insert("reward_type".into(), reward_type.clone());
-        if let Some(name) = code_name(Some(reward_type), REWARD_TYPES) {
-            row.insert("reward_type_label".into(), Value::String(name.to_string()));
+    if has_detail && let Some(obj) = row.as_object_mut() {
+        // Delivery states follow an issued (12) prize; elsewhere a 0 means
+        // nothing.
+        let issued_prize =
+            record.detail_kind == RewardDetailKind::Prize && record.status_raw == Some(12);
+        let detail = json!({
+            "record_id": record.record_id,
+            "activity_title": record.activity_title,
+            "title": record.title,
+            "description": record.description,
+            "card_type": record.card_type,
+            "card_status": account::code(record.card_status_raw),
+            "prize_type": record.prize_type,
+            "prize_type_label": account::code_name(record.prize_type, PRIZE_TYPES),
+            // A JSON number upstream (a double), unlike the account amounts.
+            "amount": decimal_number(record.amount),
+            "currency": record.currency,
+            "status": account::code(record.status_raw),
+            "status_label": account::code_name(record.status_raw, REWARD_STATUS),
+            "deliver_status": account::code(record.deliver_status_raw),
+            "deliver_status_label": if issued_prize {
+                account::code_name(record.deliver_status_raw, DELIVER_STATUS)
+            } else {
+                None
+            },
+            "exit_status": record.exit_status,
+            "send_time": hk_time(record.send_time),
+            "start_time": hk_time(record.start_time),
+            "end_time": hk_time(record.end_time),
+            "effective_time": hk_time(record.effective_time),
+            "receive_deadline": hk_time(record.receive_deadline),
+        });
+        if let Value::Object(detail) = detail {
+            obj.extend(detail);
         }
     }
-    match found {
-        Some((kind, detail)) => {
-            // No reward_type upstream: name the type after the detail object,
-            // in the same words as the `kind` filter.
-            if !row.contains_key("reward_type_label") {
-                let label = match kind {
-                    "card" => "coupon",
-                    "prize" => "gift",
-                    other => other,
-                };
-                row.insert("reward_type_label".into(), Value::String(label.to_string()));
-            }
-            for key in REWARD_FIELDS {
-                if let Some(v) = detail.get(*key) {
-                    row.insert((*key).to_string(), v.clone());
-                }
-            }
-        }
-        // A record without a known detail object (e.g. task coins): keep the
-        // type so the record is not silently lost.
-        None if row.contains_key("reward_type") => {}
-        None => return None,
-    }
-    if let Some(name) = code_name(row.get("status"), REWARD_STATUS) {
-        row.insert("status_label".into(), Value::String(name.to_string()));
-    }
-    if let Some(name) = code_name(row.get("prize_type"), PRIZE_TYPES) {
-        row.insert("prize_type_label".into(), Value::String(name.to_string()));
-    }
-    // Delivery states follow an issued (12) prize; elsewhere a 0 means nothing.
-    let issued_prize = found.is_some_and(|(kind, _)| kind == "prize")
-        && row.get("status").and_then(Value::as_i64) == Some(12);
-    if issued_prize && let Some(name) = code_name(row.get("deliver_status"), DELIVER_STATUS) {
-        row.insert(
-            "deliver_status_label".into(),
-            Value::String(name.to_string()),
-        );
-    }
-    let mut row = Value::Object(row);
-    convert_unix_paths(&mut row, REWARD_TIME_KEYS);
-    drop_zero_placeholders(&mut row, REWARD_TIME_KEYS);
     Some(row)
 }
 
-/// Map the `kind` parameter to the upstream `reward_type` code.
-fn reward_type_code(kind: Option<&str>) -> Result<Option<&'static str>, McpError> {
+/// Map the `kind` parameter to the reward type filter.
+fn reward_type_code(kind: Option<&str>) -> Result<Option<RewardType>, McpError> {
     match kind.map(|k| k.trim().to_ascii_lowercase()).as_deref() {
         None | Some("") | Some("all") => Ok(None),
-        Some("cash") => Ok(Some("0")),
-        Some("gift") | Some("prize") => Ok(Some("1")),
-        Some("coupon") | Some("card") => Ok(Some("2")),
-        Some("task") => Ok(Some("3")),
+        Some("cash") => Ok(Some(RewardType::Cash)),
+        Some("gift") | Some("prize") => Ok(Some(RewardType::Gift)),
+        Some("coupon") | Some("card") => Ok(Some(RewardType::Coupon)),
+        Some("task") => Ok(Some(RewardType::Task)),
         Some(other) => Err(McpError::invalid_params(
             format!("invalid kind '{other}': expected cash, gift, coupon or task"),
             None,
@@ -368,18 +337,14 @@ fn reward_type_code(kind: Option<&str>) -> Result<Option<&'static str>, McpError
     }
 }
 
-/// Whether a shaped reward's `send_time` falls inside `[start, end]`.
-/// A record without a send time is kept: it has not been issued yet.
+/// Whether a reward's send time falls inside `[start, end]`. A record
+/// without a send time is kept: it has not been issued yet.
 fn in_range(
-    row: &Value,
-    start: Option<&time::OffsetDateTime>,
-    end: Option<&time::OffsetDateTime>,
+    sent: Option<OffsetDateTime>,
+    start: Option<&OffsetDateTime>,
+    end: Option<&OffsetDateTime>,
 ) -> bool {
-    let Some(sent) = row
-        .get("send_time")
-        .and_then(Value::as_str)
-        .and_then(|t| crate::tools::support::parse::parse_rfc3339_hong_kong(t).ok())
-    else {
+    let Some(sent) = sent else {
         return true;
     };
     start.is_none_or(|s| sent >= *s) && end.is_none_or(|e| sent <= *e)
@@ -392,8 +357,7 @@ pub async fn reward_records(
 ) -> Result<CallToolResult, McpError> {
     use crate::tools::support::parse;
 
-    let client = mctx.create_http_client();
-    let channel = mctx.account_channel();
+    let ctx = mctx.create_asset_context();
     let reward_type = reward_type_code(p.kind.as_deref())?;
     let start = p
         .start
@@ -407,11 +371,14 @@ pub async fn reward_records(
         .transpose()?;
     let dated = start.is_some() || end.is_some();
     let (first_page, page_size) = if dated {
-        (1, "50".to_string())
+        (1, 50)
     } else {
-        let (page, size) = page_params(p.page, p.size);
-        (page.parse().unwrap_or(1), size)
+        (
+            p.page.unwrap_or(1).max(1),
+            p.size.unwrap_or(20).clamp(1, 50),
+        )
     };
+    let page_size_i32 = i32::try_from(page_size).unwrap_or(50);
 
     let mut rewards = Vec::new();
     let mut total = Value::Null;
@@ -420,17 +387,14 @@ pub async fn reward_records(
     let mut searched_all = true;
     let mut page = first_page;
     loop {
-        let current = page.to_string();
-        let mut params = vec![
-            ("current", current.as_str()),
-            ("page_size", page_size.as_str()),
-            ("account_channel", channel.as_str()),
-        ];
+        let mut options = GetRewardRecordsOptions::new()
+            .page(i32::try_from(page).unwrap_or(i32::MAX))
+            .page_size(page_size_i32);
         if let Some(t) = reward_type {
-            params.push(("reward_type", t));
+            options = options.reward_type(t);
         }
-        let raw = match http_get_value_paced(&client, "/v1/account/rewards", &params).await {
-            Ok(raw) => raw,
+        let resp = match sdk_call_paced(|| ctx.reward_records(options.clone())).await {
+            Ok(resp) => resp,
             // A later page failed (e.g. still rate-limited): keep what was
             // read and say the search is incomplete.
             Err(_) if dated && page > first_page => {
@@ -439,25 +403,25 @@ pub async fn reward_records(
             }
             Err(err) => return Err(err),
         };
-        total = raw.get("total").cloned().unwrap_or(Value::Null);
-        let items = raw
-            .get("list")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let fetched = items.len();
-        let rows: Vec<Value> = items.iter().filter_map(shape_reward).collect();
+        // An int64 upstream, which the gateway sends as a string.
+        total = Value::String(resp.total.to_string());
+        let fetched = resp.list.len();
         if !dated {
-            rewards = rows;
+            rewards = resp.list.iter().filter_map(shape_reward).collect();
             break;
         }
         // Newest first: once a page ends before `start`, older pages cannot match.
-        let past_start = rows
-            .last()
-            .is_some_and(|last| start.is_some() && !in_range(last, start.as_ref(), None));
+        let past_start = resp
+            .list
+            .iter()
+            .rev()
+            .find(|record| shape_reward(record).is_some())
+            .is_some_and(|last| start.is_some() && !in_range(last.send_time, start.as_ref(), None));
         rewards.extend(
-            rows.into_iter()
-                .filter(|r| in_range(r, start.as_ref(), end.as_ref())),
+            resp.list
+                .iter()
+                .filter(|record| in_range(record.send_time, start.as_ref(), end.as_ref()))
+                .filter_map(shape_reward),
         );
         if past_start || fetched < 50 {
             break;
@@ -576,37 +540,50 @@ pub async fn coupon_orders(
             None,
         ));
     }
-    let client = mctx.create_http_client();
-    let path = "/v1/account/card-orders";
-    let locked_params = [("card_id", card_id), ("order_type", "locked")];
-    let settled_params = [("card_id", card_id), ("order_type", "settled")];
+    let ctx = mctx.create_asset_context();
     // Sequential on purpose: the gateway rate-limits this route per member
     // tightly, and two concurrent calls draw 429s.
-    let locked = http_get_value_paced(&client, path, &locked_params).await?;
-    let settled = http_get_value_paced(&client, path, &settled_params).await?;
-    let orders = |v: Value| -> Vec<Value> {
-        let mut orders = match v.get("orders") {
-            Some(Value::Array(orders)) => orders.clone(),
-            _ => Vec::new(),
-        };
-        for order in orders.iter_mut().filter_map(Value::as_object_mut) {
-            order.retain(|k, _| ORDER_FIELDS.contains(&k.as_str()));
-        }
-        orders
-    };
+    let locked = sdk_call_paced(|| ctx.coupon_orders(card_id, CouponOrderType::Locked)).await?;
+    let settled = sdk_call_paced(|| ctx.coupon_orders(card_id, CouponOrderType::Settled)).await?;
     let mut value = json!({
         "card_id": card_id,
-        "locked": orders(locked),
-        "settled": orders(settled),
+        "locked": locked.iter().map(shape_coupon_order).collect::<Vec<_>>(),
+        "settled": settled.iter().map(shape_coupon_order).collect::<Vec<_>>(),
     });
     strip_empty_strings(&mut value);
     strip_nulls(&mut value);
     value_result_hong_kong(value)
 }
 
+/// One order a coupon was applied to; the decimals as the text upstream
+/// sends.
+fn shape_coupon_order(order: &CouponOrder) -> Value {
+    json!({
+        "order_id": order.order_id,
+        "state": order.state,
+        "state_val": order.state_val,
+        "executed_price": decimal_text(order.executed_price),
+        "executed_quantity": decimal_text(order.executed_quantity),
+        "currency": order.currency,
+        "settlement_currency": order.settlement_currency,
+        "rebate": decimal_text(order.rebate),
+        "rebate_dt": order.rebate_dt,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Shape one upstream reward item, decoded as the SDK decodes it.
+    fn shape(item: Value) -> Option<Value> {
+        let record: RewardRecord =
+            serde_json::from_value(item).expect("fixture decodes into a RewardRecord");
+        let mut row = shape_reward(&record)?;
+        strip_empty_strings(&mut row);
+        strip_nulls(&mut row);
+        Some(row)
+    }
 
     #[test]
     fn shape_reward_drops_secrets() {
@@ -622,7 +599,7 @@ mod tests {
                 "addresses": [{"detail": "somewhere"}]
             }
         });
-        let row = shape_reward(&item).expect("a prize item must shape");
+        let row = shape(item).expect("a prize item must shape");
         assert!(
             row.get("kind").is_none(),
             "no output kind: it clashed with the filter"
@@ -644,25 +621,23 @@ mod tests {
 
     #[test]
     fn shape_reward_labels_type_like_the_filter() {
-        let row = shape_reward(&json!({"card": {"title": "t"}})).expect("shapes");
+        let row = shape(json!({"card": {"title": "t"}})).expect("shapes");
         assert_eq!(
             row["reward_type_label"], "coupon",
             "card detail reads as coupon"
         );
-        let row = shape_reward(&json!({"reward_type": 1, "prize": {}})).expect("shapes");
+        let row = shape(json!({"reward_type": 1, "prize": {}})).expect("shapes");
         assert_eq!(row["reward_type_label"], "gift", "code wins");
     }
 
     #[test]
     fn deliver_label_only_for_issued_prizes() {
-        let cash =
-            shape_reward(&json!({"cash": {"status": 12, "deliver_status": 0}})).expect("shapes");
+        let cash = shape(json!({"cash": {"status": 12, "deliver_status": 0}})).expect("shapes");
         assert!(
             cash.get("deliver_status_label").is_none(),
             "cash has no delivery"
         );
-        let pending =
-            shape_reward(&json!({"prize": {"status": 0, "deliver_status": 0}})).expect("shapes");
+        let pending = shape(json!({"prize": {"status": 0, "deliver_status": 0}})).expect("shapes");
         assert!(
             pending.get("deliver_status_label").is_none(),
             "not issued yet"
@@ -685,8 +660,7 @@ mod tests {
 
     #[test]
     fn reward_send_time_zero_is_dropped() {
-        let row =
-            shape_reward(&json!({"reward_type": 0, "cash": {"send_time": "0"}})).expect("shapes");
+        let row = shape(json!({"reward_type": 0, "cash": {"send_time": "0"}})).expect("shapes");
         assert!(
             row.get("send_time").is_none(),
             "placeholder send_time dropped"
@@ -707,16 +681,16 @@ mod tests {
     #[test]
     fn shape_reward_labels_status() {
         let item = json!({"reward_type": 0, "cash": {"status": 12, "amount": 38}});
-        let row = shape_reward(&item).expect("a cash item must shape");
+        let row = shape(item).expect("a cash item must shape");
         assert_eq!(row["status_label"], "issued", "12 is issued");
         let item = json!({"reward_type": 1, "prize": {"status": 12, "deliver_status": 8, "prize_type": 0}});
-        let row = shape_reward(&item).expect("a prize item must shape");
+        let row = shape(item).expect("a prize item must shape");
         assert_eq!(
             row["deliver_status_label"], "address_missing",
             "deliver label"
         );
         assert_eq!(row["prize_type_label"], "physical", "physical prize");
-        let unknown = shape_reward(&json!({"cash": {"status": 99}})).expect("shapes");
+        let unknown = shape(json!({"cash": {"status": 99}})).expect("shapes");
         assert!(
             unknown.get("status_label").is_none(),
             "unknown code has no label"
@@ -733,7 +707,7 @@ mod tests {
             "card": {"activity_title": "Open account", "title": "HKD 100 fee card",
                 "card_type": "platform_fee_deduct", "amount": 100, "status": 12},
         });
-        let row = shape_reward(&item).expect("a coupon item must shape");
+        let row = shape(item).expect("a coupon item must shape");
         assert_eq!(row["activity_title"], "Open account", "card fields read");
         assert_eq!(row["card_type"], "platform_fee_deduct", "card fields read");
         assert_eq!(row["reward_type_label"], "coupon", "type labelled");
@@ -741,12 +715,9 @@ mod tests {
 
     #[test]
     fn shape_reward_skips_unknown_items() {
-        let task = shape_reward(&json!({"reward_type": 3})).expect("typed record kept");
+        let task = shape(json!({"reward_type": 3})).expect("typed record kept");
         assert_eq!(task["reward_type_label"], "task", "type labelled");
-        assert!(
-            shape_reward(&json!({"other": 1})).is_none(),
-            "nothing to show"
-        );
+        assert!(shape(json!({"other": 1})).is_none(), "nothing to show");
     }
 
     #[test]
@@ -815,7 +786,7 @@ mod tests {
     fn reward_type_code_maps_kinds() {
         assert_eq!(
             reward_type_code(Some("coupon")).ok(),
-            Some(Some("2")),
+            Some(Some(RewardType::Coupon)),
             "coupon"
         );
         assert_eq!(reward_type_code(None).ok(), Some(None), "all");
@@ -827,11 +798,14 @@ mod tests {
         use crate::tools::support::parse::{parse_rfc3339, parse_rfc3339_end};
         let start = parse_rfc3339("2026-08-01").expect("date");
         let end = parse_rfc3339_end("2026-08-31").expect("date");
-        let inside = json!({"send_time": "2026-08-05T08:18:16Z"});
-        let before = json!({"send_time": "2026-07-07T14:37:25Z"});
-        assert!(in_range(&inside, Some(&start), Some(&end)), "inside");
-        assert!(!in_range(&before, Some(&start), Some(&end)), "before start");
-        assert!(in_range(&json!({}), Some(&start), None), "unsent kept");
+        let inside = parse_rfc3339("2026-08-05T08:18:16Z").expect("time");
+        let before = parse_rfc3339("2026-07-07T14:37:25Z").expect("time");
+        assert!(in_range(Some(inside), Some(&start), Some(&end)), "inside");
+        assert!(
+            !in_range(Some(before), Some(&start), Some(&end)),
+            "before start"
+        );
+        assert!(in_range(None, Some(&start), None), "unsent kept");
     }
 
     #[test]
@@ -855,5 +829,73 @@ mod tests {
             card_status_code(Some("used")).is_err(),
             "unsupported filter"
         );
+    }
+}
+
+#[cfg(test)]
+mod golden_tests {
+    //! The output of the SDK-backed reward tools for a full upstream reply,
+    //! against the output the raw gateway path produced for the same reply
+    //! before the tools moved to the SDK (`*.expected.json`, generated by that
+    //! code). Key order is not compared: it followed upstream's field order.
+
+    use longbridge::asset::RewardRecordsResponse;
+
+    use super::*;
+    use crate::tools::support::http_client::localize_hong_kong;
+    use crate::tools::support::parse::{parse_rfc3339_end_hong_kong, parse_rfc3339_hong_kong};
+
+    fn fixture(name: &str) -> Value {
+        let path = format!(
+            "{}/src/tools/fixtures/account/{name}.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(&path).expect("fixture file exists");
+        serde_json::from_str(&text).expect("fixture is JSON")
+    }
+
+    fn rendered(mut value: Value) -> Value {
+        strip_empty_strings(&mut value);
+        strip_nulls(&mut value);
+        localize_hong_kong(&mut value);
+        value
+    }
+
+    fn rewards() -> RewardRecordsResponse {
+        serde_json::from_value(fixture("reward_records")).expect("rewards decode")
+    }
+
+    #[test]
+    fn reward_records_match_the_raw_path() {
+        let resp = rewards();
+        let rows: Vec<Value> = resp.list.iter().filter_map(shape_reward).collect();
+        let value = json!({ "rewards": rows, "total": resp.total.to_string() });
+        assert_eq!(rendered(value), fixture("reward_records.expected"));
+    }
+
+    #[test]
+    fn dated_reward_records_match_the_raw_path() {
+        let start = parse_rfc3339_hong_kong("2026-11-27").expect("date");
+        let end = parse_rfc3339_end_hong_kong("2026-12-31").expect("date");
+        let rows: Vec<Value> = rewards()
+            .list
+            .iter()
+            .filter(|record| in_range(record.send_time, Some(&start), Some(&end)))
+            .filter_map(shape_reward)
+            .collect();
+        let value = json!({ "rewards": rows, "searched_all": true });
+        assert_eq!(rendered(value), fixture("reward_records_dated.expected"));
+    }
+
+    #[test]
+    fn coupon_orders_match_the_raw_path() {
+        let orders: Vec<CouponOrder> =
+            serde_json::from_value(fixture("coupon_orders")["orders"].clone()).expect("decode");
+        let value = json!({
+            "card_id": "bd6b40914cd411f08becae6ae6fae931",
+            "locked": orders.iter().map(shape_coupon_order).collect::<Vec<_>>(),
+            "settled": Vec::<Value>::new(),
+        });
+        assert_eq!(rendered(value), fixture("coupon_orders.expected"));
     }
 }

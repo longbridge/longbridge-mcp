@@ -1,13 +1,28 @@
 //! Money-movement read tools: bank cards and their eDDA authorizations,
 //! deposits, withdrawals, and stock transfers in and out of the account.
+//!
+//! Most of them read through the SDK's typed `AssetContext`. Two stay on the
+//! raw gateway path because their output carries fields the SDK does not
+//! model yet: `bank_cards` (`bind_fail_reason`) and `stock_transfers_in`
+//! (`agree_at` / `refuse_at` / `cancel_at`, which `days_in_process` also
+//! reads).
 
+use longbridge::asset::{
+    BankCard, BankCardAuthorization, Deposit, DepositState, DepositsResponse, EddaApplication,
+    GetDepositsOptions, GetStockTransfersOutOptions, GetWithdrawalsOptions, StockTransferOut,
+    StockTransferOutState, TransferStock, Withdrawal, WithdrawalsResponse,
+};
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 use rmcp::schemars::JsonSchema;
 use rmcp::serde::Deserialize;
 use serde_json::{Map, Value, json};
+use time::OffsetDateTime;
 
 use crate::serialize::{convert_unix_paths, drop_keys, strip_empty_strings, strip_nulls};
+use crate::tools::support::account::{
+    self, code, code_name, decimal_text, hk_time, labelled, sdk_call,
+};
 use crate::tools::support::http_client::{http_get_value, value_result_hong_kong};
 use crate::tools::support::parse;
 
@@ -58,19 +73,6 @@ const AUTH_FIELDS: &[&str] = &[
 /// Display-only card fields dropped after shaping.
 const CARD_DISPLAY_FIELDS: &[&str] = &["support_witness", "country_display"];
 
-/// Fields kept from an eDDA application (`FindAuthStatus`), after labelling.
-const EDDA_APPLICATION_FIELDS: &[&str] = &[
-    "id",
-    "flow_id",
-    "name",
-    "currency",
-    "authorization",
-    "status",
-    "failure_reason",
-    "created_at",
-    "updated_at",
-];
-
 /// Fields kept from a stock-transfer record, after shaping (allowlist).
 const TRANSFER_FIELDS: &[&str] = &[
     "id",
@@ -110,45 +112,6 @@ const TRANSFER_STOCK_FIELDS: &[&str] = &[
     "currency",
     "state",
     "state_label",
-];
-
-/// Fields kept from a deposit record, after shaping (allowlist).
-const DEPOSIT_FIELDS: &[&str] = &[
-    "id",
-    "created_at",
-    "updated_at",
-    "currency",
-    "amount",
-    "receivable_amount",
-    "state",
-    "state_code",
-    "state_label",
-    "sub_state_code",
-    "bank_operation_type_name",
-    "reference_no",
-    "can_cancel",
-    "voucher_count",
-    "status",
-];
-
-/// Fields kept from a withdrawal record, after shaping (allowlist).
-const WITHDRAWAL_FIELDS: &[&str] = &[
-    "id",
-    "order_id",
-    "created_at",
-    "currency",
-    "amount",
-    "fee",
-    "settlement_amount",
-    "state",
-    "state_label",
-    "state_description",
-    "bank_account",
-    "display_bank_account",
-    "user_bank_swift_code",
-    "status",
-    "bank_name",
-    "account_number",
 ];
 
 /// Auth fields upstream fills with `"0"` / `0` when unset.
@@ -224,36 +187,15 @@ const WITHDRAWAL_STATE: &[(i64, &str)] = &[
     (15, "awaiting_confirmation"),
 ];
 
-/// How a stock-transfer list labels its codes and which codes are final.
-struct TransferKind {
-    path: &'static str,
-    states: &'static [(i64, &'static str)],
-    /// Cancelled / rejected / failed: no execution date, so the elapsed days
-    /// stop at the last update instead of running on to today.
-    terminal: &'static [i64],
-    /// Completed or partially completed: finished, so the count stops at the
-    /// execution date, or at the last update when that date is unset.
-    completed: &'static [i64],
-    /// Whether `can_modify` means "can still be cancelled or changed". On
-    /// transfer-out records it is 0 even for a cancellable submitted one, so
-    /// it is dropped there and `state_code` 0 decides instead.
-    keeps_can_modify: bool,
-}
+/// Transfer-in codes that are final: cancelled / failed (no execution date,
+/// so the elapsed days stop at the last update instead of running on to
+/// today), and completed / partially completed (the count stops at the
+/// execution date, or at the last update when that date is unset).
+const TRANSFER_IN_FINISHED: &[i64] = &[1, 8, 3, 7];
 
-const TRANSFER_IN: TransferKind = TransferKind {
-    path: "/v1/account/stock-transfers/in",
-    states: TRANSFER_IN_STATE,
-    terminal: &[1, 8],
-    completed: &[3, 7],
-    keeps_can_modify: true,
-};
-const TRANSFER_OUT: TransferKind = TransferKind {
-    path: "/v1/account/stock-transfers/out",
-    states: TRANSFER_OUT_STATE,
-    terminal: &[4, 6, 7],
-    completed: &[3, 5],
-    keeps_can_modify: false,
-};
+/// Transfer-out codes that are final: cancelled / failed / rejected and
+/// completed / partially completed (see [`TRANSFER_IN_FINISHED`]).
+const TRANSFER_OUT_FINISHED: &[i64] = &[4, 6, 7, 3, 5];
 
 /// Stock-transfer record fields with no use in a support answer: internal
 /// position bookkeeping and an empty cash list.
@@ -349,6 +291,15 @@ fn mask_account(account: &str) -> String {
     let chars: Vec<char> = account.chars().filter(|c| !c.is_whitespace()).collect();
     let tail: String = chars[chars.len().saturating_sub(4)..].iter().collect();
     format!("****{tail}")
+}
+
+/// A masked account number, `null` when there is none.
+fn masked(account: &str) -> Value {
+    if account.is_empty() {
+        Value::Null
+    } else {
+        Value::String(mask_account(account))
+    }
 }
 
 /// Readable name for an integer code, or `None` for an unknown code.
@@ -459,8 +410,12 @@ fn shape_card(card: &mut Value) {
     }
 }
 
-/// Fetch and reshape the bank-card list (`GET /v2/account/bank-cards`).
-async fn fetch_cards(mctx: &crate::tools::McpContext) -> Result<Vec<Value>, McpError> {
+/// List linked bank cards with their verification, binding and authorization
+/// status.
+///
+/// Raw gateway path (`GET /v2/account/bank-cards`): the output carries
+/// `bind_fail_reason`, which the SDK's `BankCard` does not model yet.
+pub async fn bank_cards(mctx: &crate::tools::McpContext) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
     let channel = mctx.account_channel();
     let mut value = http_get_value(
@@ -477,70 +432,70 @@ async fn fetch_cards(mctx: &crate::tools::McpContext) -> Result<Vec<Value>, McpE
         _ => Vec::new(),
     };
     cards.iter_mut().for_each(shape_card);
-    Ok(cards)
-}
-
-/// List linked bank cards with their verification, binding and authorization
-/// status.
-pub async fn bank_cards(mctx: &crate::tools::McpContext) -> Result<CallToolResult, McpError> {
-    let mut value = json!({ "cards": fetch_cards(mctx).await? });
+    let mut value = json!({ "cards": cards });
     strip_empty_strings(&mut value);
     strip_nulls(&mut value);
     value_result_hong_kong(value)
 }
 
-/// One eDDA authorization row: the card it belongs to plus the auth entry.
-fn edda_row(card: &Value, auth: &Value) -> Value {
-    let card_field = |key: &str| card.get(key).cloned().unwrap_or(Value::Null);
+/// One eDDA authorization row: the card it belongs to plus the auth entry,
+/// as the bank-card shaping renders them (account masked, codes named, unset
+/// limits and the expiry of a long-term authorization left out).
+fn edda_row(card: &BankCard, auth: &BankCardAuthorization) -> Value {
+    let (card_binding, bind_state) = labelled(card.bind_state_raw, BIND_STATE);
+    let (authorization, status) = labelled(auth.status_raw, AUTH_STATUS);
+    let expiry = if auth.long_term_valid {
+        None
+    } else {
+        auth.expiry_date
+    };
     json!({
-        "card_id": card_field("id"),
-        "bank": card_field("bank"),
-        "bank_en": card_field("bank_en"),
-        "account": card_field("account"),
-        "card_binding": card_field("binding"),
-        "bind_state": card_field("bind_state"),
-        "flow": auth.get("flow_id"),
-        "name": auth.get("name"),
-        "currency": auth.get("currency"),
-        "authorization": auth.get("authorization"),
-        "status": auth.get("status"),
-        "failure_reason": auth.get("failure_reason"),
-        "max_amount": auth.get("max_amount"),
-        "max_amount_unlimited": auth.get("max_amount_unlimited"),
-        "daily_max_count": auth.get("daily_max_count"),
-        "daily_max_count_unlimited": auth.get("daily_max_count_unlimited"),
-        "expiry_date": auth.get("expiry_date"),
-        "long_term_valid": auth.get("long_term_valid"),
-        "is_support": auth.get("is_support"),
-        "doc_reviewing": auth.get("doc_reviewing"),
-        "no_prior_deposit_reviewing": auth.get("no_prior_deposit_reviewing"),
+        "card_id": card.id,
+        "bank": card.bank,
+        "bank_en": card.bank_en,
+        "account": mask_account(&card.account),
+        "card_binding": card_binding,
+        "bind_state": bind_state,
+        "flow": auth.flow_id,
+        "name": auth.name,
+        "currency": auth.currency,
+        "authorization": authorization,
+        "status": status,
+        "failure_reason": auth.message,
+        "max_amount": decimal_text(auth.max_amount),
+        "max_amount_unlimited": auth.max_amount_unlimited,
+        // An int64 upstream, which the gateway sends as a string.
+        "daily_max_count": auth.daily_max_count.map(|n| n.to_string()),
+        "daily_max_count_unlimited": auth.daily_max_count_unlimited,
+        "expiry_date": hk_time(expiry),
+        "long_term_valid": auth.long_term_valid,
+        // An int32 flag upstream (1: supported), not a JSON bool.
+        "is_support": i32::from(auth.is_support),
+        "doc_reviewing": auth.doc_reviewing,
+        "no_prior_deposit_reviewing": auth.no_prior_deposit_reviewing,
     })
+}
+
+/// `{authorizations[]}`: the eDDA entries of every card.
+fn edda_output(cards: &[BankCard]) -> Value {
+    let rows: Vec<Value> = cards
+        .iter()
+        .flat_map(|card| {
+            card.auth_list
+                .iter()
+                .filter(|auth| EDDA_FLOWS.contains(&auth.flow_id.as_str()))
+                .map(move |auth| edda_row(card, auth))
+        })
+        .collect();
+    json!({ "authorizations": rows })
 }
 
 /// List the eDDA authorizations across all linked bank cards.
 pub async fn edda_authorizations(
     mctx: &crate::tools::McpContext,
 ) -> Result<CallToolResult, McpError> {
-    let cards = fetch_cards(mctx).await?;
-    let rows: Vec<Value> = cards
-        .iter()
-        .flat_map(|card| {
-            card.get("auth_list")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter(|auth| {
-                    auth.get("flow_id")
-                        .and_then(Value::as_str)
-                        .is_some_and(|flow| EDDA_FLOWS.contains(&flow))
-                })
-                .map(move |auth| edda_row(card, auth))
-        })
-        .collect();
-    let mut value = json!({ "authorizations": rows });
-    strip_empty_strings(&mut value);
-    strip_nulls(&mut value);
-    value_result_hong_kong(value)
+    let cards = sdk_call(mctx.create_asset_context().bank_cards()).await?;
+    finish(edda_output(&cards))
 }
 
 /// Current eDDA authorization status of one bank card in one currency.
@@ -557,45 +512,31 @@ pub async fn edda_status(
             None,
         ));
     }
-    let client = mctx.create_http_client();
-    let channel = mctx.account_channel();
-    let currency = p.currency.trim().to_uppercase();
-    let mut value = http_get_value(
-        &client,
-        "/v1/account/edda-status",
-        &[
-            ("card_id", p.card_id.as_str()),
-            ("currency", currency.as_str()),
-            ("account_channel", channel.as_str()),
-        ],
-    )
-    .await?;
-    let mut value = shape_edda_status(value.take());
-    strip_empty_strings(&mut value);
-    strip_nulls(&mut value);
-    value_result_hong_kong(value)
+    let ctx = mctx.create_asset_context();
+    let applications = sdk_call(ctx.edda_applications(p.card_id.as_str(), p.currency)).await?;
+    finish(shape_edda_status(&applications))
 }
 
-/// Normalize a `FindAuthStatus` reply to `{applications[]}`. The RPC now
-/// returns `{list[]}` of eDDA authorization applications; older builds
-/// returned a single `{id, status, message}`.
-fn shape_edda_status(value: Value) -> Value {
-    let mut applications = match value {
-        Value::Object(mut obj) => match obj.remove("list") {
-            Some(Value::Array(list)) => list,
-            Some(_) => Vec::new(),
-            None if obj.contains_key("status") => vec![Value::Object(obj)],
-            None => Vec::new(),
-        },
-        _ => Vec::new(),
-    };
-    for app in applications.iter_mut().filter_map(Value::as_object_mut) {
-        label_code(app, "status", "authorization", AUTH_STATUS);
-        if let Some(message) = app.remove("message") {
-            app.insert("failure_reason".into(), message);
-        }
-        retain_fields(app, EDDA_APPLICATION_FIELDS);
-    }
+/// `{applications[]}`: the eDDA authorization applications of a card, with
+/// their status named.
+fn shape_edda_status(applications: &[EddaApplication]) -> Value {
+    let applications: Vec<Value> = applications
+        .iter()
+        .map(|app| {
+            let (authorization, status) = labelled(app.status_raw, AUTH_STATUS);
+            json!({
+                "id": app.id,
+                "flow_id": app.flow_id,
+                "name": app.name,
+                "currency": app.currency,
+                "authorization": authorization,
+                "status": status,
+                "failure_reason": app.message,
+                "created_at": hk_time(app.created_at),
+                "updated_at": hk_time(app.updated_at),
+            })
+        })
+        .collect();
     json!({ "applications": applications })
 }
 
@@ -604,7 +545,7 @@ fn shape_edda_status(value: Value) -> Value {
 /// absent `state` is 0 there — "submitted" — and would hide every other state.
 const TRANSFER_STATE_ALL: i32 = -1;
 
-/// Query parameters shared by the transfer-in and transfer-out record lists.
+/// Query parameters of the transfer-in record list.
 fn transfer_params(
     p: &StockTransferParam,
     channel: String,
@@ -637,17 +578,14 @@ fn transfer_params(
     Ok(params)
 }
 
-/// Unix-second bounds for an optional `start` / `end` date filter.
+/// Bounds for an optional `start` / `end` date filter: `start` from the
+/// beginning and `end` to the end of a Hong Kong day.
 fn date_range(
     start: Option<&str>,
     end: Option<&str>,
-) -> Result<(Option<String>, Option<String>), McpError> {
-    let start = start
-        .map(|s| parse::parse_rfc3339_hong_kong(s).map(|t| t.unix_timestamp().to_string()))
-        .transpose()?;
-    let end = end
-        .map(|e| parse::parse_rfc3339_end_hong_kong(e).map(|t| t.unix_timestamp().to_string()))
-        .transpose()?;
+) -> Result<(Option<OffsetDateTime>, Option<OffsetDateTime>), McpError> {
+    let start = start.map(parse::parse_rfc3339_hong_kong).transpose()?;
+    let end = end.map(parse::parse_rfc3339_end_hong_kong).transpose()?;
     Ok((start, end))
 }
 
@@ -655,42 +593,46 @@ fn date_range(
 fn days_between(from: &str, to: Option<&str>) -> Option<i64> {
     let from = parse::parse_rfc3339_hong_kong(from).ok()?;
     let to = match to {
-        Some(t) => parse::parse_rfc3339_hong_kong(t).ok()?,
-        None => time::OffsetDateTime::now_utc(),
+        Some(t) => Some(parse::parse_rfc3339_hong_kong(t).ok()?),
+        None => None,
     };
-    Some((to - from).whole_days().max(0))
+    Some(account::days_between(from, to))
 }
 
-/// Fetch a stock-transfer record list and reshape it: drop contact details,
-/// convert timestamps, flag whether the other broker was notified, and add
-/// the days the application has been (or was) in progress.
-async fn transfer_records(
+/// List stock transfer-in applications (another broker → this account).
+///
+/// Raw gateway path (`GET /v1/account/stock-transfers/in`): the output
+/// carries `agree_at` / `refuse_at` / `cancel_at`, which the SDK's
+/// `StockTransferIn` does not model yet, and `days_in_process` stops at
+/// `cancel_at` / `refuse_at`. Drops contact details, converts timestamps,
+/// flags whether the other broker was notified, and adds the days the
+/// application has been (or was) in progress.
+pub async fn stock_transfers_in(
     mctx: &crate::tools::McpContext,
-    kind: &TransferKind,
     p: StockTransferParam,
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
     let params = transfer_params(&p, mctx.account_channel())?;
     let params: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    let mut value = http_get_value(&client, kind.path, &params).await?;
+    let mut value = http_get_value(&client, "/v1/account/stock-transfers/in", &params).await?;
     drop_keys(&mut value, TRANSFER_CONTACT_KEYS);
     convert_unix_paths(&mut value, TRANSFER_TIME_PATHS);
     if let Some(records) = value.get_mut("records").and_then(Value::as_array_mut) {
         records
             .iter_mut()
             .filter_map(Value::as_object_mut)
-            .for_each(|record| shape_transfer(record, kind));
+            .for_each(shape_transfer_in);
     }
     strip_empty_strings(&mut value);
     strip_nulls(&mut value);
     value_result_hong_kong(value)
 }
 
-/// Shape one stock-transfer record: drop the proof-document storage keys and
-/// the account holder's name at the other broker (record level only, since
-/// `stocks[].name` is the stock name), then add `state_label`,
+/// Shape one raw stock transfer-in record: drop the proof-document storage
+/// keys and the account holder's name at the other broker (record level only,
+/// since `stocks[].name` is the stock name), then add `state_label`,
 /// `user_notified_broker` and `days_in_process`.
-fn shape_transfer(record: &mut Map<String, Value>, kind: &TransferKind) {
+fn shape_transfer_in(record: &mut Map<String, Value>) {
     record.remove("attachments");
     record.remove("name");
     for key in TRANSFER_RECORD_NOISE {
@@ -706,13 +648,6 @@ fn shape_transfer(record: &mut Map<String, Value>, kind: &TransferKind) {
     // Unset dates arrive as 1970 (0) or earlier (negative): drop them, or an
     // open application would read as executed in 1970.
     record.retain(|key, value| !(key.ends_with("_at") && is_placeholder_time(value)));
-    // Transfer-out records name the broker's English name `name_en`; use the
-    // transfer-in name so both lists read the same.
-    if !record.contains_key("broker_en")
-        && let Some(name) = record.remove("name_en")
-    {
-        record.insert("broker_en".into(), name);
-    }
     if let Some(stocks) = record.get_mut("stocks").and_then(Value::as_array_mut) {
         for stock in stocks.iter_mut().filter_map(Value::as_object_mut) {
             for key in TRANSFER_STOCK_NOISE {
@@ -721,7 +656,7 @@ fn shape_transfer(record: &mut Map<String, Value>, kind: &TransferKind) {
             add_label(stock, "state", "state_label", TRANSFER_STOCK_STATE);
         }
     }
-    add_label(record, "state_code", "state_label", kind.states);
+    add_label(record, "state_code", "state_label", TRANSFER_IN_STATE);
     // `noticed`: the user tapped "I have notified the broker" in the app.
     // It is the user's own confirmation, not a Longbridge action.
     if let Some(state) = record.get("app_state").and_then(Value::as_str) {
@@ -736,8 +671,7 @@ fn shape_transfer(record: &mut Map<String, Value>, kind: &TransferKind) {
             .map(str::to_owned)
     };
     let code = record.get("state_code").and_then(Value::as_i64);
-    let finished =
-        code.is_some_and(|code| kind.terminal.contains(&code) || kind.completed.contains(&code));
+    let finished = code.is_some_and(|code| TRANSFER_IN_FINISHED.contains(&code));
     // Executed: until execution. Finished without an execution date: until it
     // ended. Still open: until now.
     let until = text("exec_at").or_else(|| {
@@ -749,20 +683,10 @@ fn shape_transfer(record: &mut Map<String, Value>, kind: &TransferKind) {
             None
         }
     });
-    if finished && until.is_none() {
-        finish_transfer(record, kind);
-        return;
-    }
-    if let Some(days) = text("created_at").and_then(|c| days_between(&c, until.as_deref())) {
+    if !(finished && until.is_none())
+        && let Some(days) = text("created_at").and_then(|c| days_between(&c, until.as_deref()))
+    {
         record.insert("days_in_process".into(), Value::from(days));
-    }
-    finish_transfer(record, kind);
-}
-
-/// Keep only the allowlisted record and per-stock fields.
-fn finish_transfer(record: &mut Map<String, Value>, kind: &TransferKind) {
-    if !kind.keeps_can_modify {
-        record.remove("can_modify");
     }
     retain_fields(record, TRANSFER_FIELDS);
     if let Some(stocks) = record.get_mut("stocks").and_then(Value::as_array_mut) {
@@ -772,12 +696,122 @@ fn finish_transfer(record: &mut Map<String, Value>, kind: &TransferKind) {
     }
 }
 
-/// List stock transfer-in applications (another broker → this account).
-pub async fn stock_transfers_in(
-    mctx: &crate::tools::McpContext,
-    p: StockTransferParam,
-) -> Result<CallToolResult, McpError> {
-    transfer_records(mctx, &TRANSFER_IN, p).await
+/// One stock of a transfer application, with its state named.
+fn shape_transfer_stock(stock: &TransferStock) -> Value {
+    json!({
+        "code": stock.code,
+        "name": stock.name,
+        "name_en": stock.name_en,
+        "market": stock.market,
+        "counter_id": stock.counter_id,
+        "amount": decimal_text(stock.amount),
+        "currency": stock.currency,
+        "state": code(stock.state_code_raw),
+        "state_label": code_name(stock.state_code_raw, TRANSFER_STOCK_STATE),
+    })
+}
+
+/// Days a transfer application has been (or was) in progress: from creation
+/// until execution; for a finished one without an execution date until it
+/// ended (no count when that is unknown too); for an open one until now.
+fn days_in_process(
+    created_at: Option<OffsetDateTime>,
+    exec_at: Option<OffsetDateTime>,
+    ended_at: Option<OffsetDateTime>,
+    finished: bool,
+) -> Option<i64> {
+    let until = exec_at.or(if finished { ended_at } else { None });
+    if finished && until.is_none() {
+        return None;
+    }
+    created_at.map(|created| account::days_between(created, until))
+}
+
+/// One stock transfer-out record: the account at the other broker masked,
+/// codes named, and `user_notified_broker` and `days_in_process` added.
+/// `can_modify` is not shown: on transfer-out records it is 0 even for a
+/// cancellable submitted one, so `state_code` 0 decides instead.
+fn shape_transfer_out(record: &StockTransferOut) -> Value {
+    let finished = record
+        .state_code_raw
+        .is_some_and(|code| TRANSFER_OUT_FINISHED.contains(&i64::from(code)));
+    let ended_at = record.cancel_at.or(record.refuse_at).or(record.updated_at);
+    json!({
+        "id": record.id,
+        "order_id": record.order_id,
+        "market": record.market,
+        "broker": record.broker,
+        "broker_en": record.broker_en,
+        "code": record.broker_code,
+        // The customer's account number at the other broker.
+        "account": masked(&record.account),
+        "state": record.state,
+        "state_code": code(record.state_code_raw),
+        "state_label": code_name(record.state_code_raw, TRANSFER_OUT_STATE),
+        "app_state": record.app_state,
+        // `noticed`: the user tapped "I have notified the broker" in the
+        // app. It is the user's own confirmation, not a Longbridge action.
+        "user_notified_broker": record.user_notified_broker(),
+        "stocks": record.stocks.iter().map(shape_transfer_stock).collect::<Vec<_>>(),
+        "created_at": hk_time(record.created_at),
+        "updated_at": hk_time(record.updated_at),
+        "process_at": hk_time(record.process_at),
+        "exec_at": hk_time(record.exec_at),
+        "agree_at": hk_time(record.agree_at),
+        "refuse_at": hk_time(record.refuse_at),
+        "cancel_at": hk_time(record.cancel_at),
+        "days_in_process": days_in_process(record.created_at, record.exec_at, ended_at, finished),
+        "remark": record.remark,
+        "reason": record.reason,
+    })
+}
+
+/// `{records[]}`: the transfer-out list (it has no total).
+fn shape_transfers_out(records: &[StockTransferOut]) -> Value {
+    let records: Vec<Value> = records.iter().map(shape_transfer_out).collect();
+    json!({ "records": records })
+}
+
+/// The transfer-out state filter. Upstream filters on any code it is sent,
+/// but the SDK sends only the documented ones, so another code is rejected
+/// here rather than silently dropped (which would list every state).
+fn transfer_out_state(code: i32) -> Result<StockTransferOutState, McpError> {
+    match StockTransferOutState::from(code) {
+        StockTransferOutState::Unknown => Err(McpError::invalid_params(
+            format!(
+                "invalid state {code}: expected one of 0 submitted, 1 processing, 2 executing, \
+                 3 completed, 4 cancelled, 5 partially completed, 6 failed, 7 rejected"
+            ),
+            None,
+        )),
+        state => Ok(state),
+    }
+}
+
+/// The transfer-out request options.
+fn transfer_out_options(p: &StockTransferParam) -> Result<GetStockTransfersOutOptions, McpError> {
+    let mut options = GetStockTransfersOutOptions::new()
+        .page(to_i32(p.page.unwrap_or(1).max(1)))
+        .size(to_i32(p.size.unwrap_or(20).clamp(1, 50)));
+    if let Some(market) = &p.market {
+        options = options.market(market.as_str());
+    }
+    if let Some(state) = p.state {
+        options = options.state(transfer_out_state(state)?);
+    }
+    let (start, end) = date_range(p.start.as_deref(), p.end.as_deref())?;
+    if let Some(start) = start {
+        options = options.start(start);
+    }
+    if let Some(end) = end {
+        options = options.end(end);
+    }
+    Ok(options)
+}
+
+/// A page number or size as the SDK takes it.
+fn to_i32(value: u32) -> i32 {
+    i32::try_from(value).unwrap_or(i32::MAX)
 }
 
 /// List stock transfer-out applications (this account → another broker).
@@ -785,54 +819,48 @@ pub async fn stock_transfers_out(
     mctx: &crate::tools::McpContext,
     p: StockTransferParam,
 ) -> Result<CallToolResult, McpError> {
-    transfer_records(mctx, &TRANSFER_OUT, p).await
+    let options = transfer_out_options(&p)?;
+    let records = sdk_call(mctx.create_asset_context().stock_transfers_out(options)).await?;
+    finish(shape_transfers_out(&records))
 }
 
-/// Mask `bank_account` and summarize `vouchers` in deposit / withdrawal
-/// records: the full account number and the uploaded receipt images are not
-/// for a support answer.
-fn shape_money_records(
-    value: &mut Value,
-    list_key: &str,
-    state_key: &str,
-    states: &[(i64, &'static str)],
-    page_size: usize,
-    fields: &[&str],
-) {
-    // A full page means there may be more; this is the reliable signal, since
-    // the deposit list's `total` follows the page size, not the record count.
-    let full_page = value
-        .get(list_key)
-        .and_then(Value::as_array)
-        .is_some_and(|items| items.len() >= page_size);
-    if let Some(obj) = value.as_object_mut() {
-        obj.insert("has_more".into(), Value::Bool(full_page));
+/// A withdrawal's `display_bank_account`: usually a short tail like
+/// "尾号 0578", masked when it carries a longer run of digits.
+fn display_account(display: &str) -> String {
+    if display.chars().filter(char::is_ascii_digit).count() > 4 {
+        mask_account(display)
+    } else {
+        display.to_string()
     }
-    let Some(items) = value.get_mut(list_key).and_then(Value::as_array_mut) else {
-        return;
-    };
-    for item in items.iter_mut().filter_map(Value::as_object_mut) {
-        add_label(item, state_key, "state_label", states);
-        if let Some(account) = item
-            .remove("bank_account")
-            .and_then(|a| a.as_str().filter(|a| !a.is_empty()).map(mask_account))
-        {
-            item.insert("bank_account".into(), Value::String(account));
-        }
-        // Usually a short tail like "尾号 0578"; mask it if it carries a longer
-        // run of digits.
-        if let Some(display) = item.get("display_bank_account").and_then(Value::as_str)
-            && display.chars().filter(char::is_ascii_digit).count() > 4
-        {
-            let masked = mask_account(display);
-            item.insert("display_bank_account".into(), Value::String(masked));
-        }
-        if let Some(vouchers) = item.remove("vouchers") {
-            let count = vouchers.as_array().map_or(0, Vec::len);
-            item.insert("voucher_count".into(), Value::from(count));
-        }
-        retain_fields(item, fields);
-    }
+}
+
+/// One withdrawal record: the bank account masked, the state named, and the
+/// coarse `status` added.
+fn shape_withdrawal(item: &Withdrawal) -> Value {
+    json!({
+        "id": item.id,
+        "order_id": item.order_id,
+        "created_at": hk_time(item.created_at),
+        "currency": item.currency,
+        "amount": decimal_text(item.amount),
+        "fee": decimal_text(item.fee),
+        "settlement_amount": decimal_text(item.settlement_amount),
+        "state": code(item.state_code_raw),
+        "state_label": code_name(item.state_code_raw, WITHDRAWAL_STATE),
+        "state_description": item.state_description,
+        "bank_account": masked(&item.bank_account),
+        "display_bank_account": display_account(&item.display_bank_account),
+        "user_bank_swift_code": item.user_bank_swift_code,
+        "status": item.state_code_raw.and_then(withdrawal_status),
+    })
+}
+
+/// `{list[], total, has_more}`: withdrawals with their payee bank. `has_more`
+/// is the SDK's full-page signal for the page size sent.
+fn shape_withdrawals(resp: &WithdrawalsResponse, cards: &[BankCard]) -> Value {
+    let mut list: Vec<Value> = resp.list.iter().map(shape_withdrawal).collect();
+    add_payee_bank(&mut list, cards);
+    json!({ "list": list, "total": resp.total, "has_more": resp.has_more })
 }
 
 /// List withdrawal history for the current account.
@@ -840,50 +868,31 @@ pub async fn withdrawals(
     mctx: &crate::tools::McpContext,
     p: WithdrawalParam,
 ) -> Result<CallToolResult, McpError> {
-    let client = mctx.create_http_client();
-    let page_str = p.page.unwrap_or(1).to_string();
-    let size_str = p.size.unwrap_or(20).clamp(1, 50).to_string();
-    let channel = mctx.account_channel();
-    let (begin, end) = date_range(p.start.as_deref(), p.end.as_deref())?;
-    let mut params: Vec<(&str, &str)> = vec![
-        ("page", page_str.as_str()),
-        ("size", size_str.as_str()),
-        ("account_channel", channel.as_str()),
-    ];
-    if let Some(ref b) = begin {
-        params.push(("begin", b.as_str()));
+    let mut options = GetWithdrawalsOptions::new()
+        .page(to_i32(p.page.unwrap_or(1)))
+        .size(to_i32(p.size.unwrap_or(20).clamp(1, 50)));
+    let (start, end) = date_range(p.start.as_deref(), p.end.as_deref())?;
+    if let Some(start) = start {
+        options = options.start(start);
     }
-    if let Some(ref e) = end {
-        params.push(("end", e.as_str()));
+    if let Some(end) = end {
+        options = options.end(end);
     }
-    let mut value = http_get_value(&client, "/v1/account/withdrawals", &params).await?;
-    let page_size = p.size.unwrap_or(20).clamp(1, 50) as usize;
-    shape_money_records(
-        &mut value,
-        "list",
-        "state",
-        WITHDRAWAL_STATE,
-        page_size,
-        WITHDRAWAL_FIELDS,
-    );
-    add_status(&mut value, "list", "state", withdrawal_status);
-    let has_account = value["list"]
-        .as_array()
-        .is_some_and(|l| l.iter().any(|i| i.get("bank_account").is_some()));
-    if has_account {
+    let ctx = mctx.create_asset_context();
+    let resp = sdk_call(ctx.withdrawals(options)).await?;
+    let cards = if resp.list.iter().any(|item| !item.bank_account.is_empty()) {
         // Best effort: a failed card lookup only leaves `bank_name` out.
-        let cards = fetch_cards(mctx).await.unwrap_or_default();
-        add_payee_bank(&mut value, &cards);
-    }
-    strip_empty_strings(&mut value);
-    strip_nulls(&mut value);
-    value_result_hong_kong(value)
+        sdk_call(ctx.bank_cards()).await.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    finish(shape_withdrawals(&resp, &cards))
 }
 
 /// The coarse `status` the customer-service flows key on (PRD「AI 客服工具接入」
 /// 3.1.1, deposits D1–D3): Pending / Finished / Failed. Failed covers every
 /// code that ends without the money arriving.
-fn deposit_status(code: i64) -> Option<&'static str> {
+fn deposit_status(code: i32) -> Option<&'static str> {
     match code {
         0 => Some("Pending"),
         1 => Some("Finished"),
@@ -895,7 +904,7 @@ fn deposit_status(code: i64) -> Option<&'static str> {
 /// The coarse withdrawal `status` (PRD 3.1.1, W1–W3): Finished once remitted,
 /// Failed for every code that ends without a payout, Pending for the
 /// submitted, processing and pending-approval codes.
-fn withdrawal_status(code: i64) -> Option<&'static str> {
+fn withdrawal_status(code: i32) -> Option<&'static str> {
     match code {
         4 => Some("Finished"),
         2 | 3 | 5 | 6 | 11 => Some("Failed"),
@@ -904,61 +913,57 @@ fn withdrawal_status(code: i64) -> Option<&'static str> {
     }
 }
 
-/// Add `status` to every record from its state code.
-fn add_status(
-    value: &mut Value,
-    list_key: &str,
-    code_key: &str,
-    status: fn(i64) -> Option<&'static str>,
-) {
-    let Some(items) = value.get_mut(list_key).and_then(Value::as_array_mut) else {
-        return;
+/// The deposit `states` filter. Upstream takes numeric codes only
+/// (`states=Finished` makes it fail), so the `status` values Pending /
+/// Finished / Failed map to their codes; duplicates are dropped. The SDK
+/// sends only the documented codes, so another code is rejected here rather
+/// than silently dropped (which would list every state).
+fn deposit_states(states: &str) -> Result<Vec<DepositState>, McpError> {
+    let invalid = |token: &str| {
+        McpError::invalid_params(
+            format!(
+                "invalid states value `{token}`: use state codes (0-5) or Pending / Finished / \
+                 Failed"
+            ),
+            None,
+        )
     };
-    for item in items.iter_mut().filter_map(Value::as_object_mut) {
-        if let Some(s) = item.get(code_key).and_then(Value::as_i64).and_then(status) {
-            item.insert("status".into(), Value::String(s.into()));
-        }
-    }
-}
-
-/// The deposit `states` filter for upstream, which takes numeric codes only
-/// (`states=Finished` makes it fail). Codes pass through; the `status` values
-/// Pending / Finished / Failed map to their codes.
-fn deposit_state_filter(states: &str) -> Result<String, McpError> {
-    let mut codes: Vec<String> = Vec::new();
+    let mut parsed: Vec<DepositState> = Vec::new();
     for token in states.split(',').map(str::trim).filter(|t| !t.is_empty()) {
-        let mapped: Vec<String> = match token.to_ascii_lowercase().as_str() {
-            "pending" => vec!["0".into()],
-            "finished" => vec!["1".into()],
-            "failed" => ["2", "3", "4", "5"].map(String::from).to_vec(),
-            _ if token.parse::<u32>().is_ok() => vec![token.to_string()],
-            _ => {
-                return Err(McpError::invalid_params(
-                    format!(
-                        "invalid states value `{token}`: use state codes (0-5) or Pending / \
-                         Finished / Failed"
-                    ),
-                    None,
-                ));
-            }
+        let mapped = match token.to_ascii_lowercase().as_str() {
+            "pending" => vec![DepositState::Processing],
+            "finished" => vec![DepositState::Credited],
+            "failed" => vec![
+                DepositState::Failed,
+                DepositState::Cancelled,
+                DepositState::Invalidated,
+                DepositState::Rejected,
+            ],
+            _ => match token
+                .parse::<u32>()
+                .ok()
+                .and_then(|c| i32::try_from(c).ok())
+            {
+                Some(code) if DepositState::from(code) != DepositState::Unknown => {
+                    vec![DepositState::from(code)]
+                }
+                _ => return Err(invalid(token)),
+            },
         };
-        for code in mapped {
-            if !codes.contains(&code) {
-                codes.push(code);
+        for state in mapped {
+            if !parsed.contains(&state) {
+                parsed.push(state);
             }
         }
     }
-    Ok(codes.join(","))
+    Ok(parsed)
 }
 
 /// Give each withdrawal the `account_number` and `bank_name` the
 /// customer-service flows quote (PRD 3.1.1, W1–W2: 收款银行、尾号). Upstream
 /// has only the masked account; the bank comes from the linked card with the
 /// same last four digits, and is left out when no single card matches.
-fn add_payee_bank(value: &mut Value, cards: &[Value]) {
-    let Some(items) = value.get_mut("list").and_then(Value::as_array_mut) else {
-        return;
-    };
+fn add_payee_bank(items: &mut [Value], cards: &[BankCard]) {
     for item in items.iter_mut().filter_map(Value::as_object_mut) {
         let Some(account) = item
             .get("bank_account")
@@ -969,8 +974,8 @@ fn add_payee_bank(value: &mut Value, cards: &[Value]) {
         };
         let banks: Vec<&str> = cards
             .iter()
-            .filter(|c| c.get("account").and_then(Value::as_str) == Some(account.as_str()))
-            .filter_map(|c| c.get("bank").and_then(Value::as_str))
+            .filter(|card| mask_account(&card.account) == account)
+            .map(|card| card.bank.as_str())
             .collect();
         if let [bank] = banks.as_slice() {
             item.insert("bank_name".into(), Value::String((*bank).to_string()));
@@ -990,52 +995,71 @@ fn deposit_page_size(size: Option<u32>) -> usize {
     (size.unwrap_or(20) as usize).clamp(1, DEPOSIT_MAX_PAGE_SIZE)
 }
 
+/// One deposit record: the state named, the receipts counted, and the coarse
+/// `status` added.
+fn shape_deposit(item: &Deposit) -> Value {
+    json!({
+        "id": item.id,
+        "created_at": hk_time(item.created_at),
+        "updated_at": hk_time(item.updated_at),
+        "currency": item.currency,
+        "amount": decimal_text(item.amount),
+        "receivable_amount": decimal_text(item.receivable_amount),
+        "state": item.state,
+        "state_code": code(item.state_code_raw),
+        "state_label": code_name(item.state_code_raw, DEPOSIT_STATE),
+        "sub_state_code": item.sub_state_code,
+        "bank_operation_type_name": item.bank_operation_type_name,
+        "reference_no": item.reference_no,
+        "can_cancel": item.can_cancel,
+        "voucher_count": item.voucher_count,
+        "status": item.state_code_raw.and_then(deposit_status),
+    })
+}
+
+/// `{items[], has_more}`: upstream's `total` is capped at the page size, so
+/// it would read as a wrong record count; the SDK's `has_more` (a full page
+/// of the size actually sent) replaces it.
+fn shape_deposits(resp: &DepositsResponse) -> Value {
+    let items: Vec<Value> = resp.items.iter().map(shape_deposit).collect();
+    json!({ "items": items, "has_more": resp.has_more })
+}
+
+/// The deposit request options.
+fn deposit_options(p: &DepositParam) -> Result<GetDepositsOptions, McpError> {
+    let size = i32::try_from(deposit_page_size(p.size)).unwrap_or(20);
+    let mut options = GetDepositsOptions::new()
+        .page(to_i32(p.page.unwrap_or(1)))
+        .size(size);
+    if let Some(states) = &p.states {
+        options = options.states(deposit_states(states)?);
+    }
+    if let Some(currencies) = &p.currencies {
+        options = options.currencies(currencies.split(','));
+    }
+    let (start, end) = date_range(p.start.as_deref(), p.end.as_deref())?;
+    if let Some(start) = start {
+        options = options.start(start);
+    }
+    if let Some(end) = end {
+        options = options.end(end);
+    }
+    Ok(options)
+}
+
 /// List deposit history for the current account.
 pub async fn deposits(
     mctx: &crate::tools::McpContext,
     p: DepositParam,
 ) -> Result<CallToolResult, McpError> {
-    let client = mctx.create_http_client();
-    let page_str = p.page.unwrap_or(1).to_string();
-    let page_size = deposit_page_size(p.size);
-    let size_str = page_size.to_string();
-    let channel = mctx.account_channel();
-    let mut params: Vec<(&str, &str)> = vec![
-        ("page", page_str.as_str()),
-        ("size", size_str.as_str()),
-        ("account_channel", channel.as_str()),
-    ];
-    let states = p.states.as_deref().map(deposit_state_filter).transpose()?;
-    if let Some(ref s) = states
-        && !s.is_empty()
-    {
-        params.push(("states", s.as_str()));
-    }
-    if let Some(ref c) = p.currencies {
-        params.push(("currencies", c.as_str()));
-    }
-    let (from_date, to_date) = date_range(p.start.as_deref(), p.end.as_deref())?;
-    if let Some(ref f) = from_date {
-        params.push(("from_date", f.as_str()));
-    }
-    if let Some(ref t) = to_date {
-        params.push(("to_date", t.as_str()));
-    }
-    let mut value = http_get_value(&client, "/v1/account/deposits", &params).await?;
-    shape_money_records(
-        &mut value,
-        "items",
-        "state_code",
-        DEPOSIT_STATE,
-        page_size,
-        DEPOSIT_FIELDS,
-    );
-    add_status(&mut value, "items", "state_code", deposit_status);
-    // Upstream `total` is capped at the page size, so it reads as a wrong
-    // record count; `has_more` replaces it.
-    if let Some(obj) = value.as_object_mut() {
-        obj.remove("total");
-    }
+    let options = deposit_options(&p)?;
+    let resp = sdk_call(mctx.create_asset_context().deposits(options)).await?;
+    finish(shape_deposits(&resp))
+}
+
+/// Final pass shared by the SDK-backed account tools: drop unset (`null`)
+/// and empty values, and return the result.
+fn finish(mut value: Value) -> Result<CallToolResult, McpError> {
     strip_empty_strings(&mut value);
     strip_nulls(&mut value);
     value_result_hong_kong(value)
@@ -1044,6 +1068,21 @@ pub async fn deposits(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Decode an SDK type from JSON, as the SDK does upstream replies.
+    fn decode<T>(value: Value) -> T
+    where
+        T: serde::de::DeserializeOwned,
+    {
+        serde_json::from_value(value).expect("fixture decodes into the SDK type")
+    }
+
+    /// The tool output for a shaped value (empties stripped), as JSON.
+    fn output(mut value: Value) -> Value {
+        strip_empty_strings(&mut value);
+        strip_nulls(&mut value);
+        value
+    }
 
     #[test]
     fn mask_account_keeps_last_four() {
@@ -1098,7 +1137,7 @@ mod tests {
 
     #[test]
     fn shape_card_keeps_unlabelled_codes() {
-        let mut card = json!({
+        let raw = json!({
             "id": "1", "account": "123456789", "status": 9, "witness_state": 2,
             "bind_state": 7, "support_witness": true,
             "auth_list": [
@@ -1106,6 +1145,7 @@ mod tests {
                 {"flow_id": "hk_edda", "currency": "USD", "status": 1},
             ],
         });
+        let mut card = raw.clone();
         shape_card(&mut card);
         assert_eq!(card["status"], 9, "unknown card status keeps its code");
         assert!(card.get("verification").is_none(), "no label for code 9");
@@ -1127,27 +1167,32 @@ mod tests {
         assert_eq!(known["authorization"], "authorized", "known auth labelled");
         assert!(known.get("status").is_none(), "a labelled code is dropped");
 
-        let row = edda_row(&card, unknown);
+        let sdk_card: BankCard = decode(raw);
+        let row = output(edda_row(&sdk_card, &sdk_card.auth_list[0]));
         assert_eq!(row["status"], 8, "edda row carries the unlabelled code");
         assert!(
-            row["authorization"].is_null(),
+            row.get("authorization").is_none(),
             "edda row has no label for it"
         );
         assert_eq!(row["bind_state"], 7, "edda row carries the raw bind state");
         assert!(
-            row["card_binding"].is_null(),
+            row.get("card_binding").is_none(),
             "edda row has no binding label for 7"
         );
-        let row = edda_row(&card, known);
-        assert!(row["status"].is_null(), "edda row omits a labelled code");
+        let row = output(edda_row(&sdk_card, &sdk_card.auth_list[1]));
+        assert!(
+            row.get("status").is_none(),
+            "edda row omits a labelled code"
+        );
     }
 
     #[test]
     fn shape_edda_status_keeps_unlabelled_codes() {
-        let value = shape_edda_status(json!({"list": [
-            {"id": 1, "status": 6},
-            {"id": 2, "status": 2},
-        ]}));
+        let apps: Vec<EddaApplication> = decode(json!([
+            {"id": "1", "status": 6},
+            {"id": "2", "status": 2},
+        ]));
+        let value = output(shape_edda_status(&apps));
         let apps = &value["applications"];
         assert_eq!(apps[0]["status"], 6, "unknown status keeps its code");
         assert!(apps[0].get("authorization").is_none(), "no label for 6");
@@ -1160,17 +1205,16 @@ mod tests {
 
     #[test]
     fn edda_row_takes_card_context() {
-        let mut card = json!({
-            "id": 7, "bank": "HSBC", "account": "123456789", "bind_state": 1,
+        let card: BankCard = decode(json!({
+            "id": "7", "bank": "HSBC", "account": "123456789", "bind_state": 1,
             "auth_list": [{"flow_id": "hk_edda", "currency": "HKD", "status": 1,
                 "doc_reviewing": true}],
-        });
-        shape_card(&mut card);
-        let row = edda_row(&card, &card["auth_list"][0]);
-        assert_eq!(row["card_id"], 7, "card id carried over");
+        }));
+        let row = output(edda_row(&card, &card.auth_list[0]));
+        assert_eq!(row["card_id"], "7", "card id carried over");
         assert_eq!(row["card_binding"], "bound", "binding label carried over");
         assert!(
-            row["bind_state"].is_null(),
+            row.get("bind_state").is_none(),
             "a labelled bind state is dropped"
         );
         assert_eq!(row["account"], "****6789", "masked account carried over");
@@ -1178,15 +1222,13 @@ mod tests {
             row["authorization"], "authorized",
             "auth label carried over"
         );
-        assert!(
-            row.get("doc_reviewing").is_some(),
-            "review flags carried over"
-        );
+        assert_eq!(row["doc_reviewing"], true, "review flags carried over");
     }
 
     #[test]
-    fn shape_edda_status_accepts_list_and_object() {
-        let listed = shape_edda_status(json!({"list": [{"id": 1, "status": 3, "message": "x"}]}));
+    fn shape_edda_status_renames_the_message() {
+        let apps: Vec<EddaApplication> = decode(json!([{"id": "1", "status": 3, "message": "x"}]));
+        let listed = output(shape_edda_status(&apps));
         assert_eq!(
             listed["applications"][0]["authorization"], "failed",
             "list shape labelled"
@@ -1195,30 +1237,24 @@ mod tests {
             listed["applications"][0]["failure_reason"], "x",
             "message renamed"
         );
-        let single = shape_edda_status(json!({"id": 2, "status": 1}));
         assert_eq!(
-            single["applications"][0]["authorization"], "authorized",
-            "object shape wrapped"
-        );
-        assert_eq!(
-            shape_edda_status(json!({"list": []}))["applications"],
+            output(shape_edda_status(&[]))["applications"],
             json!([]),
             "empty stays empty"
         );
     }
 
     #[test]
-    fn shape_money_records_masks_and_allowlists_withdrawals() {
-        let mut value = json!({"list": [{"id": 1, "state": 4, "bank_account": "012345678901",
-            "fee": "5", "raw_state": 4, "payee_name": "CHAN TAI MAN"}]});
-        shape_money_records(
-            &mut value,
-            "list",
-            "state",
-            WITHDRAWAL_STATE,
-            20,
-            WITHDRAWAL_FIELDS,
-        );
+    fn withdrawals_are_masked_and_allowlisted() {
+        let item: Withdrawal = decode(json!({"id": "1", "state": 4,
+            "bank_account": "012345678901", "fee": "5", "raw_state": 4,
+            "payee_name": "CHAN TAI MAN"}));
+        let resp = WithdrawalsResponse {
+            list: vec![item],
+            total: 1,
+            has_more: false,
+        };
+        let value = output(shape_withdrawals(&resp, &[]));
         let item = &value["list"][0];
         assert_eq!(item["bank_account"], "****8901", "account masked");
         assert_eq!(item["fee"], "5", "allowlisted field kept");
@@ -1229,17 +1265,14 @@ mod tests {
     }
 
     #[test]
-    fn shape_money_records_summarizes_deposit_vouchers() {
-        let mut value = json!({"items": [{"id": 1, "state_code": 1,
-            "vouchers": [{"key": "k", "img_url": "https://x/y.png"}]}]});
-        shape_money_records(
-            &mut value,
-            "items",
-            "state_code",
-            DEPOSIT_STATE,
-            20,
-            DEPOSIT_FIELDS,
-        );
+    fn deposits_summarize_vouchers() {
+        let item: Deposit = decode(json!({"id": "1", "state_code": 1,
+            "vouchers": [{"key": "k", "img_url": "https://x/y.png"}]}));
+        let resp = DepositsResponse {
+            items: vec![item],
+            has_more: false,
+        };
+        let value = output(shape_deposits(&resp));
         let item = &value["items"][0];
         assert_eq!(item["voucher_count"], 1, "vouchers summarized");
         assert!(item.get("vouchers").is_none(), "voucher urls dropped");
@@ -1272,7 +1305,7 @@ mod tests {
             "cash": [], "stocks": [{"code": "AAPL", "name": "苹果", "amount": "100", "state": 0,
                 "usi_attachments": ["k"], "is_reality": 0, "street_amount": "0"}],
         });
-        shape_transfer(record.as_object_mut().expect("object"), &TRANSFER_IN);
+        shape_transfer_in(record.as_object_mut().expect("object"));
         assert_eq!(record["account"], "****4555", "other-broker account masked");
         assert!(record.get("exec_at").is_none(), "1970 placeholder dropped");
         assert!(
@@ -1302,8 +1335,9 @@ mod tests {
 
     #[test]
     fn shape_transfer_out_names_the_broker_like_transfer_in() {
-        let mut record = json!({"name_en": "Futu Securities", "state_code": 0});
-        shape_transfer(record.as_object_mut().expect("object"), &TRANSFER_OUT);
+        let record: StockTransferOut =
+            decode(json!({"name_en": "Futu Securities", "state_code": 0}));
+        let record = output(shape_transfer_out(&record));
         assert_eq!(record["broker_en"], "Futu Securities", "renamed");
         assert!(record.get("name_en").is_none(), "old name gone");
     }
@@ -1312,7 +1346,7 @@ mod tests {
     fn shape_transfer_completed_without_exec_date_stops_at_update() {
         let mut done = json!({"state_code": 3, "created_at": "2024-01-01T00:00:00Z",
             "exec_at": "0", "updated_at": "2024-01-06T00:00:00Z"});
-        shape_transfer(done.as_object_mut().expect("object"), &TRANSFER_IN);
+        shape_transfer_in(done.as_object_mut().expect("object"));
         assert!(
             done.get("exec_at").is_none(),
             "raw \"0\" placeholder dropped"
@@ -1324,17 +1358,14 @@ mod tests {
     }
 
     #[test]
-    fn shape_money_records_masks_long_display_account() {
-        let mut value = json!({"list": [{"display_bank_account": "012345678901"},
-            {"display_bank_account": "尾号 0578"}]});
-        shape_money_records(
-            &mut value,
-            "list",
-            "state",
-            WITHDRAWAL_STATE,
-            20,
-            WITHDRAWAL_FIELDS,
-        );
+    fn display_account_masks_long_runs_only() {
+        let resp = WithdrawalsResponse {
+            list: decode(json!([{"display_bank_account": "012345678901"},
+                {"display_bank_account": "尾号 0578"}])),
+            total: 2,
+            has_more: false,
+        };
+        let value = output(shape_withdrawals(&resp, &[]));
         assert_eq!(
             value["list"][0]["display_bank_account"], "****8901",
             "long run masked"
@@ -1349,7 +1380,7 @@ mod tests {
     fn shape_transfer_stops_the_clock_at_the_end() {
         let mut cancelled = json!({"state_code": 1, "created_at": "2024-01-01T00:00:00Z",
             "updated_at": "2024-01-11T00:00:00Z"});
-        shape_transfer(cancelled.as_object_mut().expect("object"), &TRANSFER_IN);
+        shape_transfer_in(cancelled.as_object_mut().expect("object"));
         assert_eq!(
             cancelled["days_in_process"], 10,
             "cancelled: until the last update"
@@ -1360,22 +1391,24 @@ mod tests {
             "exec_at": "2024-01-04T00:00:00Z", "app_state": "noticed",
             "name": "CHAN TAI MAN", "attachments": "[\"ai/x\"]",
             "stocks": [{"code": "700", "name": "Tencent"}]});
-        shape_transfer(done.as_object_mut().expect("object"), &TRANSFER_IN);
+        shape_transfer_in(done.as_object_mut().expect("object"));
         assert_eq!(done["days_in_process"], 3, "executed: until execution");
         assert_eq!(done["user_notified_broker"], true, "notified flag");
         assert!(done.get("name").is_none(), "holder name dropped");
         assert!(done.get("attachments").is_none(), "proof keys dropped");
         assert_eq!(done["stocks"][0]["name"], "Tencent", "stock name kept");
 
-        let mut rejected = json!({"state_code": 7, "created_at": "2024-01-01T00:00:00Z"});
-        shape_transfer(rejected.as_object_mut().expect("object"), &TRANSFER_OUT);
+        let rejected: StockTransferOut =
+            decode(json!({"state_code": 7, "created_at": "2024-01-01T00:00:00Z"}));
+        let rejected = output(shape_transfer_out(&rejected));
         assert!(
             rejected.get("days_in_process").is_none(),
             "no end date: no count"
         );
 
-        let mut open = json!({"state_code": 1, "created_at": "2024-01-01T00:00:00Z"});
-        shape_transfer(open.as_object_mut().expect("object"), &TRANSFER_OUT);
+        let open: StockTransferOut =
+            decode(json!({"state_code": 1, "created_at": "2024-01-01T00:00:00Z"}));
+        let open = output(shape_transfer_out(&open));
         assert!(
             open["days_in_process"].as_i64().is_some_and(|d| d > 300),
             "open: until now"
@@ -1385,8 +1418,16 @@ mod tests {
     #[test]
     fn date_range_converts_and_rejects() {
         let (s, e) = date_range(Some("2026-01-01"), Some("2026-01-01")).expect("valid dates");
-        assert_eq!(s.as_deref(), Some("1767196800"), "start of day, Hong Kong");
-        assert_eq!(e.as_deref(), Some("1767283199"), "end of day, Hong Kong");
+        assert_eq!(
+            s.map(OffsetDateTime::unix_timestamp),
+            Some(1_767_196_800),
+            "start of day, Hong Kong"
+        );
+        assert_eq!(
+            e.map(OffsetDateTime::unix_timestamp),
+            Some(1_767_283_199),
+            "end of day, Hong Kong"
+        );
         assert!(
             date_range(Some("yesterday"), None).is_err(),
             "bad date rejected"
@@ -1418,6 +1459,16 @@ mod tests {
             "above 20 upstream falls back to 10 rows, so cap at 20"
         );
     }
+
+    #[test]
+    fn transfer_out_state_rejects_undocumented_codes() {
+        assert_eq!(
+            transfer_out_state(6).ok(),
+            Some(StockTransferOutState::Failed),
+            "documented code"
+        );
+        assert!(transfer_out_state(9).is_err(), "undocumented code");
+    }
 }
 
 #[cfg(test)]
@@ -1428,6 +1479,15 @@ mod cs_prd_tests {
 
     use super::*;
     use serde_json::json;
+
+    fn codes(states: &str) -> String {
+        deposit_states(states)
+            .expect("valid states")
+            .into_iter()
+            .map(|s| i32::from(s).to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    }
 
     #[test]
     fn deposit_status_covers_every_state() {
@@ -1449,8 +1509,9 @@ mod cs_prd_tests {
     #[test]
     fn every_withdrawal_state_has_a_status() {
         for (code, label) in WITHDRAWAL_STATE {
+            let code = i32::try_from(*code).expect("small code");
             assert!(
-                withdrawal_status(*code).is_some(),
+                withdrawal_status(code).is_some(),
                 "{code} {label} needs a status"
             );
         }
@@ -1461,34 +1522,37 @@ mod cs_prd_tests {
 
     #[test]
     fn states_filter_accepts_codes_and_status_values() {
-        assert_eq!(deposit_state_filter("1").unwrap(), "1");
-        assert_eq!(deposit_state_filter("Pending").unwrap(), "0");
-        assert_eq!(
-            deposit_state_filter("finished, Failed").unwrap(),
-            "1,2,3,4,5"
+        assert_eq!(codes("1"), "1");
+        assert_eq!(codes("Pending"), "0");
+        assert_eq!(codes("finished, Failed"), "1,2,3,4,5");
+        assert_eq!(codes("2,Failed"), "2,3,4,5", "no duplicates");
+        assert!(deposit_states("Done").is_err());
+        assert!(
+            deposit_states("9").is_err(),
+            "an undocumented code is rejected, not dropped"
         );
-        assert_eq!(
-            deposit_state_filter("2,Failed").unwrap(),
-            "2,3,4,5",
-            "no duplicates"
-        );
-        assert!(deposit_state_filter("Done").is_err());
     }
 
     #[test]
     fn withdrawals_get_status_and_payee_bank() {
-        let mut value = json!({"list": [
-            {"id": 1, "state": 4, "bank_account": "****8901"},
-            {"id": 2, "state": 1, "bank_account": "****0000"},
-            {"id": 3, "state": 5}
-        ]});
-        add_status(&mut value, "list", "state", withdrawal_status);
-        let cards = [
-            json!({"bank": "HSBC", "account": "****8901"}),
-            json!({"bank": "BOC", "account": "****1111"}),
-        ];
-        add_payee_bank(&mut value, &cards);
-        let list = value["list"].as_array().unwrap();
+        let resp = WithdrawalsResponse {
+            list: serde_json::from_value(json!([
+                {"id": "1", "state": 4, "bank_account": "012345678901"},
+                {"id": "2", "state": 1, "bank_account": "55550000"},
+                {"id": "3", "state": 5}
+            ]))
+            .expect("withdrawals decode"),
+            total: 3,
+            has_more: false,
+        };
+        let cards: Vec<BankCard> = serde_json::from_value(json!([
+            {"bank": "HSBC", "account": "88888901"},
+            {"bank": "BOC", "account": "1111"},
+        ]))
+        .expect("cards decode");
+        let mut value = shape_withdrawals(&resp, &cards);
+        strip_nulls(&mut value);
+        let list = value["list"].as_array().expect("list");
         assert_eq!(list[0]["status"], "Finished");
         assert_eq!(list[0]["bank_name"], "HSBC");
         assert_eq!(list[0]["account_number"], "****8901");
@@ -1504,8 +1568,15 @@ mod cs_prd_tests {
 
     #[test]
     fn deposits_get_status() {
-        let mut value = json!({"items": [{"id": 1, "state_code": 0}, {"id": 2, "state_code": 3}]});
-        add_status(&mut value, "items", "state_code", deposit_status);
+        let resp = DepositsResponse {
+            items: serde_json::from_value(json!([
+                {"id": "1", "state_code": 0},
+                {"id": "2", "state_code": 3}
+            ]))
+            .expect("deposits decode"),
+            has_more: false,
+        };
+        let value = shape_deposits(&resp);
         assert_eq!(value["items"][0]["status"], "Pending");
         assert_eq!(
             value["items"][1]["status"], "Failed",
@@ -1539,6 +1610,87 @@ mod cs_prd_tests {
             state_of(Some(3)).as_deref(),
             Some("3"),
             "a filter is sent as is"
+        );
+    }
+}
+
+#[cfg(test)]
+mod golden_tests {
+    //! The output of each SDK-backed tool for a full upstream reply, against
+    //! the output the raw gateway path produced for the same reply before the
+    //! tools moved to the SDK (`*.expected.json`, generated by that code).
+    //! Key order is not compared: it followed upstream's field order.
+
+    use super::*;
+    use crate::tools::support::http_client::localize_hong_kong;
+
+    fn fixture(name: &str) -> Value {
+        let path = format!(
+            "{}/src/tools/fixtures/account/{name}.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(&path).expect("fixture file exists");
+        serde_json::from_str(&text).expect("fixture is JSON")
+    }
+
+    /// The tool output for a shaped value, as `finish` renders it.
+    fn rendered(mut value: Value) -> Value {
+        strip_empty_strings(&mut value);
+        strip_nulls(&mut value);
+        localize_hong_kong(&mut value);
+        value
+    }
+
+    fn cards() -> Vec<BankCard> {
+        serde_json::from_value(fixture("bank_cards")["list"].clone()).expect("cards decode")
+    }
+
+    #[test]
+    fn edda_authorizations_match_the_raw_path() {
+        assert_eq!(
+            rendered(edda_output(&cards())),
+            fixture("edda_authorizations.expected")
+        );
+    }
+
+    #[test]
+    fn edda_status_matches_the_raw_path() {
+        let apps: Vec<EddaApplication> =
+            serde_json::from_value(fixture("edda_status")["list"].clone()).expect("decode");
+        assert_eq!(
+            rendered(shape_edda_status(&apps)),
+            fixture("edda_status.expected")
+        );
+    }
+
+    #[test]
+    fn stock_transfers_out_match_the_raw_path() {
+        let records: Vec<StockTransferOut> =
+            serde_json::from_value(fixture("stock_transfers_out")["records"].clone())
+                .expect("decode");
+        assert_eq!(
+            rendered(shape_transfers_out(&records)),
+            fixture("stock_transfers_out.expected")
+        );
+    }
+
+    #[test]
+    fn withdrawals_match_the_raw_path() {
+        let resp: WithdrawalsResponse =
+            serde_json::from_value(fixture("withdrawals")).expect("decode");
+        assert!(!resp.has_more, "3 records of a 20-record page");
+        assert_eq!(
+            rendered(shape_withdrawals(&resp, &cards())),
+            fixture("withdrawals.expected")
+        );
+    }
+
+    #[test]
+    fn deposits_match_the_raw_path() {
+        let resp: DepositsResponse = serde_json::from_value(fixture("deposits")).expect("decode");
+        assert_eq!(
+            rendered(shape_deposits(&resp)),
+            fixture("deposits.expected")
         );
     }
 }

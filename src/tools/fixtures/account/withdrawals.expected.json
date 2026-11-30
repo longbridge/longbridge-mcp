@@ -1,0 +1,49 @@
+{
+  "list": [
+    {
+      "id": "70001",
+      "currency": "HKD",
+      "amount": "5000.00",
+      "order_id": "W2026112500001",
+      "created_at": "2025-11-25T17:59:06+08:00",
+      "state": 4,
+      "state_label": "remitted",
+      "fee": "0.00",
+      "settlement_amount": "5000.00",
+      "display_bank_account": "尾号 8901",
+      "state_description": "已汇出",
+      "user_bank_swift_code": "HSBCHKHH",
+      "bank_account": "****8901",
+      "status": "Finished",
+      "bank_name": "HSBC",
+      "account_number": "****8901"
+    },
+    {
+      "id": "70002",
+      "currency": "USD",
+      "amount": "100",
+      "order_id": "W2026112600002",
+      "created_at": "2025-11-26T17:59:06+08:00",
+      "state": 15,
+      "state_label": "awaiting_confirmation",
+      "settlement_amount": "0",
+      "display_bank_account": "****2233",
+      "state_description": "待确认",
+      "status": "Pending"
+    },
+    {
+      "id": "70003",
+      "currency": "HKD",
+      "amount": "250.50",
+      "order_id": "W2026112700003",
+      "created_at": "2025-11-27T17:59:06+08:00",
+      "state": 42,
+      "fee": "10",
+      "settlement_amount": "240.50",
+      "bank_account": "****8888",
+      "account_number": "****8888"
+    }
+  ],
+  "total": 3,
+  "has_more": false
+}

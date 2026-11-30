@@ -1098,13 +1098,45 @@ impl McpContext {
     /// Build an SDK `Config` for this request. See `pin_upstream` for
     /// when the three upstream URLs are pinned versus left to the SDK.
     pub fn create_config(&self) -> Arc<longbridge::Config> {
+        Arc::new(self.build_config(false))
+    }
+
+    /// Build an `AssetContext` for the AP account tools (bank cards, eDDA,
+    /// stock transfers, deposits, withdrawals, rewards).
+    ///
+    /// These tools used to call the gateway through [`Self::create_http_client`],
+    /// so the context forwards the client's headers the same way, and a client
+    /// that sent no `accept-language` gets an empty one instead of the SDK's
+    /// default language: upstream then localizes the status texts as before.
+    pub fn create_asset_context(&self) -> longbridge::asset::AssetContext {
+        longbridge::asset::AssetContext::new(Arc::new(self.build_config(true)))
+    }
+
+    /// The SDK `Config` behind [`Self::create_config`]; with `forward_headers`
+    /// it also carries the client's forwarded headers (see
+    /// [`Self::create_asset_context`]).
+    fn build_config(&self, forward_headers: bool) -> longbridge::Config {
         let mut config =
             longbridge::Config::from_oauth(longbridge::oauth::OAuth::from_token(&self.token))
                 .dont_print_quote_packages()
-                .enable_overnight()
-                // Identify MCP-originated requests on the Context path (REST and
-                // WebSocket upgrades), mirroring how longbridge-cli tags itself.
-                .header("user-agent", self.user_agent());
+                .enable_overnight();
+        if forward_headers {
+            // Set before this server's own headers below, which win, as in
+            // `create_http_client`.
+            for (key, value) in &self.extra_headers {
+                config = config.header(key.as_str(), value.as_str());
+            }
+            if !self
+                .extra_headers
+                .iter()
+                .any(|(key, _)| key == "accept-language")
+            {
+                config = config.header("accept-language", "");
+            }
+        }
+        // Identify MCP-originated requests on the Context path (REST and
+        // WebSocket upgrades), mirroring how longbridge-cli tags itself.
+        config = config.header("user-agent", self.user_agent());
         if self.pin_upstream() {
             config = config
                 .http_url(crate::endpoints::http_url())
@@ -1129,7 +1161,7 @@ impl McpContext {
         if let Ok(tool) = CURRENT_TOOL.try_with(|t| *t) {
             config = config.header("x-mcp-tool", tool);
         }
-        Arc::new(config)
+        config
     }
 
     /// Build an SDK `HttpClient` for this request. The base URL follows the same

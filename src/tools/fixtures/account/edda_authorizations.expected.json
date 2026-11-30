@@ -1,0 +1,59 @@
+{
+  "authorizations": [
+    {
+      "card_id": "434810",
+      "bank": "389 MOX Bank",
+      "bank_en": "MOX Bank",
+      "account": "****4216",
+      "card_binding": "bound",
+      "flow": "hk_edda",
+      "name": "eDDA",
+      "currency": "HKD",
+      "authorization": "authorized",
+      "max_amount": "100000.00",
+      "max_amount_unlimited": false,
+      "daily_max_count": "5",
+      "daily_max_count_unlimited": false,
+      "expiry_date": "2027-01-01T00:00:00+08:00",
+      "long_term_valid": false,
+      "is_support": 1,
+      "doc_reviewing": false,
+      "no_prior_deposit_reviewing": false
+    },
+    {
+      "card_id": "434810",
+      "bank": "389 MOX Bank",
+      "bank_en": "MOX Bank",
+      "account": "****4216",
+      "card_binding": "bound",
+      "flow": "hk_sdda",
+      "name": "eDDA",
+      "currency": "USD",
+      "authorization": "failed",
+      "failure_reason": "bank rejected",
+      "max_amount_unlimited": true,
+      "daily_max_count_unlimited": true,
+      "long_term_valid": true,
+      "is_support": 1,
+      "doc_reviewing": true,
+      "no_prior_deposit_reviewing": false
+    },
+    {
+      "card_id": "500001",
+      "bank": "HSBC",
+      "bank_en": "HSBC",
+      "account": "****8901",
+      "bind_state": 7,
+      "flow": "hk_edda",
+      "name": "eDDA",
+      "currency": "HKD",
+      "status": 8,
+      "max_amount_unlimited": false,
+      "daily_max_count_unlimited": false,
+      "long_term_valid": false,
+      "is_support": 0,
+      "doc_reviewing": false,
+      "no_prior_deposit_reviewing": true
+    }
+  ]
+}

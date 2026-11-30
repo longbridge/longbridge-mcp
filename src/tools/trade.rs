@@ -493,6 +493,20 @@ fn ap_account_balance_json(
     result: &[AccountBalance],
 ) -> Result<serde_json::Value, serde_json::Error> {
     let mut value = serde_json::to_value(result)?;
+    // SDK 5.6 added `cash_infos[].redemption_cash` (reading as 0 when
+    // upstream omits it). Left out so the output stays what it was; exposing
+    // it is a separate decision.
+    if let Some(balances) = value.as_array_mut() {
+        for cash_info in balances
+            .iter_mut()
+            .filter_map(|balance| balance.get_mut("cash_infos"))
+            .filter_map(serde_json::Value::as_array_mut)
+            .flatten()
+            .filter_map(serde_json::Value::as_object_mut)
+        {
+            cash_info.remove("redemption_cash");
+        }
+    }
     strip_trailing_zeros(&mut value);
     Ok(value)
 }

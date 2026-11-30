@@ -1,0 +1,5 @@
+{"list":[
+ {"id":"70001","currency":"HKD","amount":"5000.00","order_id":"W2026112500001","created_at":"1764064746","state":4,"bank_account":"012345678901","account_channel":"lb","fee":"0.00","settlement_amount":"5000.00","disable_link":false,"display_bank_account":"尾号 8901","state_description":"已汇出","raw_state":4,"user_bank_swift_code":"HSBCHKHH"},
+ {"id":"70002","currency":"USD","amount":"100","order_id":"W2026112600002","created_at":"1764151146","state":15,"bank_account":"","account_channel":"lb","fee":"","settlement_amount":"0","disable_link":false,"display_bank_account":"6222020200112233","state_description":"待确认","raw_state":15,"user_bank_swift_code":""},
+ {"id":"70003","currency":"HKD","amount":"250.50","order_id":"W2026112700003","created_at":"1764237546","state":42,"bank_account":"99998888","account_channel":"lb","fee":"10","settlement_amount":"240.50","disable_link":true,"display_bank_account":"","state_description":"","raw_state":42,"user_bank_swift_code":""}
+],"total":3}

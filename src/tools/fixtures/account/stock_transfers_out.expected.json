@@ -1,0 +1,86 @@
+{
+  "records": [
+    {
+      "id": "881",
+      "order_id": "T881",
+      "market": "HK",
+      "account": "****4555",
+      "code": "B01234",
+      "app_state": "noticed",
+      "state": "已完成",
+      "stocks": [
+        {
+          "market": "HK",
+          "name_en": "Tencent",
+          "code": "00700",
+          "amount": "100",
+          "counter_id": "ST/HK/700",
+          "name": "腾讯控股",
+          "state": 1,
+          "currency": "HKD",
+          "state_label": "succeeded"
+        }
+      ],
+      "agree_at": "2025-11-26T17:59:06+08:00",
+      "created_at": "2025-11-25T17:59:06+08:00",
+      "updated_at": "2025-11-28T18:00:00+08:00",
+      "broker": "富途证券",
+      "exec_at": "2025-11-27T17:59:06+08:00",
+      "state_code": 3,
+      "days_in_process": 2,
+      "process_at": "2025-11-26T03:46:40+08:00",
+      "broker_en": "Futu Securities",
+      "state_label": "completed",
+      "user_notified_broker": true
+    },
+    {
+      "id": "882",
+      "order_id": "T882",
+      "market": "US",
+      "account": "****6655",
+      "code": "B05678",
+      "app_state": "default",
+      "state": "已拒绝",
+      "reason": "account name mismatch",
+      "stocks": [
+        {
+          "market": "US",
+          "name_en": "Apple",
+          "code": "AAPL",
+          "amount": "10.5",
+          "counter_id": "ST/US/AAPL",
+          "name": "苹果",
+          "state": 2,
+          "currency": "USD",
+          "state_label": "failed"
+        }
+      ],
+      "refuse_at": "2025-11-26T17:59:06+08:00",
+      "created_at": "2025-11-25T17:59:06+08:00",
+      "updated_at": "2025-11-26T17:59:06+08:00",
+      "broker": "老虎证券",
+      "state_code": 7,
+      "days_in_process": 1,
+      "broker_en": "Tiger Brokers",
+      "state_label": "rejected",
+      "user_notified_broker": false
+    },
+    {
+      "id": "883",
+      "order_id": "T883",
+      "market": "HK",
+      "code": "B01234",
+      "app_state": "default",
+      "state": "已撤销",
+      "stocks": [],
+      "created_at": "2025-11-25T17:59:06+08:00",
+      "updated_at": "2025-11-28T18:00:00+08:00",
+      "broker": "富途证券",
+      "state_code": 4,
+      "days_in_process": 3,
+      "broker_en": "Futu Securities",
+      "state_label": "cancelled",
+      "user_notified_broker": false
+    }
+  ]
+}
