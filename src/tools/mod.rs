@@ -2070,14 +2070,16 @@ const TOOL_ENDPOINTS: &[(&str, u8)] = &[
     ("delete_watchlist_group", V2),
     ("dividend_detail", V2 | PUBLIC),
     ("estimate_max_purchase_quantity", V2),
-    ("etf_docs", V2 | PUBLIC),
+    // Not on `/public`: US-account only.
+    ("etf_docs", V2),
     ("exchange_rate", V2 | PUBLIC),
     // Not on `/public`: it calls Frankfurter directly, not OpenAPI.
     ("fx_rate", V2),
     ("get_me", V2),
     ("executive", V2 | PUBLIC),
     ("financial_report", V2 | PUBLIC),
-    ("financial_report_key_metrics", V2 | PUBLIC),
+    // Not on `/public`: US-account only.
+    ("financial_report_key_metrics", V2),
     ("financial_report_snapshot", V2 | PUBLIC),
     ("fund_holder", V2 | PUBLIC),
     ("fund_positions", V2),
@@ -8225,6 +8227,9 @@ mod tests {
             "submit_order",
             // Calls Frankfurter directly, not OpenAPI.
             "fx_rate",
+            // US-account only; not served on `/public`.
+            "etf_docs",
+            "financial_report_key_metrics",
         ] {
             assert!(!public.contains(tool), "/public must not contain `{tool}`");
         }
