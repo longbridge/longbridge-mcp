@@ -1,14 +1,13 @@
 //! Reward-center read tools: the user's activity reward records, coupon
 //! cards, and the orders a coupon was applied to.
 //!
-//! `reward_records` and `coupon_orders` read through the SDK's typed
-//! `AssetContext`. `coupons` stays on the raw gateway path: it passes every
-//! card field through (minus app styling), including ones the SDK's `Coupon`
-//! does not model (e.g. `fund_interest`).
+//! All three read through the SDK's typed `AssetContext`. The SDK's `Coupon`
+//! does not model the server's undocumented `fund_interest` object (always
+//! null in the replies seen so far), so `coupons` no longer lists it.
 
 use longbridge::asset::{
-    CouponOrder, CouponOrderType, GetRewardRecordsOptions, RewardDetailKind, RewardRecord,
-    RewardType,
+    Coupon, CouponOrder, CouponOrderType, CouponsResponse, GetCouponsOptions,
+    GetRewardRecordsOptions, RewardDetailKind, RewardRecord, RewardType,
 };
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
@@ -18,8 +17,10 @@ use serde_json::{Value, json};
 use time::OffsetDateTime;
 
 use crate::serialize::{convert_unix_paths, drop_keys, strip_empty_strings, strip_nulls};
-use crate::tools::support::account::{self, decimal_number, decimal_text, hk_time, sdk_call_paced};
-use crate::tools::support::http_client::{http_get_value, value_result_hong_kong};
+use crate::tools::support::account::{
+    self, decimal_number, decimal_text, hk_time, sdk_call, sdk_call_paced,
+};
+use crate::tools::support::http_client::value_result_hong_kong;
 
 /// Reward-center `status` codes (from the app's reward page).
 const REWARD_STATUS: &[(i64, &str)] = &[
@@ -249,13 +250,6 @@ pub struct CouponOrdersParam {
     pub card_id: String,
 }
 
-fn page_params(page: Option<u32>, size: Option<u32>) -> (String, String) {
-    (
-        page.unwrap_or(1).max(1).to_string(),
-        size.unwrap_or(20).clamp(1, 50).to_string(),
-    )
-}
-
 /// Flatten one reward record into `{reward_type, reward_type_label, …the
 /// fields of its detail object}`. The SDK reads the first of the `cash` /
 /// `card` / `prize` detail objects (upstream sends the unused ones as null)
@@ -444,11 +438,11 @@ pub async fn reward_records(
     value_result_hong_kong(value)
 }
 
-/// Map the `status` parameter to the upstream `card_status` filter.
-fn card_status_code(status: Option<&str>) -> Result<&'static str, McpError> {
+/// Whether the `status` parameter asks for expired coupons.
+fn expired_requested(status: Option<&str>) -> Result<bool, McpError> {
     match status.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-        None | Some("") | Some("valid") => Ok("-1"),
-        Some("expired") => Ok("2"),
+        None | Some("") | Some("valid") => Ok(false),
+        Some("expired") => Ok(true),
         Some(other) => Err(McpError::invalid_params(
             format!("invalid status '{other}': expected \"valid\" or \"expired\""),
             None,
@@ -456,62 +450,121 @@ fn card_status_code(status: Option<&str>) -> Result<&'static str, McpError> {
     }
 }
 
-/// List the user's coupon cards.
-pub async fn coupons(
-    mctx: &crate::tools::McpContext,
-    p: CouponsParam,
-) -> Result<CallToolResult, McpError> {
-    let client = mctx.create_http_client();
-    let channel = mctx.account_channel();
-    let status = card_status_code(p.status.as_deref())?;
-    let (current, page_size) = page_params(p.page, p.size);
-    let mut params = vec![
-        ("current", current.as_str()),
-        ("page_size", page_size.as_str()),
-        ("card_status", status),
-        ("account_channel", channel.as_str()),
-    ];
-    if let Some(t) = p
-        .card_type
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-    {
-        params.push(("card_type", t));
+/// Put each typed code back to the server's number: an SDK `x` with an
+/// `x_raw` companion takes the raw value (dropped when the server sent none),
+/// and the companion goes. The tool's output kept the server's codes.
+fn restore_raw_codes(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            let raw_keys: Vec<String> = map
+                .keys()
+                .filter(|k| k.ends_with("_raw"))
+                .cloned()
+                .collect();
+            for raw_key in raw_keys {
+                let base = raw_key.trim_end_matches("_raw").to_string();
+                match map.remove(&raw_key) {
+                    Some(Value::Null) | None => {
+                        map.remove(&base);
+                    }
+                    Some(raw) => {
+                        map.insert(base, raw);
+                    }
+                }
+            }
+            map.values_mut().for_each(restore_raw_codes);
+        }
+        Value::Array(items) => items.iter_mut().for_each(restore_raw_codes),
+        _ => {}
     }
-    let mut raw = http_get_value(&client, "/v1/account/cards", &params).await?;
-    // The app splits the list into pinned top / main / bottom sections; a
-    // support answer needs them as one list. The pinned sections come back
-    // on every page, so they are merged on the first page only.
-    let sections: &[&str] = if p.page.unwrap_or(1) <= 1 {
-        &["top_list", "list", "bottom_list"]
+}
+
+/// One coupon as the tool lists it, before the shared card shaping: the
+/// SDK's typed coupon with the server's codes, `no_expiry` only when set, and
+/// the account channel the request was made for.
+fn coupon_value(coupon: &Coupon, channel: &str) -> Value {
+    let mut value = serde_json::to_value(coupon).unwrap_or(Value::Null);
+    restore_raw_codes(&mut value);
+    // The SDK names the stock coupon's fallback `type` `fallback_type`.
+    if let Some(fallback) = value
+        .pointer_mut("/stock/fallback")
+        .and_then(Value::as_object_mut)
+        && let Some(kind) = fallback.remove("fallback_type")
+    {
+        fallback.insert("type".into(), kind);
+    }
+    if let Some(card) = value.as_object_mut() {
+        if card.get("no_expiry") == Some(&Value::Bool(false)) {
+            card.remove("no_expiry");
+        }
+        card.insert("account_channel".into(), Value::String(channel.to_string()));
+    }
+    value
+}
+
+/// The `coupons` output for one page of the coupon list. The app splits the
+/// list into pinned top / main / bottom sections; a support answer needs them
+/// as one list. The pinned sections come back on every page, so they are
+/// merged on the first page only.
+fn coupons_value(
+    resp: &CouponsResponse,
+    first_page: bool,
+    with_terms: bool,
+    channel: &str,
+) -> Value {
+    let sections: Vec<&Vec<Coupon>> = if first_page {
+        vec![&resp.top_list, &resp.list, &resp.bottom_list]
     } else {
-        &["list"]
+        vec![&resp.list]
     };
     let cards: Vec<Value> = sections
-        .iter()
-        .filter_map(|key| raw.get_mut(*key).map(Value::take))
-        .filter_map(|section| match section {
-            Value::Array(cards) => Some(cards),
-            _ => None,
-        })
+        .into_iter()
         .flatten()
+        .map(|coupon| coupon_value(coupon, channel))
         .collect();
     let mut value = json!({
         "cards": cards,
-        "total": raw.get("total"),
-        "expired_count": raw.get("expired_count"),
+        "total": resp.total.to_string(),
+        "expired_count": resp.expired_count.to_string(),
     });
     drop_keys(&mut value, CARD_UI_KEYS);
     convert_unix_paths(&mut value, CARD_TIME_PATHS);
     if let Some(cards) = value.get_mut("cards").and_then(Value::as_array_mut) {
-        let with_terms = p.with_terms.unwrap_or(false);
         cards
             .iter_mut()
             .for_each(|card| shape_coupon(card, with_terms));
     }
     strip_empty_strings(&mut value);
     strip_nulls(&mut value);
+    value
+}
+
+/// List the user's coupon cards.
+pub async fn coupons(
+    mctx: &crate::tools::McpContext,
+    p: CouponsParam,
+) -> Result<CallToolResult, McpError> {
+    let expired = expired_requested(p.status.as_deref())?;
+    let page = p.page.unwrap_or(1).max(1);
+    let mut options = GetCouponsOptions::new()
+        .page(page as i32)
+        .page_size(p.size.unwrap_or(20).clamp(1, 50) as i32)
+        .expired(expired);
+    if let Some(t) = p
+        .card_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    {
+        options = options.card_type(t);
+    }
+    let resp = sdk_call(mctx.create_asset_context().coupons(options)).await?;
+    let value = coupons_value(
+        &resp,
+        page <= 1,
+        p.with_terms.unwrap_or(false),
+        &mctx.account_channel(),
+    );
     value_result_hong_kong(value)
 }
 
@@ -818,15 +871,19 @@ mod tests {
     }
 
     #[test]
-    fn card_status_code_maps_and_rejects() {
-        assert_eq!(card_status_code(None).ok(), Some("-1"), "default is valid");
+    fn expired_requested_maps_and_rejects() {
         assert_eq!(
-            card_status_code(Some("Expired")).ok(),
-            Some("2"),
+            expired_requested(None).ok(),
+            Some(false),
+            "default is valid"
+        );
+        assert_eq!(
+            expired_requested(Some("Expired")).ok(),
+            Some(true),
             "case-insensitive"
         );
         assert!(
-            card_status_code(Some("used")).is_err(),
+            expired_requested(Some("used")).is_err(),
             "unsupported filter"
         );
     }
@@ -885,6 +942,37 @@ mod golden_tests {
             .collect();
         let value = json!({ "rewards": rows, "searched_all": true });
         assert_eq!(rendered(value), fixture("reward_records_dated.expected"));
+    }
+
+    /// `coupons` cannot match the raw path byte for byte: that path passed
+    /// upstream's mixed wire formats through, and the SDK normalizes them.
+    /// `coupons.expected.json` is the SDK path's output, checked against the
+    /// raw path's for the same reply; the differences are all of these kinds:
+    /// int64 strings come out as numbers (`"500"` → `500`) and decimals as
+    /// text (`12.5` → `"12.5"`); enum names as the server's codes
+    /// (`"HkStockWarrant"` → `2`, so commission `targets` now names every
+    /// type); `"0"` placeholder times are omitted; and a term the server left
+    /// out comes back as the SDK's default.
+    #[test]
+    fn coupons_match_the_reviewed_output() {
+        let resp: CouponsResponse =
+            serde_json::from_value(fixture("coupons")).expect("coupons decode");
+        let mut value = coupons_value(&resp, true, false, "lb");
+        localize_hong_kong(&mut value);
+        assert_eq!(value, fixture("coupons.expected"));
+    }
+
+    /// Later pages repeat the pinned sections; only the first page keeps
+    /// them.
+    #[test]
+    fn coupons_later_pages_skip_pinned_sections() {
+        let resp: CouponsResponse =
+            serde_json::from_value(fixture("coupons")).expect("coupons decode");
+        let value = coupons_value(&resp, false, false, "lb");
+        assert_eq!(
+            value["cards"].as_array().map(Vec::len),
+            Some(resp.list.len())
+        );
     }
 
     #[test]

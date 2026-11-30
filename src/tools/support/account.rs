@@ -1,6 +1,6 @@
 //! Shared plumbing for the AP account tools that read through the SDK's
 //! `AssetContext` (eDDA, stock transfers out, deposits, withdrawals, reward
-//! records, coupon orders).
+//! records, coupons, coupon orders).
 //!
 //! These tools used to shape the gateway's raw JSON, and their output is a
 //! contract: the helpers here render the SDK's typed values back the way that
