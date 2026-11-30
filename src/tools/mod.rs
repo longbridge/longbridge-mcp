@@ -2055,7 +2055,8 @@ const TOOL_ENDPOINTS: &[(&str, u8)] = &[
     ("alert_disable", V2),
     ("alert_enable", V2),
     ("alert_list", V2),
-    ("anomaly", V2 | PUBLIC),
+    // Not on `/public`: the upstream needs a member ID.
+    ("anomaly", V2),
     ("broker_holding", V2 | PUBLIC),
     ("broker_holding_daily", V2 | PUBLIC),
     ("broker_holding_detail", V2 | PUBLIC),
@@ -2082,25 +2083,42 @@ const TOOL_ENDPOINTS: &[(&str, u8)] = &[
     // Not on `/public`: US-account only.
     ("financial_report_key_metrics", V2),
     ("financial_report_snapshot", V2 | PUBLIC),
-    ("fund_holder", V2 | PUBLIC),
+    // Not on `/public`: the funds service needs an account channel.
+    ("fund_holder", V2),
     ("fund_positions", V2),
     // fund (mutual fund) channel — read-only.
-    ("fund_hot", V2 | PUBLIC),
-    ("fund_list", V2 | PUBLIC),
-    ("fund_filters", V2 | PUBLIC),
-    ("fund_detail", V2 | PUBLIC),
-    ("fund_analysis", V2 | PUBLIC),
-    ("fund_analysis_detail", V2 | PUBLIC),
-    ("fund_trend", V2 | PUBLIC),
-    ("fund_annual_returns", V2 | PUBLIC),
-    ("fund_quarterly_returns", V2 | PUBLIC),
-    ("fund_performance", V2 | PUBLIC),
-    ("fund_performance_comparison", V2 | PUBLIC),
-    ("fund_nav", V2 | PUBLIC),
-    ("fund_nav_history", V2 | PUBLIC),
-    ("fund_nav_range", V2 | PUBLIC),
-    ("fund_holdings", V2 | PUBLIC),
-    ("fund_stock_holdings", V2 | PUBLIC),
+    // Not on `/public`: the funds service needs an account channel.
+    ("fund_hot", V2),
+    // Not on `/public`: the funds service needs an account channel.
+    ("fund_list", V2),
+    // Not on `/public`: the funds service needs an account channel.
+    ("fund_filters", V2),
+    // Not on `/public`: the funds service needs an account channel.
+    ("fund_detail", V2),
+    // Not on `/public`: the funds service needs an account channel.
+    ("fund_analysis", V2),
+    // Not on `/public`: the funds service needs an account channel.
+    ("fund_analysis_detail", V2),
+    // Not on `/public`: the funds service needs an account channel.
+    ("fund_trend", V2),
+    // Not on `/public`: the funds service needs an account channel.
+    ("fund_annual_returns", V2),
+    // Not on `/public`: the funds service needs an account channel.
+    ("fund_quarterly_returns", V2),
+    // Not on `/public`: the funds service needs an account channel.
+    ("fund_performance", V2),
+    // Not on `/public`: the funds service needs an account channel.
+    ("fund_performance_comparison", V2),
+    // Not on `/public`: the funds service needs an account channel.
+    ("fund_nav", V2),
+    // Not on `/public`: the funds service needs an account channel.
+    ("fund_nav_history", V2),
+    // Not on `/public`: the funds service needs an account channel.
+    ("fund_nav_range", V2),
+    // Not on `/public`: the funds service needs an account channel.
+    ("fund_holdings", V2),
+    // Not on `/public`: the funds service needs an account channel.
+    ("fund_stock_holdings", V2),
     ("fund_position_overview", V2),
     ("fund_position", V2),
     ("fund_position_performance", V2),
@@ -8239,6 +8257,26 @@ mod tests {
             "ipo_detail",
             "ipo_listed",
             "exchange_rate",
+            // Upstreams that need an account channel or a member ID, which
+            // a partner token does not carry.
+            "anomaly",
+            "fund_analysis",
+            "fund_analysis_detail",
+            "fund_annual_returns",
+            "fund_detail",
+            "fund_filters",
+            "fund_holder",
+            "fund_holdings",
+            "fund_hot",
+            "fund_list",
+            "fund_nav",
+            "fund_nav_history",
+            "fund_nav_range",
+            "fund_performance",
+            "fund_performance_comparison",
+            "fund_quarterly_returns",
+            "fund_stock_holdings",
+            "fund_trend",
         ] {
             assert!(!public.contains(tool), "/public must not contain `{tool}`");
         }
