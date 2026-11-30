@@ -2072,7 +2072,8 @@ const TOOL_ENDPOINTS: &[(&str, u8)] = &[
     ("estimate_max_purchase_quantity", V2),
     // Not on `/public`: US-account only.
     ("etf_docs", V2),
-    ("exchange_rate", V2 | PUBLIC),
+    // Not on `/public`: its route sits under an account scope upstream.
+    ("exchange_rate", V2),
     // Not on `/public`: it calls Frankfurter directly, not OpenAPI.
     ("fx_rate", V2),
     ("get_me", V2),
@@ -2126,9 +2127,12 @@ const TOOL_ENDPOINTS: &[(&str, u8)] = &[
     ("institution_rating_industry_rank", V2 | PUBLIC),
     ("institutional_views", V2 | PUBLIC),
     ("invest_relation", V2 | PUBLIC),
-    ("ipo_calendar", V2 | PUBLIC),
-    ("ipo_detail", V2 | PUBLIC),
-    ("ipo_listed", V2 | PUBLIC),
+    // Not on `/public`: its route sits under an account scope upstream.
+    ("ipo_calendar", V2),
+    // Not on `/public`: its route sits under an account scope upstream.
+    ("ipo_detail", V2),
+    // Not on `/public`: its route sits under an account scope upstream.
+    ("ipo_listed", V2),
     ("ipo_subscriptions", V2),
     ("macrodata", V2 | PUBLIC),
     ("macrodata_indicators", V2 | PUBLIC),
@@ -8230,6 +8234,11 @@ mod tests {
             // US-account only; not served on `/public`.
             "etf_docs",
             "financial_report_key_metrics",
+            // Routes under the order / portfolio-asset scopes upstream.
+            "ipo_calendar",
+            "ipo_detail",
+            "ipo_listed",
+            "exchange_rate",
         ] {
             assert!(!public.contains(tool), "/public must not contain `{tool}`");
         }
