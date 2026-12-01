@@ -599,6 +599,11 @@ fn shape_edda_status(value: Value) -> Value {
     json!({ "applications": applications })
 }
 
+/// The `state` that asks the transfer record lists for every state, as the
+/// app's "All" filter sends. Upstream reads `state` as a plain int32, so an
+/// absent `state` is 0 there — "submitted" — and would hide every other state.
+const TRANSFER_STATE_ALL: i32 = -1;
+
 /// Query parameters shared by the transfer-in and transfer-out record lists.
 fn transfer_params(
     p: &StockTransferParam,
@@ -612,9 +617,7 @@ fn transfer_params(
     if let Some(market) = &p.market {
         params.push(("market", market.trim().to_uppercase()));
     }
-    if let Some(state) = p.state {
-        params.push(("state", state.to_string()));
-    }
+    params.push(("state", p.state.unwrap_or(TRANSFER_STATE_ALL).to_string()));
     if let Some(start) = &p.start {
         params.push((
             "start",
@@ -1507,6 +1510,35 @@ mod cs_prd_tests {
         assert_eq!(
             value["items"][1]["status"], "Failed",
             "cancelled is not Finished"
+        );
+    }
+
+    #[test]
+    fn transfer_params_ask_for_every_state_by_default() {
+        let state_of = |state: Option<i32>| {
+            let p = StockTransferParam {
+                market: None,
+                state,
+                start: None,
+                end: None,
+                page: None,
+                size: None,
+            };
+            transfer_params(&p, "lb".to_string())
+                .expect("params build")
+                .into_iter()
+                .find(|(key, _)| *key == "state")
+                .map(|(_, value)| value)
+        };
+        assert_eq!(
+            state_of(None).as_deref(),
+            Some("-1"),
+            "no state filter must send -1, not leave upstream to read 0 (submitted)"
+        );
+        assert_eq!(
+            state_of(Some(3)).as_deref(),
+            Some("3"),
+            "a filter is sent as is"
         );
     }
 }
