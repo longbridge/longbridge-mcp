@@ -529,6 +529,21 @@ fn error_hint(err: &McpError) -> Option<&'static str> {
         );
     }
 
+    // A tool withheld from Hong Kong accounts: refused before routing, with
+    // nothing to substitute, so the model must stop rather than look for an
+    // equivalent the way the DC-region hint below suggests.
+    if err
+        .data
+        .as_ref()
+        .is_some_and(|d| d.get("account_channel_restricted").is_some())
+    {
+        return Some(
+            "Hint: this tool is not available for Longbridge Hong Kong accounts, and no other \
+             tool provides the same data. Do not retry and do not look for a substitute; tell \
+             the user this feature is not available for their account.",
+        );
+    }
+
     // Checked before the rate-limit class below: `openapi_error_code()` and
     // `dc_region_restricted()` are mutually exclusive on any given
     // `longbridge::Error`, so a DC-region-restricted error always has
@@ -1441,6 +1456,43 @@ fn papertrading_rejection(name: &str, account_channel: &str) -> (String, serde_j
     (message, data)
 }
 
+/// Tools withheld from Longbridge Hong Kong accounts (see
+/// [`is_hong_kong_channel`]): hidden from `tools/list` and refused by
+/// `call_tool` before any upstream request. A product decision, not a
+/// data-center limit, so it is keyed on the token's account channel rather
+/// than on [`longbridge::DcRegion`].
+const HK_HIDDEN_TOOLS: &[&str] = &["signals", "signal_detail"];
+
+/// Whether `account_channel` is a Longbridge Hong Kong channel: `lb` or
+/// `lb_hk`, case-insensitive and trimmed. [`McpContext::account_channel`]
+/// falls back to `lb` for a token that names no channel, so such a token
+/// counts as Hong Kong too.
+fn is_hong_kong_channel(account_channel: &str) -> bool {
+    let channel = account_channel.trim();
+    channel.eq_ignore_ascii_case("lb") || channel.eq_ignore_ascii_case("lb_hk")
+}
+
+/// True when `name` is withheld from accounts on `account_channel` — i.e. it
+/// should be hidden from `tools/list` and rejected by `call_tool`.
+fn is_hidden_for_account_channel(name: &str, account_channel: &str) -> bool {
+    HK_HIDDEN_TOOLS.contains(&name) && is_hong_kong_channel(account_channel)
+}
+
+/// The rejection for an [`HK_HIDDEN_TOOLS`] tool called by a Hong Kong
+/// account. There is no alternative tool, so [`tool_error`] marks it
+/// `recoverable: none` with a do-not-retry hint.
+fn hk_account_rejection(name: &str, account_channel: &str) -> (String, serde_json::Value) {
+    let message = format!(
+        "`{name}` is not available for Longbridge Hong Kong accounts. There is no equivalent; \
+         do not retry."
+    );
+    let data = serde_json::json!({
+        "error_code": "account_channel_restricted",
+        "account_channel_restricted": { "account_channel": account_channel },
+    });
+    (message, data)
+}
+
 fn dc_region_rejection(name: &str, region: longbridge::DcRegion) -> (String, serde_json::Value) {
     let mut message =
         format!("Tool `{name}` is not available for accounts in the {region} data center.");
@@ -1476,6 +1528,20 @@ fn is_hidden_for_dc_region(name: &str, region: longbridge::DcRegion) -> bool {
         longbridge::DcRegion::Us => AP_ONLY_TOOLS.contains(&name),
         longbridge::DcRegion::Ap => US_ONLY_TOOLS.contains(&name),
     }
+}
+
+/// Drop from `tools` every tool an account in `region` on `account_channel`
+/// cannot call: the other data center's tools and those withheld from its
+/// channel. `call_tool` refuses the same tools by name.
+fn retain_visible_tools(
+    tools: &mut Vec<rmcp::model::Tool>,
+    region: longbridge::DcRegion,
+    account_channel: &str,
+) {
+    tools.retain(|t| {
+        !is_hidden_for_dc_region(t.name.as_ref(), region)
+            && !is_hidden_for_account_channel(t.name.as_ref(), account_channel)
+    });
 }
 
 /// Description phrase marking a tool that returns its US-specific variant for
@@ -7185,6 +7251,18 @@ impl ServerHandler for Longbridge {
                     data,
                 )));
             }
+            // Account-channel gate: tools withheld from Hong Kong accounts are
+            // refused here, so hiding them from `tools/list` is not cosmetic.
+            let channel = mctx.account_channel();
+            if is_hidden_for_account_channel(request.name.as_ref(), &channel) {
+                let (message, data) = hk_account_rejection(request.name.as_ref(), &channel);
+                return Ok(CallToolResponse::from(rejected_call(
+                    &request.name,
+                    client,
+                    message,
+                    data,
+                )));
+            }
             // Paper-trading gate: upstream runs a paper-trading request made
             // with a real-money OAuth token against the real-money account,
             // so a money-moving call is refused here before it is routed.
@@ -7334,7 +7412,7 @@ impl ServerHandler for Longbridge {
             };
             if let Ok(mctx) = extract_context(&context) {
                 let region = mctx.dc_region().await;
-                tools.retain(|t| !is_hidden_for_dc_region(t.name.as_ref(), region));
+                retain_visible_tools(&mut tools, region, &mctx.account_channel());
             }
             tools
         };
@@ -7673,6 +7751,179 @@ mod tests {
         assert!(
             !text.contains("reconnect this MCP server"),
             "no re-auth advice"
+        );
+    }
+
+    /// Tokens for the account-channel tests: `lb`, `lb_hk` and a token
+    /// naming no channel are Hong Kong; the others are not.
+    fn hk_channel_cases() -> Vec<(&'static str, super::McpContext, bool)> {
+        let plain = |token: String| super::McpContext {
+            token,
+            language: None,
+            client_user_agent: None,
+            extra_headers: Vec::new(),
+        };
+        vec![
+            ("lb", ctx_for("lb", false), true),
+            ("lb_hk", ctx_for("lb_hk", false), true),
+            ("LB", ctx_for("LB", false), true),
+            (
+                "ac=lb",
+                plain(crate::auth::jwt::test_token(
+                    r#"{"sub":"access_token","ac":"lb"}"#,
+                )),
+                true,
+            ),
+            (
+                "no channel",
+                plain(crate::auth::jwt::test_token(r#"{"sub":"access_token"}"#)),
+                true,
+            ),
+            ("undecodable token", plain(String::new()), true),
+            ("lb_sg", ctx_for("lb_sg", false), false),
+            ("lbsg", ctx_for("lbsg", false), false),
+            ("lbus", ctx_for("lbus", false), false),
+            ("lb_us", ctx_for("lb_us", false), false),
+            ("lb_papertrading", ctx_for("lb_papertrading", false), false),
+        ]
+    }
+
+    #[test]
+    fn hong_kong_channels_are_recognised() {
+        for channel in ["lb", "lb_hk", "LB", "Lb_Hk", " lb ", "lb_hk\n"] {
+            assert!(
+                super::is_hong_kong_channel(channel),
+                "{channel:?} must count as Hong Kong"
+            );
+        }
+        for channel in [
+            "lb_papertrading",
+            "lb_sg",
+            "lbsg",
+            "lbus",
+            "lb_us",
+            "lbhk_x",
+            "",
+        ] {
+            assert!(
+                !super::is_hong_kong_channel(channel),
+                "{channel:?} must not count as Hong Kong"
+            );
+        }
+    }
+
+    #[test]
+    fn hk_hidden_tools_are_registered() {
+        let live = super::list_tools();
+        for name in super::HK_HIDDEN_TOOLS {
+            assert!(
+                live.iter().any(|t| t.name == *name),
+                "`{name}` is withheld from Hong Kong accounts but is not a registered tool"
+            );
+        }
+    }
+
+    #[test]
+    fn signals_are_hidden_from_hong_kong_accounts_only() {
+        use longbridge::DcRegion;
+
+        let listed = |tools: &[rmcp::model::Tool], name: &str| tools.iter().any(|t| t.name == name);
+        for (label, ctx, hk) in hk_channel_cases() {
+            let channel = ctx.account_channel();
+            let region =
+                if channel.eq_ignore_ascii_case("lbus") || channel.eq_ignore_ascii_case("lb_us") {
+                    DcRegion::Us
+                } else {
+                    DcRegion::Ap
+                };
+            for (endpoint, base) in [
+                ("main", super::tools_main_endpoint()),
+                ("v2", super::tools_v2_endpoint()),
+            ] {
+                let mut tools = base.to_vec();
+                super::retain_visible_tools(&mut tools, region, &channel);
+                for name in ["signals", "signal_detail"] {
+                    assert_eq!(
+                        listed(&tools, name),
+                        !hk,
+                        "{label}: `{name}` listed on the {endpoint} endpoint"
+                    );
+                }
+                assert_eq!(
+                    listed(&tools, "security_facts"),
+                    listed(base, "security_facts"),
+                    "{label}: security_facts is unaffected on the {endpoint} endpoint"
+                );
+                // Nothing else is withheld by channel: the only difference from
+                // the region-only filter is the two signal tools.
+                let mut region_only = base.to_vec();
+                super::retain_visible_tools(&mut region_only, region, "lb_sg");
+                let expected = region_only.len() - if hk { 2 } else { 0 };
+                assert_eq!(
+                    tools.len(),
+                    expected,
+                    "{label}: {endpoint} endpoint withholds only the signal tools"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn signals_calls_are_refused_for_hong_kong_accounts_only() {
+        for (label, ctx, hk) in hk_channel_cases() {
+            let channel = ctx.account_channel();
+            for name in ["signals", "signal_detail"] {
+                assert_eq!(
+                    super::is_hidden_for_account_channel(name, &channel),
+                    hk,
+                    "{label}: `{name}` refused"
+                );
+            }
+            for name in ["security_facts", "quote", "submit_order"] {
+                assert!(
+                    !super::is_hidden_for_account_channel(name, &channel),
+                    "{label}: `{name}` must stay callable"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn hk_account_rejection_is_terminal_with_a_no_retry_hint() {
+        let (message, data) = super::hk_account_rejection("signals", "lb");
+        assert_eq!(
+            message,
+            "`signals` is not available for Longbridge Hong Kong accounts. There is no \
+             equivalent; do not retry.",
+            "message"
+        );
+        let result = super::rejected_call("signals", "test", message, data);
+        assert_eq!(
+            result.is_error,
+            Some(true),
+            "rejection is an isError result"
+        );
+        let text = result
+            .content
+            .first()
+            .and_then(|c| c.as_text())
+            .map(|t| t.text.clone())
+            .expect("rejection carries a text envelope");
+        let envelope: serde_json::Value =
+            serde_json::from_str(&text).expect("rejection envelope is JSON");
+        assert_eq!(
+            envelope["error_code"], "account_channel_restricted",
+            "error code"
+        );
+        assert_eq!(envelope["recoverable"], "none", "not retryable");
+        let hint = envelope["hint"].as_str().expect("rejection carries a hint");
+        assert!(
+            hint.contains("Do not retry") && hint.contains("no other tool"),
+            "hint says stop and that nothing substitutes: {hint}"
+        );
+        assert!(
+            !hint.contains("reconnect") && !hint.contains("equivalent tool"),
+            "no re-auth or substitute advice: {hint}"
         );
     }
 
