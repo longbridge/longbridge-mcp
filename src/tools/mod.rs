@@ -2191,8 +2191,8 @@ const TOOL_ENDPOINTS: &[(&str, u8)] = &[
     ("sharelist_sort", V2),
     ("short_margin", V2),
     ("short_trades", V2 | PUBLIC),
-    ("signal_detail", V2 | PUBLIC),
-    ("signals", V2 | PUBLIC),
+    ("signal_detail", V2),
+    ("signals", V2),
     ("statement_export", V2),
     ("statement_list", V2),
     ("static_info", V2 | PUBLIC),
@@ -8257,6 +8257,9 @@ mod tests {
             "ipo_detail",
             "ipo_listed",
             "exchange_rate",
+            // Not offered on `/public`.
+            "signals",
+            "signal_detail",
             // Upstreams that need an account channel or a member ID, which
             // a partner token does not carry.
             "anomaly",
