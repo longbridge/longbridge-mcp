@@ -1492,7 +1492,7 @@
     },
     "security_facts": {
       "title": "銘柄ファクト（カタリスト）",
-      "description": "指定銘柄のファクト（カタリスト）イベントを照会します —— 異常検知、ファクター値、データソース、自然言語による要約を含み、期間と件数で絞り込めます。ファクトは戦略が反応する対象であり、シグナルは key_fact_id でトリガーとなったファクトを示します。{facts: [{fact_id, fact_type, direction, occur_time, symbols_info: [{symbol, security_name}], factors: [{name, factor_groups, long_short_direction, trigger_condition, anomaly_detection}], data_source: [{source_name, type, url, icon}], nl_info: {title, sub_title, summary, invest_anal, eli_explain}}]} を返します",
+      "description": "指定銘柄のファクト（カタリスト）イベントを照会します —— 異常検知、ファクター値、データソース、自然言語による要約を含み、期間と件数で絞り込めます。ファクトは戦略が反応する対象です。{facts: [{fact_id, fact_type, direction, occur_time, symbols_info: [{symbol, security_name}], factors: [{name, factor_groups, long_short_direction, trigger_condition, anomaly_detection}], data_source: [{source_name, type, url, icon}], nl_info: {title, sub_title, summary, invest_anal, eli_explain}}]} を返します",
       "properties": {
         "symbol": "照会する銘柄コード（例：`AAPL.US`、`700.HK`）",
         "begin_time": "照会開始時刻。UTC タイムゾーン、形式は 2006-01-02T15:04:05Z。空欄の場合は利用可能な最も古いデータから開始します",

@@ -1492,7 +1492,7 @@
     },
     "security_facts": {
       "title": "證券事實（催化劑）",
-      "description": "查詢指定證券的事實（催化劑）事件 —— 異動偵測、因子讀數、資料來源及自然語言摘要，可按時間範圍和數量篩選。事實是策略反應的對象：訊號以 key_fact_id 指明其觸發事實。返回 {facts: [{fact_id, fact_type, direction, occur_time, symbols_info: [{symbol, security_name}], factors: [{name, factor_groups, long_short_direction, trigger_condition, anomaly_detection}], data_source: [{source_name, type, url, icon}], nl_info: {title, sub_title, summary, invest_anal, eli_explain}}]}",
+      "description": "查詢指定證券的事實（催化劑）事件 —— 異動偵測、因子讀數、資料來源及自然語言摘要，可按時間範圍和數量篩選。事實是策略反應的對象。返回 {facts: [{fact_id, fact_type, direction, occur_time, symbols_info: [{symbol, security_name}], factors: [{name, factor_groups, long_short_direction, trigger_condition, anomaly_detection}], data_source: [{source_name, type, url, icon}], nl_info: {title, sub_title, summary, invest_anal, eli_explain}}]}",
       "properties": {
         "symbol": "要查詢的證券代碼，例如 `AAPL.US` 或 `700.HK`",
         "begin_time": "查詢起始時間，UTC 時區，格式為 2006-01-02T15:04:05Z；留空則從最早可用資料開始",

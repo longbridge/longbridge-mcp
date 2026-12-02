@@ -287,9 +287,20 @@ fn tool_error(name: &str, err: &McpError) -> CallToolResult {
         "message": message,
         "recoverable": recoverable,
         "hint": hint,
-        "data": serde_json::Value::Null,
+        "data": envelope_data(err),
     });
     CallToolResult::error(vec![ContentBlock::text(envelope.to_string())])
+}
+
+/// The `data` of a failed call's envelope: the account channel behind an
+/// account-channel restriction, so a client can tell which channel was
+/// refused; `null` for every other error.
+fn envelope_data(err: &McpError) -> serde_json::Value {
+    err.data
+        .as_ref()
+        .and_then(|d| d.get("account_channel_restricted"))
+        .cloned()
+        .unwrap_or(serde_json::Value::Null)
 }
 
 /// Hint for a write tool whose request got no response.
@@ -529,7 +540,7 @@ fn error_hint(err: &McpError) -> Option<&'static str> {
         );
     }
 
-    // A tool withheld from Hong Kong accounts: refused before routing, with
+    // A tool withheld from the account's channel: refused before routing, with
     // nothing to substitute, so the model must stop rather than look for an
     // equivalent the way the DC-region hint below suggests.
     if err
@@ -538,9 +549,9 @@ fn error_hint(err: &McpError) -> Option<&'static str> {
         .is_some_and(|d| d.get("account_channel_restricted").is_some())
     {
         return Some(
-            "Hint: this tool is not available for Longbridge Hong Kong accounts, and no other \
-             tool provides the same data. Do not retry and do not look for a substitute; tell \
-             the user this feature is not available for their account.",
+            "Hint: this tool is not available for this account, and no other tool provides the \
+             same data. Do not retry and do not look for a substitute; tell the user this \
+             feature is not supported for their account.",
         );
     }
 
@@ -1479,12 +1490,13 @@ fn is_hidden_for_account_channel(name: &str, account_channel: &str) -> bool {
 }
 
 /// The rejection for an [`HK_HIDDEN_TOOLS`] tool called by a Hong Kong
-/// account. There is no alternative tool, so [`tool_error`] marks it
-/// `recoverable: none` with a do-not-retry hint.
+/// account. The text does not name the account's region, which is inferred
+/// from the token and may be wrong; the channel it was inferred from is
+/// returned as structured data. There is no alternative tool, so
+/// [`tool_error`] marks it `recoverable: none` with a do-not-retry hint.
 fn hk_account_rejection(name: &str, account_channel: &str) -> (String, serde_json::Value) {
     let message = format!(
-        "`{name}` is not available for Longbridge Hong Kong accounts. There is no equivalent; \
-         do not retry."
+        "`{name}` is not available for this account. There is no equivalent; do not retry."
     );
     let data = serde_json::json!({
         "error_code": "account_channel_restricted",
@@ -5103,7 +5115,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fact::SecurityFactsResponse>(),
-        description = "List a security's fact (catalyst) events — anomaly detections, factor readings, data sources and natural-language summaries — filtered by time range and count. Facts are what strategies react to: a signal names its trigger in key_fact_id. Returns {facts: [{fact_id, fact_type, direction, occur_time, symbols_info: [{symbol, security_name}], factors: [{name, factor_groups, long_short_direction, trigger_condition, anomaly_detection}], data_source: [{source_name, type, url, icon}], nl_info: {title, sub_title, summary, invest_anal, eli_explain}}]}."
+        description = "List a security's fact (catalyst) events — anomaly detections, factor readings, data sources and natural-language summaries — filtered by time range and count. Facts are what strategies react to. Returns {facts: [{fact_id, fact_type, direction, occur_time, symbols_info: [{symbol, security_name}], factors: [{name, factor_groups, long_short_direction, trigger_condition, anomaly_detection}], data_source: [{source_name, type, url, icon}], nl_info: {title, sub_title, summary, invest_anal, eli_explain}}]}."
     )]
     async fn security_facts(
         &self,
@@ -7785,6 +7797,15 @@ mod tests {
             ("lbus", ctx_for("lbus", false), false),
             ("lb_us", ctx_for("lb_us", false), false),
             ("lb_papertrading", ctx_for("lb_papertrading", false), false),
+            (
+                "us_lb_apex",
+                // A US API-key access token: `us_` region prefix, channel in `ac`.
+                plain(format!(
+                    "us_{}",
+                    crate::auth::jwt::test_token(r#"{"sub":"access_token","ac":"us_lb_apex"}"#)
+                )),
+                false,
+            ),
         ]
     }
 
@@ -7802,6 +7823,7 @@ mod tests {
             "lbsg",
             "lbus",
             "lb_us",
+            "us_lb_apex",
             "lbhk_x",
             "",
         ] {
@@ -7830,12 +7852,13 @@ mod tests {
         let listed = |tools: &[rmcp::model::Tool], name: &str| tools.iter().any(|t| t.name == name);
         for (label, ctx, hk) in hk_channel_cases() {
             let channel = ctx.account_channel();
-            let region =
-                if channel.eq_ignore_ascii_case("lbus") || channel.eq_ignore_ascii_case("lb_us") {
-                    DcRegion::Us
-                } else {
-                    DcRegion::Ap
-                };
+            // US channels (`lbus`, `lb_us`, `us_lb_apex`) live in the US data
+            // center; every other case here is an AP account.
+            let region = if channel.to_ascii_lowercase().contains("us") {
+                DcRegion::Us
+            } else {
+                DcRegion::Ap
+            };
             for (endpoint, base) in [
                 ("main", super::tools_main_endpoint()),
                 ("v2", super::tools_v2_endpoint()),
@@ -7893,8 +7916,7 @@ mod tests {
         let (message, data) = super::hk_account_rejection("signals", "lb");
         assert_eq!(
             message,
-            "`signals` is not available for Longbridge Hong Kong accounts. There is no \
-             equivalent; do not retry.",
+            "`signals` is not available for this account. There is no equivalent; do not retry.",
             "message"
         );
         let result = super::rejected_call("signals", "test", message, data);
@@ -7916,6 +7938,15 @@ mod tests {
             "error code"
         );
         assert_eq!(envelope["recoverable"], "none", "not retryable");
+        assert_eq!(
+            envelope["data"],
+            serde_json::json!({ "account_channel": "lb" }),
+            "the refused channel is returned as structured data"
+        );
+        assert!(
+            !text.contains("Hong Kong"),
+            "the text does not assert the account's region: {text}"
+        );
         let hint = envelope["hint"].as_str().expect("rejection carries a hint");
         assert!(
             hint.contains("Do not retry") && hint.contains("no other tool"),
@@ -7925,6 +7956,175 @@ mod tests {
             !hint.contains("reconnect") && !hint.contains("equivalent tool"),
             "no re-auth or substitute advice: {hint}"
         );
+    }
+
+    /// A local stand-in for the upstream gateway: counts every connection it
+    /// accepts and answers each request with an empty `200`.
+    async fn spawn_counting_upstream() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind a local port for the fake upstream");
+        let url = format!(
+            "http://{}",
+            listener.local_addr().expect("fake upstream has an address")
+        );
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&hits);
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                counter.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let _ = socket.read(&mut buf).await;
+                    let _ = socket
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                        .await;
+                });
+            }
+        });
+        (url, hits)
+    }
+
+    /// Drive `ServerHandler::call_tool` the way the HTTP transport does: a
+    /// real in-process MCP session supplies the peer, and the request `Parts`
+    /// carry the bearer token the auth middleware would attach. Upstream
+    /// requests are redirected to `upstream` (the token must be `us_`-prefixed
+    /// so its upstream is pinned to the overridable URL).
+    async fn call_tool_end_to_end(
+        token: String,
+        name: &str,
+        upstream: &str,
+    ) -> rmcp::model::CallToolResult {
+        use rmcp::ServerHandler;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let serving = tokio::spawn(async move {
+            rmcp::serve_server(super::Longbridge, server)
+                .await
+                .expect("in-process MCP session starts")
+        });
+        let (reader, mut writer) = tokio::io::split(client);
+        let mut reader = BufReader::new(reader);
+        let initialize = serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+            "protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"hk-test","version":"1"}
+        }});
+        writer
+            .write_all(format!("{initialize}\n").as_bytes())
+            .await
+            .expect("send initialize");
+        let mut line = String::new();
+        reader
+            .read_line(&mut line)
+            .await
+            .expect("read initialize response");
+        writer
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n")
+            .await
+            .expect("send initialized");
+        let running = serving.await.expect("MCP session task joins");
+
+        let mut parts = axum::http::Request::builder()
+            .uri("/mcp")
+            .body(())
+            .expect("request builds")
+            .into_parts()
+            .0;
+        parts
+            .extensions
+            .insert(crate::auth::middleware::BearerToken(token));
+        let mut context = rmcp::service::RequestContext::new(
+            rmcp::model::NumberOrString::Number(2),
+            running.peer().clone(),
+        );
+        context.extensions.insert(parts);
+        let request: rmcp::model::CallToolRequestParams = serde_json::from_value(
+            serde_json::json!({ "name": name, "arguments": { "symbol": "AAPL.US" } }),
+        )
+        .expect("tool call request parses");
+
+        let response = crate::endpoints::UPSTREAM_OVERRIDE
+            .scope(
+                upstream.to_string(),
+                super::Longbridge.call_tool(request, context),
+            )
+            .await
+            .expect("call_tool returns a tool result");
+        match response {
+            rmcp::model::CallToolResponse::Complete(result) => result,
+            other => panic!("expected a completed tool result, got {other:?}"),
+        }
+    }
+
+    /// End to end through `call_tool`: a Hong Kong token is refused without a
+    /// single upstream connection, while the same call with a non-Hong Kong
+    /// token does reach the (fake) upstream, proving the harness would see
+    /// one.
+    #[tokio::test]
+    async fn call_tool_refuses_signals_for_hong_kong_before_any_upstream_request() {
+        use std::sync::atomic::Ordering;
+
+        if super::McpContext::http_url_override_configured() {
+            eprintln!(
+                "skipping call_tool_refuses_signals_for_hong_kong_before_any_upstream_request: an \
+                 HTTP upstream override is set, which unpins the us_ path"
+            );
+            return;
+        }
+        let token = |payload: &str| format!("us_{}", crate::auth::jwt::test_token(payload));
+        tokio::time::timeout(std::time::Duration::from_secs(20), async {
+            let (upstream, hits) = spawn_counting_upstream().await;
+            for (label, payload) in [
+                ("ac=lb", r#"{"sub":"access_token","ac":"lb"}"#),
+                ("ac=LB_HK", r#"{"sub":"access_token","ac":"LB_HK"}"#),
+                ("no channel", r#"{"sub":"access_token"}"#),
+            ] {
+                for name in ["signals", "signal_detail"] {
+                    let result = call_tool_end_to_end(token(payload), name, &upstream).await;
+                    assert_eq!(result.is_error, Some(true), "{label}: `{name}` refused");
+                    let text = result
+                        .content
+                        .first()
+                        .and_then(|c| c.as_text())
+                        .map(|t| t.text.clone())
+                        .expect("refusal carries a text envelope");
+                    let envelope: serde_json::Value =
+                        serde_json::from_str(&text).expect("refusal envelope is JSON");
+                    assert_eq!(
+                        envelope["error_code"], "account_channel_restricted",
+                        "{label}: `{name}` error code"
+                    );
+                    assert_eq!(envelope["recoverable"], "none", "{label}: `{name}`");
+                }
+            }
+            assert_eq!(
+                hits.load(Ordering::SeqCst),
+                0,
+                "a refused call must not open any upstream connection"
+            );
+
+            let allowed = call_tool_end_to_end(
+                token(r#"{"sub":"access_token","ac":"us_lb_apex"}"#),
+                "signals",
+                &upstream,
+            )
+            .await;
+            let text = format!("{allowed:?}");
+            assert!(
+                !text.contains("account_channel_restricted"),
+                "a non-Hong Kong token is not refused: {text}"
+            );
+            assert!(
+                hits.load(Ordering::SeqCst) > 0,
+                "an allowed call reaches the fake upstream, so the zero above is meaningful"
+            );
+        })
+        .await
+        .expect("end-to-end call_tool test timed out");
     }
 
     #[test]
