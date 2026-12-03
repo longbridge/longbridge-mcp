@@ -1356,27 +1356,39 @@ fn names_brand(text: &str) -> bool {
     BRAND_NAMES.iter().any(|brand| lower.contains(brand))
 }
 
-/// Replace every whitespace-separated word that names the brand (a name, a
-/// host or a URL) with `upstream`, keeping surrounding brackets and
-/// punctuation. A safety net for upstream and transport error text on
-/// `/public`; the hints this server writes are brand-free already.
+/// Drop every whitespace-separated word that names the brand (a name, a host
+/// or a URL), with any brackets around it, keeping sentence punctuation after
+/// it. A safety net for upstream and transport error text on `/public`; the
+/// hints this server writes are brand-free already.
 fn scrub_brand(text: &str) -> String {
-    const OPEN: &[char] = &['(', '[', '"', '\'', '`'];
-    const CLOSE: &[char] = &[')', ']', '"', '\'', '`', '.', ',', ':', ';', '!', '?'];
-    text.split_inclusive(char::is_whitespace)
+    const PUNCT: &[char] = &['.', ',', ':', ';', '!', '?'];
+    let kept: String = text
+        .split_inclusive(char::is_whitespace)
         .map(|chunk| {
             let word = chunk.trim_end_matches(char::is_whitespace);
             if !names_brand(word) {
                 return chunk.to_string();
             }
             let space = &chunk[word.len()..];
-            let lead_len = word.len() - word.trim_start_matches(OPEN).len();
-            let trail_len = word.len() - word.trim_end_matches(CLOSE).len();
-            let lead = &word[..lead_len];
-            let trail = &word[word.len() - trail_len..];
-            format!("{lead}upstream{trail}{space}")
+            // The word goes, brackets and all; punctuation after it stays so
+            // the sentence still reads.
+            let punct = &word[word.trim_end_matches(PUNCT).len()..];
+            format!("{punct}{space}")
         })
-        .collect()
+        .collect();
+    // Tidy what the removals leave: doubled spaces and a space before
+    // punctuation.
+    let mut out = String::with_capacity(kept.len());
+    for c in kept.chars() {
+        if c == ' ' && out.ends_with(' ') {
+            continue;
+        }
+        if PUNCT.contains(&c) && out.ends_with(' ') {
+            out.pop();
+        }
+        out.push(c);
+    }
+    out.trim().to_string()
 }
 
 /// Scrub the brand from the text fields of an error envelope (an error, or a
@@ -8250,17 +8262,20 @@ mod tests {
     }
 
     #[test]
-    fn scrub_brand_replaces_brand_words_and_hosts() {
+    fn scrub_brand_drops_brand_words_and_hosts() {
+        let brand = super::BRAND_NAMES[0];
+        let url = format!("https://openapi.{brand}.com/v1/x");
         assert_eq!(
-            super::scrub_brand(
-                "error sending request for url \
-                 (https://openapi.longbridge.com/v1/x): client error"
-            ),
-            "error sending request for url (upstream): client error"
+            super::scrub_brand(&format!(
+                "error sending request for url ({url}): client error"
+            )),
+            "error sending request for url: client error",
+            "the address goes, brackets and all"
         );
         assert_eq!(
-            super::scrub_brand("Reconnect Longbridge to sign in"),
-            "Reconnect upstream to sign in"
+            super::scrub_brand(&format!("Reconnect {brand} to sign in")),
+            "Reconnect to sign in",
+            "a brand word goes"
         );
         assert_eq!(super::scrub_brand("no brand here"), "no brand here");
     }
@@ -8270,7 +8285,7 @@ mod tests {
         let envelope = super::CallToolResult::error(vec![super::ContentBlock::text(
             serde_json::json!({
                 "error_code": "internal_error",
-                "message": "error sending request for url (https://openapi.longbridge.com/v1/x)",
+                "message": format!("error sending request for url (https://openapi.{}.com/v1/x)", super::BRAND_NAMES[0]),
                 "recoverable": "backoff",
                 "hint": null,
             })
