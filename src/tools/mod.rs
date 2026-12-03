@@ -2626,7 +2626,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get candlestick data (OHLCV). Only symbol is required; period defaults to day, count to 100 (max 1000), forward_adjust to false, trade_sessions to all. period: 1m/5m/15m/30m/60m/day/week/month/year. trade_sessions: intraday/all. If the account's entitlement caps out below the requested count, this returns as many candles as allowed instead of erroring — check the returned array length against count if an exact number matters. Each bar's timestamp is its open time in the exchange's local time (HK/CN/SG +08:00, US America/New_York), so for day/week/month/year bars its date part is the trading date."
+        description = "Get candlestick data (OHLCV). Only symbol is required; period defaults to day, count to 100 (max 1000), forward_adjust to false, trade_sessions to all. period: 1m/5m/15m/30m/60m/day/week/month/year. trade_sessions: intraday/all. If the account's entitlement caps out below the requested count, this returns as many candles as allowed instead of erroring — check the returned array length against count if an exact number matters. Each bar's timestamp is its open time in the exchange's local time (HK/CN/SG +08:00, US America/New_York), so for day/week/month/year bars its date part is the trading date. Each bar also carries adjust: \"none\" (raw prices) or \"forward\" (forward-adjusted for splits and dividends), matching forward_adjust."
     )]
     async fn candlesticks(
         &self,
@@ -2649,7 +2649,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get historical candlestick data by offset from a reference time. Only symbol is required; period defaults to day (1m/5m/15m/30m/60m/day/week/month/year), count to 100, forward_adjust/forward to false, trade_sessions to all. If the account's entitlement caps out below the requested count, this returns as many candles as allowed instead of erroring — check the returned array length against count if an exact number matters. Each bar's timestamp is its open time in the exchange's local time (HK/CN/SG +08:00, US America/New_York), so for day/week/month/year bars its date part is the trading date."
+        description = "Get historical candlestick data by offset from a reference time. Only symbol is required; period defaults to day (1m/5m/15m/30m/60m/day/week/month/year), count to 100, forward_adjust/forward to false, trade_sessions to all. If the account's entitlement caps out below the requested count, this returns as many candles as allowed instead of erroring — check the returned array length against count if an exact number matters. Each bar's timestamp is its open time in the exchange's local time (HK/CN/SG +08:00, US America/New_York), so for day/week/month/year bars its date part is the trading date. Each bar also carries adjust: \"none\" (raw prices) or \"forward\" (forward-adjusted for splits and dividends), matching forward_adjust."
     )]
     async fn history_candlesticks_by_offset(
         &self,
@@ -2672,7 +2672,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get historical candlestick data by date range. Only symbol is required (with no start/end, the most recent 100 bars are returned — pass start/end for a specific range); period defaults to day (1m/5m/15m/30m/60m/day/week/month/year), forward_adjust to false, trade_sessions to all. Returns a top-level array of {timestamp, open, high, low, close, volume, turnover, trade_session}. Each bar's timestamp is its open time in the exchange's local time (HK/CN/SG +08:00, US America/New_York), so for day/week/month/year bars its date part is the trading date."
+        description = "Get historical candlestick data by date range. Only symbol is required (with no start/end, the most recent 100 bars are returned — pass start/end for a specific range); period defaults to day (1m/5m/15m/30m/60m/day/week/month/year), forward_adjust to false, trade_sessions to all. Returns a top-level array of {timestamp, open, high, low, close, volume, turnover, trade_session, adjust}; adjust is \"none\" (raw prices) or \"forward\" (forward-adjusted for splits and dividends), matching forward_adjust. Each bar's timestamp is its open time in the exchange's local time (HK/CN/SG +08:00, US America/New_York), so for day/week/month/year bars its date part is the trading date."
     )]
     async fn history_candlesticks_by_date(
         &self,
@@ -3478,7 +3478,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::us_market::FinancialReportResponse>(),
-        description = "Get financial reports (income statement, balance sheet, cash flow). kind: IS/BS/CF/ALL. report_type: af (annual), saf (semi-annual), q1/q2/q3, qf (quarterly full). Each line item carries its newest 8 periods by default; set periods for more. Returns {report, list: {i_s|b_s|c_f: {indicators: [{title, currency, has_yoy, accounts: [{name, field, percent, tip, industry_ranking, values: [{year, period, fp_end, value, yoy, ratio}]}]}]}}}. US accounts querying a .US symbol without kind are routed to a US-specific overview endpoint (is_list/bs_list/cf_list); passing kind explicitly always uses the generic path."
+        description = "Get financial reports (income statement, balance sheet, cash flow). kind: IS/BS/CF/ALL. report_type: af (annual), saf (semi-annual), q1/q2/q3, qf (quarterly full). Quarterly values (q1/q2/q3, qf) are single-quarter figures, not year-to-date; saf covers the half year and af the full year; there is no TTM. Each line item carries its newest 8 periods by default; set periods for more. Returns {report, list: {i_s|b_s|c_f: {indicators: [{title, currency, has_yoy, accounts: [{name, field, percent, tip, industry_ranking, values: [{year, period, fp_end, value, yoy, ratio}]}]}]}}}. US accounts querying a .US symbol without kind are routed to a US-specific overview endpoint (is_list/bs_list/cf_list); passing kind explicitly always uses the generic path."
     )]
     async fn financial_report(
         &self,
@@ -6039,7 +6039,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::us_market::FinancialStatementResponse>(),
-        description = "Get financial statements (income statement, balance sheet, or cash flow) for a security. kind (required): IS/BS/CF, one statement per call; call again for each statement you need. report: af (annual, default), saf (semi-annual), qf (quarterly full), q1/q2/q3. periods: how many reporting periods to return, newest first (default 8). Returns {report, currency, empty_fields, list[]}: list[] holds the reporting periods, most recent first, each with its fields[]{name, field, level, value, yoy} line items (yoy is year over year, as a ratio); it can be empty when no data is available. US accounts querying a .US symbol are routed to a US-specific statement endpoint (same report vocabulary and envelope); all other symbol/account combinations use the generic path."
+        description = "Get financial statements (income statement, balance sheet, or cash flow) for a security. kind (required): IS/BS/CF, one statement per call; call again for each statement you need. report: af (annual, default), saf (semi-annual), qf (quarterly full), q1/q2/q3. Quarterly values (q1/q2/q3, qf) are single-quarter figures, not year-to-date; saf covers the half year and af the full year; there is no TTM. periods: how many reporting periods to return, newest first (default 8). Returns {report, currency, empty_fields, list[]}: list[] holds the reporting periods, most recent first, each with its fields[]{name, field, level, value, yoy} line items (yoy is year over year, as a ratio); it can be empty when no data is available. US accounts querying a .US symbol are routed to a US-specific statement endpoint (same report vocabulary and envelope); all other symbol/account combinations use the generic path."
     )]
     async fn financial_statement(
         &self,

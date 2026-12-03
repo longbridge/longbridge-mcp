@@ -833,13 +833,35 @@ where
 /// date (see [`exchange_time`](crate::tools::support::exchange_time)).
 /// NOTE: the REST payload omits the SDK's `open_updated` flag — pending a
 /// gateway/backend addition (see verification report); not synthesized here.
-fn reshape_candlesticks(resp: &str, symbol: &str) -> Result<CallToolResult, McpError> {
+/// The `adjust` marker each bar carries: whether its prices are
+/// forward-adjusted for splits and dividends (`forward`) or raw (`none`).
+/// Upstream's reply does not say, so it is taken from the request.
+fn adjust_label(adjust: longbridge::quote::AdjustType) -> &'static str {
+    match adjust {
+        longbridge::quote::AdjustType::ForwardAdjust => "forward",
+        _ => "none",
+    }
+}
+
+fn reshape_candlesticks(
+    resp: &str,
+    symbol: &str,
+    adjust: longbridge::quote::AdjustType,
+) -> Result<CallToolResult, McpError> {
     let transformed =
         crate::serialize::transform_json(resp.as_bytes()).map_err(Error::Serialize)?;
     let mut value: serde_json::Value =
         serde_json::from_str(&transformed).map_err(Error::Serialize)?;
     if let Some(inner) = value.get_mut("candlesticks").map(serde_json::Value::take) {
         value = inner;
+    }
+    if let Some(bars) = value.as_array_mut() {
+        let label = serde_json::Value::from(adjust_label(adjust));
+        bars.iter_mut()
+            .filter_map(serde_json::Value::as_object_mut)
+            .for_each(|bar| {
+                bar.insert("adjust".into(), label.clone());
+            });
     }
     crate::serialize::drop_keys(&mut value, &["volume_str"]);
     crate::serialize::convert_unix_paths(&mut value, &["*.timestamp"]);
@@ -884,7 +906,7 @@ pub async fn candlesticks(
     })
     .await
     .map_err(|e| Error::longbridge(*e))?;
-    reshape_candlesticks(&resp, &p.symbol)
+    reshape_candlesticks(&resp, &p.symbol, adjust)
 }
 
 pub async fn history_candlesticks_by_offset(
@@ -943,7 +965,7 @@ pub async fn history_candlesticks_by_offset(
             return Err(err);
         }
     };
-    reshape_candlesticks(&resp, &p.symbol)
+    reshape_candlesticks(&resp, &p.symbol, adjust)
 }
 
 pub async fn history_candlesticks_by_date(
@@ -990,7 +1012,7 @@ pub async fn history_candlesticks_by_date(
             return Err(err);
         }
     };
-    let result = reshape_candlesticks(&resp, &p.symbol)?;
+    let result = reshape_candlesticks(&resp, &p.symbol, adjust)?;
     // With no range, upstream returns ~1000 bars (~170k chars), past what MCP
     // clients accept for one tool result. Keep the newest, like `candlesticks`.
     Ok(if unbounded {
@@ -1978,17 +2000,30 @@ mod tests {
         // 1793635200 = 2026-11-02T16:00:00Z, the HK/A-share bar for 2026-11-03.
         let hk = r#"{"candlesticks":[{"timestamp":"1793635200","close":"23784.000"}]}"#;
         assert_eq!(
-            bar_timestamps(super::reshape_candlesticks(hk, "HSI.HK").unwrap()),
+            bar_timestamps(
+                super::reshape_candlesticks(hk, "HSI.HK", longbridge::quote::AdjustType::NoAdjust)
+                    .unwrap()
+            ),
             ["2026-11-03T00:00:00+08:00"]
         );
         assert_eq!(
-            bar_timestamps(super::reshape_candlesticks(hk, "600519.SH").unwrap()),
+            bar_timestamps(
+                super::reshape_candlesticks(
+                    hk,
+                    "600519.SH",
+                    longbridge::quote::AdjustType::NoAdjust
+                )
+                .unwrap()
+            ),
             ["2026-11-03T00:00:00+08:00"]
         );
         // 1793332800 = 2026-10-30T04:00:00Z, the US bar for 2026-10-30 (EDT).
         let us = r#"{"candlesticks":[{"timestamp":"1793332800","close":"344.630"}]}"#;
         assert_eq!(
-            bar_timestamps(super::reshape_candlesticks(us, "AAPL.US").unwrap()),
+            bar_timestamps(
+                super::reshape_candlesticks(us, "AAPL.US", longbridge::quote::AdjustType::NoAdjust)
+                    .unwrap()
+            ),
             ["2026-10-30T00:00:00-04:00"]
         );
     }
@@ -2045,8 +2080,42 @@ mod tests {
     fn candlestick_timestamps_stay_utc_for_unknown_markets() {
         let raw = r#"{"candlesticks":[{"timestamp":"1793635200","close":"1.000"}]}"#;
         assert_eq!(
-            bar_timestamps(super::reshape_candlesticks(raw, "XYZ").unwrap()),
+            bar_timestamps(
+                super::reshape_candlesticks(raw, "XYZ", longbridge::quote::AdjustType::NoAdjust)
+                    .unwrap()
+            ),
             ["2026-11-02T16:00:00Z"]
+        );
+    }
+
+    /// Each bar says whether its prices are forward-adjusted, taken from the
+    /// request: upstream's reply does not carry it.
+    #[test]
+    fn candlesticks_carry_their_adjust_type() {
+        use longbridge::quote::AdjustType;
+
+        let raw = r#"{"candlesticks":[{"timestamp":"1793635200","close":"1.000"},
+            {"timestamp":"1793721600","close":"2.000"}]}"#;
+        let adjust_of = |adjust: AdjustType| -> Vec<serde_json::Value> {
+            let result =
+                super::reshape_candlesticks(raw, "700.HK", adjust).expect("reshape succeeds");
+            let text = &result.content[0].as_text().expect("text result").text;
+            let bars: serde_json::Value = serde_json::from_str(text).expect("valid JSON");
+            bars.as_array()
+                .expect("top-level array")
+                .iter()
+                .map(|bar| bar["adjust"].clone())
+                .collect()
+        };
+        assert_eq!(
+            adjust_of(AdjustType::NoAdjust),
+            ["none", "none"],
+            "unadjusted bars say so"
+        );
+        assert_eq!(
+            adjust_of(AdjustType::ForwardAdjust),
+            ["forward", "forward"],
+            "forward-adjusted bars say so"
         );
     }
 

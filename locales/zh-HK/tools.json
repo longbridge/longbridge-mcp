@@ -439,7 +439,7 @@
     },
     "candlesticks": {
       "title": "K 線數據",
-      "description": "獲取 K 線數據（OHLCV）。period：1m/5m/15m/30m/60m/day/week/month/year；trade_sessions：intraday（預設，僅正常時段）或 all（含盤前盤後）。若賬戶權限上限低於請求的 count，會返回權限允許範圍內盡量多的數據而不報錯——如果需要精確數量，請檢查返回數組的長度。時間戳為交易所當地時間（港股/A 股/新加坡 +08:00，美股為美東時區）。",
+      "description": "獲取 K 線數據（OHLCV）。period：1m/5m/15m/30m/60m/day/week/month/year；trade_sessions：intraday（預設，僅正常時段）或 all（含盤前盤後）。若賬戶權限上限低於請求的 count，會返回權限允許範圍內盡量多的數據而不報錯——如果需要精確數量，請檢查返回數組的長度。時間戳為交易所當地時間（港股/A 股/新加坡 +08:00，美股為美東時區）。每根 K 線還帶 adjust：`none`（未復權）或 `forward`（按拆股、派息前復權），與 forward_adjust 一致。",
       "properties": {
         "symbol": "證券代碼",
         "period": "K 線週期：`1m`、`5m`、`15m`、`30m`、`60m`、`day`、`week`、`month`、`year`",
@@ -567,11 +567,11 @@
     },
     "financial_report": {
       "title": "財務報表",
-      "description": "獲取財務報告（損益表、資產負債表、現金流量表）。kind：IS/BS/CF/ALL；report_type：af（年報）、saf（半年報）、q1/q2/q3、qf（季報全量）。每個科目預設返回最近 8 期，更多用 periods 指定。返回 {report, list: {i_s|b_s|c_f: {indicators: [{title, currency, has_yoy, accounts: [{name, field, percent, tip, industry_ranking, values: [{year, period, fp_end, value, yoy, ratio}]}]}]}}}。美股賬戶在不傳 kind 的情況下查詢 `.US` 標的會路由到美股專屬概覽接口（is_list/bs_list/cf_list）；顯式傳入 kind 時始終走通用接口",
+      "description": "獲取財務報告（損益表、資產負債表、現金流量表）。kind：IS/BS/CF/ALL；report_type：af（年報）、saf（半年報）、q1/q2/q3、qf（季報全量）。季度數據（q1/q2/q3、qf）均為單季值，不是年初至今累計；saf 為半年，af 為全年；不提供 TTM。每個科目預設返回最近 8 期，更多用 periods 指定。返回 {report, list: {i_s|b_s|c_f: {indicators: [{title, currency, has_yoy, accounts: [{name, field, percent, tip, industry_ranking, values: [{year, period, fp_end, value, yoy, ratio}]}]}]}}}。美股賬戶在不傳 kind 的情況下查詢 `.US` 標的會路由到美股專屬概覽接口（is_list/bs_list/cf_list）；顯式傳入 kind 時始終走通用接口",
       "properties": {
         "symbol": "證券代碼，例如 `\"AAPL.US\"`",
         "kind": "報表種類，不區分大小寫：`IS`（損益表）、`BS`（資產負債表）、`CF`（現金流量表）、`ALL`（預設全部）。其他取值會報錯",
-        "report_type": "報告期：`af`（年度）、`saf`（半年度）、`q1` / `q2` / `q3`（季度）、`qf`（季度全量）",
+        "report_type": "報告期：`af`（年度）、`saf`（半年度）、`q1` / `q2` / `q3`（每年該季度）、`qf`（所有季度）。季度數據為單季值，不是年初至今累計",
         "periods": "每個科目返回的期數，最新在前。預設 8；上游最多約 46 期，一次放不下"
       }
     },
@@ -732,7 +732,7 @@
     },
     "history_candlesticks_by_date": {
       "title": "歷史 K 線（按日期）",
-      "description": "按日期區間獲取歷史 K 線數據。僅 symbol 必填（不傳 start/end 時返回最近 100 根 K 線，如需指定區間請傳入 start/end）；period 預設 day（1m/5m/15m/30m/60m/day/week/month/year），forward_adjust 預設 false，trade_sessions 預設 all。返回頂層數組 {timestamp, open, high, low, close, volume, turnover, trade_session}時間戳為交易所當地時間（港股/A 股/新加坡 +08:00，美股為美東時區）。",
+      "description": "按日期區間獲取歷史 K 線數據。僅 symbol 必填（不傳 start/end 時返回最近 100 根 K 線，如需指定區間請傳入 start/end）；period 預設 day（1m/5m/15m/30m/60m/day/week/month/year），forward_adjust 預設 false，trade_sessions 預設 all。返回頂層數組 {timestamp, open, high, low, close, volume, turnover, trade_session, adjust}時間戳為交易所當地時間（港股/A 股/新加坡 +08:00，美股為美東時區）。每根 K 線還帶 adjust：`none`（未復權）或 `forward`（按拆股、派息前復權），與 forward_adjust 一致。",
       "properties": {
         "symbol": "證券代碼，例如 `\"700.HK\"`。請用規範代碼，補零的代碼（如 \"00700.HK\"）會返回空記錄而非報錯",
         "period": "K 線週期：`1m`、`5m`、`15m`、`30m`、`60m`、`day`、`week`、`month`、`year`（預設 `day`）",
@@ -744,7 +744,7 @@
     },
     "history_candlesticks_by_offset": {
       "title": "歷史 K 線（按偏移）",
-      "description": "以參考時間為錨點按偏移量獲取歷史 K 線（OHLCV）數據。僅 symbol 必填，period 預設 day、count 預設 100、forward_adjust 與 forward 預設 false、trade_sessions 預設 all。若賬戶權限上限低於請求的 count，會返回權限允許範圍內盡量多的數據而不報錯——如果需要精確數量，請檢查返回數組的長度。時間戳為交易所當地時間（港股/A 股/新加坡 +08:00，美股為美東時區）。",
+      "description": "以參考時間為錨點按偏移量獲取歷史 K 線（OHLCV）數據。僅 symbol 必填，period 預設 day、count 預設 100、forward_adjust 與 forward 預設 false、trade_sessions 預設 all。若賬戶權限上限低於請求的 count，會返回權限允許範圍內盡量多的數據而不報錯——如果需要精確數量，請檢查返回數組的長度。時間戳為交易所當地時間（港股/A 股/新加坡 +08:00，美股為美東時區）。每根 K 線還帶 adjust：`none`（未復權）或 `forward`（按拆股、派息前復權），與 forward_adjust 一致。",
       "properties": {
         "symbol": "證券代碼",
         "period": "K 線週期：`1m`、`5m`、`15m`、`30m`、`60m`、`day`、`week`、`month`、`year`（預設 `day`）",
@@ -1136,11 +1136,11 @@
     },
     "financial_statement": {
       "title": "財務報表",
-      "description": "獲取證券財務報表（損益表、資產負債表或現金流量表）。kind（必填）：IS/BS/CF，每次只取一張表，需要多張表請分別調用；report：af（年報，預設）、saf（半年報）、qf（季報全量）、q1/q2/q3；periods：返回的報告期數，最新在前（預設 8）。返回 {report, currency, empty_fields, list[]}：list[] 為各報告期（最新在前），每期含 fields[]{name, field, level, value, yoy} 科目明細（yoy 為同比，小數）；無數據時可能為空。美股賬戶查詢 `.US` 標的會路由到美股專屬報表接口（report 詞彙與返回結構相同）；其餘證券 / 賬戶組合走通用接口",
+      "description": "獲取證券財務報表（損益表、資產負債表或現金流量表）。kind（必填）：IS/BS/CF，每次只取一張表，需要多張表請分別調用；report：af（年報，預設）、saf（半年報）、qf（季報全量）、q1/q2/q3；季度數據（q1/q2/q3、qf）均為單季值，不是年初至今累計；saf 為半年，af 為全年；不提供 TTM。periods：返回的報告期數，最新在前（預設 8）。返回 {report, currency, empty_fields, list[]}：list[] 為各報告期（最新在前），每期含 fields[]{name, field, level, value, yoy} 科目明細（yoy 為同比，小數）；無數據時可能為空。美股賬戶查詢 `.US` 標的會路由到美股專屬報表接口（report 詞彙與返回結構相同）；其餘證券 / 賬戶組合走通用接口",
       "properties": {
         "symbol": "證券代碼，例如 `\"AAPL.US\"`",
         "kind": "報表類型（必填，每次一張）：`IS`（損益表）、`BS`（資產負債表）、`CF`（現金流量表）",
-        "report": "報告期：`af`（年報）、`saf`（半年報）、`qf`（季報）、`q1`/`q2`/`q3`",
+        "report": "報告期：`af`（年報）、`saf`（半年報）、`qf`（所有季度）、`q1`/`q2`/`q3`（每年該季度）。季度數據為單季值，不是年初至今累計",
         "periods": "返回的報告期數，最新在前，預設 8"
       }
     },

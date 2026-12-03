@@ -24,7 +24,7 @@ pub struct FinancialReportParam {
     pub symbol: String,
     /// Statement kind, case-insensitive: "IS" (income statement), "BS" (balance sheet), "CF" (cash flow), "ALL" (default). Any other value is rejected
     pub kind: Option<String>,
-    /// Report period: "af" (annual), "saf" (semi-annual), "q1"/"q2"/"q3" (quarterly), "qf" (quarterly full)
+    /// Report period: "af" (annual), "saf" (semi-annual), "q1"/"q2"/"q3" (that quarter of each year), "qf" (every quarter). Quarterly values are single-quarter, not year-to-date
     pub report_type: Option<String>,
     /// Number of periods per line item, newest first. Defaults to 8; the
     /// upstream returns up to ~46, too many to fit one tool result.
@@ -717,7 +717,7 @@ pub struct FinancialStatementParam {
     pub symbol: String,
     /// Statement kind (required, one per call): "IS" (income statement), "BS" (balance sheet), "CF" (cash flow)
     pub kind: String,
-    /// Report period: "af" (annual), "saf" (semi-annual), "qf" (quarterly full), "q1"/"q2"/"q3"
+    /// Report period: "af" (annual), "saf" (semi-annual), "qf" (every quarter), "q1"/"q2"/"q3" (that quarter of each year). Quarterly values are single-quarter, not year-to-date
     pub report: Option<String>,
     /// Number of reporting periods to return, newest first. Defaults to 8;
     /// the upstream returns up to ~32, too many to fit one tool result.
