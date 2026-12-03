@@ -1491,8 +1491,8 @@ fn is_hidden_for_account_channel(name: &str, account_channel: &str) -> bool {
 
 /// The rejection for an [`HK_HIDDEN_TOOLS`] tool called by a Hong Kong
 /// account. The text does not name the account's region, which is inferred
-/// from the token and may be wrong; the channel it was inferred from is
-/// returned as structured data. There is no alternative tool, so
+/// from the token and may be wrong; the channel the token names (`""` when
+/// it names none) is returned as structured data. There is no alternative tool, so
 /// [`tool_error`] marks it `recoverable: none` with a do-not-retry hint.
 fn hk_account_rejection(name: &str, account_channel: &str) -> (String, serde_json::Value) {
     let message = format!(
@@ -7265,9 +7265,12 @@ impl ServerHandler for Longbridge {
             }
             // Account-channel gate: tools withheld from Hong Kong accounts are
             // refused here, so hiding them from `tools/list` is not cosmetic.
-            let channel = mctx.account_channel();
-            if is_hidden_for_account_channel(request.name.as_ref(), &channel) {
-                let (message, data) = hk_account_rejection(request.name.as_ref(), &channel);
+            if is_hidden_for_account_channel(request.name.as_ref(), &mctx.account_channel()) {
+                // Report the channel the token actually names, not the `lb`
+                // fallback the rule applies: "" when it names none (as the Go
+                // SDK does).
+                let claimed = crate::auth::jwt::account_channel(&mctx.token).unwrap_or_default();
+                let (message, data) = hk_account_rejection(request.name.as_ref(), &claimed);
                 return Ok(CallToolResponse::from(rejected_call(
                     &request.name,
                     client,
@@ -8080,9 +8083,18 @@ mod tests {
             let (upstream, hits) = spawn_counting_upstream().await;
             for (label, payload) in [
                 ("ac=lb", r#"{"sub":"access_token","ac":"lb"}"#),
+                ("ac=lb_hk", r#"{"sub":"access_token","ac":"lb_hk"}"#),
                 ("ac=LB_HK", r#"{"sub":"access_token","ac":"LB_HK"}"#),
                 ("no channel", r#"{"sub":"access_token"}"#),
             ] {
+                // The channel the token really names; "" for none, not the
+                // `lb` fallback the rule applies.
+                let reported = match label {
+                    "ac=lb" => "lb",
+                    "ac=lb_hk" => "lb_hk",
+                    "ac=LB_HK" => "LB_HK",
+                    _ => "",
+                };
                 for name in ["signals", "signal_detail"] {
                     let result = call_tool_end_to_end(token(payload), name, &upstream).await;
                     assert_eq!(result.is_error, Some(true), "{label}: `{name}` refused");
@@ -8099,6 +8111,11 @@ mod tests {
                         "{label}: `{name}` error code"
                     );
                     assert_eq!(envelope["recoverable"], "none", "{label}: `{name}`");
+                    assert_eq!(
+                        envelope["data"],
+                        serde_json::json!({ "account_channel": reported }),
+                        "{label}: `{name}` reports the token's own channel"
+                    );
                 }
             }
             assert_eq!(
