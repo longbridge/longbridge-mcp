@@ -570,7 +570,7 @@
       "description": "財務報告（損益計算書、貸借対照表、キャッシュフロー計算書）を取得します。kind：IS/BS/CF/ALL；report_type：af（年次報告）、saf（半期報告）、q1/q2/q3、qf（四半期全体）。各勘定科目はデフォルトで直近 8 期分を返し、それ以上は periods で指定します。{report, list: {i_s|b_s|c_f: {indicators: [{title, currency, has_yoy, accounts: [{name, field, percent, tip, industry_ranking, values: [{year, period, fp_end, value, yoy, ratio}]}]}]}}} を返します。米国株アカウントで kind を指定せずに `.US` 銘柄を照会すると、米国株専用の概要エンドポイント（is_list/bs_list/cf_list）にルーティングされます。kind を明示的に指定した場合は常に汎用エンドポイントを使用します",
       "properties": {
         "symbol": "銘柄コード。例：`\"AAPL.US\"`",
-        "kind": "諸表の種類：`IS`（損益計算書）、`BS`（貸借対照表）、`CF`（キャッシュフロー計算書）、`ALL`（デフォルト、すべて）",
+        "kind": "諸表の種類（大文字・小文字を区別しない）：`IS`（損益計算書）、`BS`（貸借対照表）、`CF`（キャッシュフロー計算書）、`ALL`（デフォルト、すべて）。それ以外の値はエラーになります",
         "report_type": "報告期間：`af`（年次）、`saf`（半期）、`q1` / `q2` / `q3`（四半期）、`qf`（四半期全体）",
         "periods": "各勘定科目で返す期数。新しい順。デフォルト 8。上流は最大約 46 期ですが、1 回ではすべて収まりません"
       }

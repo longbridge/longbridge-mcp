@@ -570,7 +570,7 @@
       "description": "獲取財務報告（損益表、資產負債表、現金流量表）。kind：IS/BS/CF/ALL；report_type：af（年報）、saf（半年報）、q1/q2/q3、qf（季報全量）。每個科目預設返回最近 8 期，更多用 periods 指定。返回 {report, list: {i_s|b_s|c_f: {indicators: [{title, currency, has_yoy, accounts: [{name, field, percent, tip, industry_ranking, values: [{year, period, fp_end, value, yoy, ratio}]}]}]}}}。美股賬戶在不傳 kind 的情況下查詢 `.US` 標的會路由到美股專屬概覽接口（is_list/bs_list/cf_list）；顯式傳入 kind 時始終走通用接口",
       "properties": {
         "symbol": "證券代碼，例如 `\"AAPL.US\"`",
-        "kind": "報表種類：`IS`（損益表）、`BS`（資產負債表）、`CF`（現金流量表）、`ALL`（預設全部）",
+        "kind": "報表種類，不區分大小寫：`IS`（損益表）、`BS`（資產負債表）、`CF`（現金流量表）、`ALL`（預設全部）。其他取值會報錯",
         "report_type": "報告期：`af`（年度）、`saf`（半年度）、`q1` / `q2` / `q3`（季度）、`qf`（季度全量）",
         "periods": "每個科目返回的期數，最新在前。預設 8；上游最多約 46 期，一次放不下"
       }
