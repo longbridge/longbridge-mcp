@@ -22,7 +22,7 @@ pub struct SymbolParam {
 pub struct FinancialReportParam {
     /// Security symbol, e.g. "AAPL.US"
     pub symbol: String,
-    /// Statement kind: "IS" (income statement), "BS" (balance sheet), "CF" (cash flow), "ALL" (default)
+    /// Statement kind, case-insensitive: "IS" (income statement), "BS" (balance sheet), "CF" (cash flow), "ALL" (default). Any other value is rejected
     pub kind: Option<String>,
     /// Report period: "af" (annual), "saf" (semi-annual), "q1"/"q2"/"q3" (quarterly), "qf" (quarterly full)
     pub report_type: Option<String>,
