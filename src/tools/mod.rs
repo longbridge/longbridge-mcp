@@ -1496,7 +1496,7 @@ fn is_hidden_for_account_channel(name: &str, account_channel: &str) -> bool {
 /// [`tool_error`] marks it `recoverable: none` with a do-not-retry hint.
 fn hk_account_rejection(name: &str, account_channel: &str) -> (String, serde_json::Value) {
     let message = format!(
-        "`{name}` is not available for this account. There is no equivalent; do not retry."
+        "`{name}` is not available for this account. There is no alternative; do not retry."
     );
     let data = serde_json::json!({
         "error_code": "account_channel_restricted",
@@ -7919,7 +7919,7 @@ mod tests {
         let (message, data) = super::hk_account_rejection("signals", "lb");
         assert_eq!(
             message,
-            "`signals` is not available for this account. There is no equivalent; do not retry.",
+            "`signals` is not available for this account. There is no alternative; do not retry.",
             "message"
         );
         let result = super::rejected_call("signals", "test", message, data);
