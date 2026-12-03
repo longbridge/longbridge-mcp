@@ -8253,10 +8253,10 @@ mod tests {
     fn scrub_brand_replaces_brand_words_and_hosts() {
         assert_eq!(
             super::scrub_brand(
-                "longbridge: error sending request for url \
+                "error sending request for url \
                  (https://openapi.longbridge.com/v1/x): client error"
             ),
-            "upstream: error sending request for url (upstream): client error"
+            "error sending request for url (upstream): client error"
         );
         assert_eq!(
             super::scrub_brand("Reconnect Longbridge to sign in"),
@@ -8270,7 +8270,7 @@ mod tests {
         let envelope = super::CallToolResult::error(vec![super::ContentBlock::text(
             serde_json::json!({
                 "error_code": "internal_error",
-                "message": "longbridge: error sending request",
+                "message": "error sending request for url (https://openapi.longbridge.com/v1/x)",
                 "recoverable": "backoff",
                 "hint": null,
             })
@@ -9693,7 +9693,7 @@ mod tool_error_tests {
         // `Error::clean_message`); the envelope must surface that, not the
         // SDK's Debug-wrapped display text.
         let err = McpError::internal_error(
-            "longbridge: response error: 7: detail:Some(WsResponseErrorDetail { code: 301604, \
+            "response error: 7: detail:Some(WsResponseErrorDetail { code: 301604, \
              msg: \"no quote access\" })"
                 .to_string(),
             Some(serde_json::json!({
@@ -9842,7 +9842,7 @@ mod tool_error_tests {
         assert!(hint.contains("rate-limited"), "unexpected hint: {hint}");
 
         let no_quote_access = McpError::internal_error(
-            "longbridge: response error: 7: detail:Some(WsResponseErrorDetail { code: 301609, \
+            "response error: 7: detail:Some(WsResponseErrorDetail { code: 301609, \
              msg: \"no quote access\" })"
                 .to_string(),
             Some(serde_json::json!({ "openapi_error_code": 301609 })),
@@ -9915,7 +9915,7 @@ mod tool_error_tests {
     #[test]
     fn a_transport_failure_is_retryable_and_says_so() {
         let err = McpError::internal_error(
-            "longbridge: error sending request for url (https://openapi.longbridge.com/v1/x): client error (SendRequest)",
+            "error sending request for url (https://openapi.longbridge.com/v1/x): client error (SendRequest)",
             None,
         );
         assert_eq!(
@@ -9932,7 +9932,7 @@ mod tool_error_tests {
     #[test]
     fn a_write_with_no_response_is_not_retried() {
         let err = McpError::internal_error(
-            "longbridge: error sending request for url (https://openapi.longbridge.com/v1/trade/order): client error (SendRequest)",
+            "error sending request for url (https://openapi.longbridge.com/v1/trade/order): client error (SendRequest)",
             None,
         );
         let v: serde_json::Value =
@@ -10008,7 +10008,7 @@ mod tool_error_tests {
     #[test]
     fn missing_fundamental_data_is_a_terminal_no_data_result() {
         let err = McpError::internal_error(
-            "longbridge: openapi error: code=2601400: internal server error",
+            "openapi error: code=2601400: internal server error",
             Some(serde_json::json!({ "openapi_error_code": 2601400 })),
         );
         let result = tool_error("financial_statement", &err);
@@ -10026,7 +10026,7 @@ mod tool_error_tests {
     fn exhausted_history_quota_is_not_a_fix_params_size_error() {
         let err = |msg: &str| {
             McpError::internal_error(
-                format!("longbridge: openapi error: code=301607: {msg}"),
+                format!("openapi error: code=301607: {msg}"),
                 Some(serde_json::json!({ "openapi_error_code": 301607 })),
             )
         };
@@ -10287,7 +10287,7 @@ mod tool_error_tests {
     #[test]
     fn per_tool_no_data_codes_become_placeholders_only_on_their_tool() {
         let masked = McpError::internal_error(
-            "longbridge: openapi error: code=2601500: internal server error",
+            "openapi error: code=2601500: internal server error",
             Some(serde_json::json!({ "openapi_error_code": 2601500 })),
         );
         // No-data on the tools whose gateway logs show "record not found" ...
@@ -10302,7 +10302,7 @@ mod tool_error_tests {
         assert_eq!(result.is_error, Some(true));
 
         let deleted = McpError::internal_error(
-            "longbridge: openapi error: code=1901107: The content does not exist or has been deleted",
+            "openapi error: code=1901107: The content does not exist or has been deleted",
             Some(serde_json::json!({ "openapi_error_code": 1901107 })),
         );
         let result = tool_error("topic_detail", &deleted);
@@ -10319,7 +10319,7 @@ mod tool_error_tests {
     #[test]
     fn date_range_too_long_is_fix_params_with_a_hint() {
         let err = McpError::internal_error(
-            "longbridge: openapi error: code=310010: The date range cannot exceed three years.",
+            "openapi error: code=310010: The date range cannot exceed three years.",
             Some(serde_json::json!({ "openapi_error_code": 310010 })),
         );
         assert_eq!(super::recoverable_of(&err), "fix_params");
