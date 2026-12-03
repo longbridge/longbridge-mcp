@@ -408,7 +408,7 @@ fn is_terminal_for(name: &str, err: &McpError) -> bool {
     is_terminal_none(err) || is_no_data(name, err)
 }
 
-const NO_DATA_HINT: &str = "Hint: Longbridge has no data of this kind for this symbol or id \
+const NO_DATA_HINT: &str = "Hint: there is no data of this kind for this symbol or id \
      (nothing filed, no coverage, or it is unknown or was deleted). Retrying or changing \
      parameters won't help — tell the user the data isn't available.";
 
@@ -546,7 +546,7 @@ fn error_hint(err: &McpError) -> Option<&'static str> {
             .any(|needle| msg.contains(needle));
     if is_dc_region_restricted {
         return Some(
-            "Hint: this tool is restricted to accounts in a specific Longbridge data center \
+            "Hint: this tool is restricted to accounts in a specific data center \
              (US vs. AP/HK). It cannot succeed for this account regardless of retries or \
              arguments — use the equivalent tool for the account's own region instead, or tell \
              the user this data isn't available for their account.",
@@ -1340,6 +1340,73 @@ fn restricted_version(ctx: &RequestContext<RoleServer>) -> Option<RestrictedVers
         .map(|marker| marker.0)
 }
 
+/// Server instructions on `/public`. Its callers never sign in to us, so the
+/// text names no brand (see `public_text_names_no_brand`).
+const PUBLIC_INSTRUCTIONS: &str = "Public market-data endpoint — login-free market data for US, \
+     HK, A-share, and SG markets: quotes, charts, order-book depth, fundamentals, valuations, \
+     analyst research, news, filings and screeners. No account, portfolio, order or watchlist \
+     access. On a rate-limit error, wait before retrying.";
+
+/// Brand names that must not reach a `/public` caller, lowercase.
+const BRAND_NAMES: [&str; 4] = ["longbridge", "longport", "长桥", "長橋"];
+
+/// Whether `text` names the brand (case-insensitive).
+fn names_brand(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    BRAND_NAMES.iter().any(|brand| lower.contains(brand))
+}
+
+/// Replace every whitespace-separated word that names the brand (a name, a
+/// host or a URL) with `upstream`, keeping surrounding brackets and
+/// punctuation. A safety net for upstream and transport error text on
+/// `/public`; the hints this server writes are brand-free already.
+fn scrub_brand(text: &str) -> String {
+    const OPEN: &[char] = &['(', '[', '"', '\'', '`'];
+    const CLOSE: &[char] = &[')', ']', '"', '\'', '`', '.', ',', ':', ';', '!', '?'];
+    text.split_inclusive(char::is_whitespace)
+        .map(|chunk| {
+            let word = chunk.trim_end_matches(char::is_whitespace);
+            if !names_brand(word) {
+                return chunk.to_string();
+            }
+            let space = &chunk[word.len()..];
+            let lead_len = word.len() - word.trim_start_matches(OPEN).len();
+            let trail_len = word.len() - word.trim_end_matches(CLOSE).len();
+            let lead = &word[..lead_len];
+            let trail = &word[word.len() - trail_len..];
+            format!("{lead}upstream{trail}{space}")
+        })
+        .collect()
+}
+
+/// Scrub the brand from the text fields of an error envelope (an error, or a
+/// no-data / no-access placeholder) on `/public`. Results that are not an
+/// envelope are tool data and stay as they are.
+fn scrub_envelope_brand(mut result: CallToolResult) -> CallToolResult {
+    let Some(mut envelope) = result
+        .content
+        .first()
+        .and_then(|block| block.as_text())
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text.text).ok())
+        .filter(|v| v.get("error_code").is_some() && v.get("recoverable").is_some())
+    else {
+        return result;
+    };
+    let mut changed = false;
+    for key in ["message", "hint", "note"] {
+        if let Some(serde_json::Value::String(text)) = envelope.get_mut(key)
+            && names_brand(text)
+        {
+            *text = scrub_brand(text);
+            changed = true;
+        }
+    }
+    if changed {
+        result.content[0] = ContentBlock::text(envelope.to_string());
+    }
+    result
+}
+
 /// Adapt a tool result to `/public`, whose caller is a gateway with no OAuth
 /// flow to rerun:
 ///
@@ -1353,6 +1420,7 @@ fn public_result(
     name: &str,
     result: CallToolResult,
 ) -> CallToolResult {
+    let result = scrub_envelope_brand(result);
     let Some(envelope) = (result.is_error == Some(true))
         .then_some(&result)
         .and_then(|result| result.content.first())
@@ -7242,14 +7310,7 @@ impl ServerHandler for Longbridge {
                      cancel orders."
                         .to_string()
                 }
-                RestrictedVersion::Public => {
-                    "Longbridge MCP public endpoint — login-free market data for US, HK, A-share, \
-                     and SG markets: quotes, charts, order-book depth, fundamentals, valuations, \
-                     analyst research, news, filings, screeners and fund data. No account, \
-                     portfolio, order or watchlist access. On a rate-limit error, wait before \
-                     retrying."
-                        .to_string()
-                }
+                RestrictedVersion::Public => PUBLIC_INSTRUCTIONS.to_string(),
             });
         }
         // Several tools return a different shape for US accounts. The model
@@ -7318,7 +7379,7 @@ impl ServerHandler for Longbridge {
                     RestrictedVersion::Public => format!(
                         "Tool `{}` is not available on the public endpoint, which serves \
                          login-free market data only. Account, order, watchlist and other \
-                         personal tools need Longbridge credentials on the main endpoint.",
+                         personal tools need a signed-in account on the main endpoint.",
                         request.name
                     ),
                     RestrictedVersion::V2 => format!(
@@ -8155,6 +8216,83 @@ mod tests {
                  (add it with V2 or 0)"
             );
         }
+    }
+
+    /// `/public` callers never sign in to us: the text this server writes for
+    /// them names no brand, and upstream text that does is scrubbed.
+    #[test]
+    fn public_text_names_no_brand() {
+        assert!(
+            !super::names_brand(super::PUBLIC_INSTRUCTIONS),
+            "public instructions"
+        );
+        // The no-data placeholder, e.g. valuation_comparison for a symbol
+        // without coverage.
+        let no_data = super::tool_error(
+            "valuation_comparison",
+            &super::McpError::internal_error(
+                "openapi error: code=2601400: no data".to_string(),
+                Some(serde_json::json!({ "openapi_error_code": super::NO_FUNDAMENTAL_DATA_CODE })),
+            ),
+        );
+        let text = &no_data.content[0].as_text().expect("text").text;
+        assert!(
+            text.contains("no data of this kind"),
+            "no-data hint: {text}"
+        );
+        assert!(!super::names_brand(text), "no-data placeholder: {text}");
+        let dc = super::error_hint(&super::McpError::internal_error(
+            "DcRegionRestricted: data center".to_string(),
+            None,
+        ))
+        .expect("a data-center hint");
+        assert!(!super::names_brand(dc), "data-center hint: {dc}");
+    }
+
+    #[test]
+    fn scrub_brand_replaces_brand_words_and_hosts() {
+        assert_eq!(
+            super::scrub_brand(
+                "longbridge: error sending request for url \
+                 (https://openapi.longbridge.com/v1/x): client error"
+            ),
+            "upstream: error sending request for url (upstream): client error"
+        );
+        assert_eq!(
+            super::scrub_brand("Reconnect Longbridge to sign in"),
+            "Reconnect upstream to sign in"
+        );
+        assert_eq!(super::scrub_brand("no brand here"), "no brand here");
+    }
+
+    #[test]
+    fn scrub_envelope_brand_touches_envelopes_only() {
+        let envelope = super::CallToolResult::error(vec![super::ContentBlock::text(
+            serde_json::json!({
+                "error_code": "internal_error",
+                "message": "longbridge: error sending request",
+                "recoverable": "backoff",
+                "hint": null,
+            })
+            .to_string(),
+        )]);
+        let scrubbed = super::scrub_envelope_brand(envelope);
+        let text = &scrubbed.content[0].as_text().expect("text").text;
+        assert!(!super::names_brand(text), "envelope scrubbed: {text}");
+        assert_eq!(scrubbed.is_error, Some(true), "still an error");
+        // Tool data may name the brand (a news headline); it is not touched.
+        let data = super::CallToolResult::success(vec![super::ContentBlock::text(
+            r#"[{"title":"Longbridge launches a feature"}]"#,
+        )]);
+        let kept = super::scrub_envelope_brand(data);
+        assert!(
+            kept.content[0]
+                .as_text()
+                .expect("text")
+                .text
+                .contains("Longbridge"),
+            "data is left alone"
+        );
     }
 
     /// On `/public` a rejected token becomes HTTP 401, but a missing scope
