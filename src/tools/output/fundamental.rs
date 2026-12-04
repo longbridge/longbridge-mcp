@@ -897,47 +897,6 @@ pub struct IndustryValuationHistoryPoint {
     pub ps: Option<String>,
 }
 
-/// Returned by `industry_valuation_dist`. Where the stock sits within its
-/// industry's distribution, per indicator.
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct IndustryValuationDistResponse {
-    /// Price-to-earnings distribution.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pe: Option<IndustryValuationDistribution>,
-    /// Price-to-book distribution.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pb: Option<IndustryValuationDistribution>,
-    /// Price-to-sales distribution.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ps: Option<IndustryValuationDistribution>,
-}
-
-/// One indicator's distribution in `industry_valuation_dist`.
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct IndustryValuationDistribution {
-    /// Industry low.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub low: Option<String>,
-    /// Industry median.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub median: Option<String>,
-    /// Industry high.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub high: Option<String>,
-    /// The stock's current value.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub value: Option<String>,
-    /// The stock's percentile within the industry (0-1).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ranking: Option<String>,
-    /// The stock's rank position.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rank_index: Option<String>,
-    /// Number of ranked stocks.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rank_total: Option<String>,
-}
-
 /// Returned by `company`. Company profile.
 ///
 /// US accounts querying a `.US` symbol get a US-specific variant with only

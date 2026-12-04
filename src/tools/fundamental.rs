@@ -7,8 +7,8 @@ use rmcp::serde::Deserialize;
 use crate::serialize::convert_unix_paths;
 use crate::tools::support::exchange_time::{localize_result, localize_tool_output};
 use crate::tools::support::http_client::{
-    http_get_tool, http_get_tool_dropping, http_get_tool_rounding, http_get_tool_unix,
-    http_get_tool_unix_dropping, http_get_tool_unix_rounding,
+    http_get_tool, http_get_tool_dropping, http_get_tool_unix, http_get_tool_unix_dropping,
+    http_get_tool_unix_rounding,
 };
 use crate::tools::support::tolerant::{tolerant_i64, tolerant_option_usize};
 
@@ -537,22 +537,6 @@ pub async fn industry_valuation(
     )
     .await?;
     Ok(localize_result("industry_valuation", result, None))
-}
-
-pub async fn industry_valuation_dist(
-    mctx: &crate::tools::McpContext,
-    p: SymbolParam,
-) -> Result<CallToolResult, McpError> {
-    let client = mctx.create_http_client();
-    // Every pe/pb/ps bound arrives with ~16-19 fractional digits of bogus
-    // precision (e.g. "4.7548672033913246"); cap at 6 dp.
-    http_get_tool_rounding(
-        &client,
-        "/v1/quote/industry-valuation-distribution",
-        &[("symbol", p.symbol.as_str())],
-        6,
-    )
-    .await
 }
 
 pub async fn company(

@@ -394,16 +394,12 @@ const NO_FUNDAMENTAL_DATA_CODE: i64 = 2_601_400;
 
 /// Codes that mean "no such data" only on particular tools. The gateway masks
 /// the real reason as `internal server error`; its logs show:
-/// - 2601500 on `industry_valuation_dist`: `find security error: record not found`
 /// - 2601500 on `consensus`: `CompanySecurity not found`
 /// - 1901107 on `topic_detail`: "the content does not exist or has been deleted"
 ///
 /// On other tools 2601500 stays a retryable internal error.
-const NO_DATA_CODES_BY_TOOL: &[(&str, i64)] = &[
-    ("industry_valuation_dist", 2_601_500),
-    ("consensus", 2_601_500),
-    ("topic_detail", 1_901_107),
-];
+const NO_DATA_CODES_BY_TOOL: &[(&str, i64)] =
+    &[("consensus", 2_601_500), ("topic_detail", 1_901_107)];
 
 /// True when `err` means "this data does not exist" for this tool: the global
 /// no-record code, or a code listed for this tool in [`NO_DATA_CODES_BY_TOOL`].
@@ -2350,7 +2346,6 @@ const TOOL_ENDPOINTS: &[(&str, u8)] = &[
     ("industry_peers", V2 | PUBLIC),
     ("industry_rank", V2 | PUBLIC),
     ("industry_valuation", V2 | PUBLIC),
-    ("industry_valuation_dist", V2 | PUBLIC),
     ("institution_rating_detail", V2 | PUBLIC),
     ("institution_rating_history", V2 | PUBLIC),
     ("institution_rating_industry_rank", V2 | PUBLIC),
@@ -4062,30 +4057,6 @@ impl Longbridge {
         let mctx = extract_context(&ctx)?;
         measured_tool_call("industry_valuation", format!("{p:?}"), || {
             fundamental::industry_valuation(&mctx, p)
-        })
-        .await
-    }
-
-    /// Get industry valuation distribution.
-    #[tool(
-        title = "Industry Valuation Distribution",
-        annotations(
-            read_only_hint = true,
-            destructive_hint = false,
-            idempotent_hint = true,
-            open_world_hint = true
-        ),
-        output_schema = schema_for::<output::fundamental::IndustryValuationDistResponse>(),
-        description = "Get industry PE/PB/PS valuation distribution to see where the stock sits in its sector. Returns {pe, pb, ps}, each {low, median, high, value (the stock's current value), ranking (its percentile within the industry, 0-1), rank_index, rank_total}."
-    )]
-    async fn industry_valuation_dist(
-        &self,
-        ctx: RequestContext<RoleServer>,
-        Parameters(p): Parameters<fundamental::SymbolParam>,
-    ) -> Result<CallToolResult, McpError> {
-        let mctx = extract_context(&ctx)?;
-        measured_tool_call("industry_valuation_dist", format!("{p:?}"), || {
-            fundamental::industry_valuation_dist(&mctx, p)
         })
         .await
     }
@@ -10826,13 +10797,11 @@ mod tool_error_tests {
             "openapi error: code=2601500: internal server error",
             Some(serde_json::json!({ "openapi_error_code": 2601500 })),
         );
-        // No-data on the tools whose gateway logs show "record not found" ...
-        for tool in ["industry_valuation_dist", "consensus"] {
-            let result = tool_error(tool, &masked);
-            assert_eq!(result.is_error, Some(false), "{tool}");
-            let text = &result.content[0].as_text().unwrap().text;
-            assert!(text.contains("no data available"), "{tool}: {text}");
-        }
+        // No-data on the tool whose gateway logs show "CompanySecurity not found" ...
+        let result = tool_error("consensus", &masked);
+        assert_eq!(result.is_error, Some(false));
+        let text = &result.content[0].as_text().unwrap().text;
+        assert!(text.contains("no data available"), "{text}");
         // ... but a retryable internal error everywhere else.
         let result = tool_error("valuation_comparison", &masked);
         assert_eq!(result.is_error, Some(true));
