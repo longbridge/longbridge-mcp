@@ -64,14 +64,15 @@ jaq-json = { version = "2.0", features = ["serde"] }
 [target.'cfg(unix)'.dependencies]
 rlimit = "0.11"
 
-# TEMPORARY: the SDK fix from longbridge/openapi#643 (no empty X-Api-Key, which
-# the gateway rejects for partner tokens). Replace with the released SDK
-# version before merging.
+# TEMPORARY: openapi main, for the SDK fix from longbridge/openapi#643 (no
+# empty X-Api-Key, which the gateway rejects for partner tokens). The
+# fix/oauth-skip-empty-api-key branch was deleted after #643 merged. Replace
+# with the released SDK version (5.7.0) once it is on crates.io.
 [patch.crates-io]
-longbridge = { git = "https://github.com/longbridge/openapi", branch = "fix/oauth-skip-empty-api-key" }
-longbridge-httpcli = { git = "https://github.com/longbridge/openapi", branch = "fix/oauth-skip-empty-api-key" }
-longbridge-wscli = { git = "https://github.com/longbridge/openapi", branch = "fix/oauth-skip-empty-api-key" }
-longbridge-proto = { git = "https://github.com/longbridge/openapi", branch = "fix/oauth-skip-empty-api-key" }
-longbridge-oauth = { git = "https://github.com/longbridge/openapi", branch = "fix/oauth-skip-empty-api-key" }
-longbridge-geo = { git = "https://github.com/longbridge/openapi", branch = "fix/oauth-skip-empty-api-key" }
-longbridge-candlesticks = { git = "https://github.com/longbridge/openapi", branch = "fix/oauth-skip-empty-api-key" }
+longbridge = { git = "https://github.com/longbridge/openapi", rev = "a0436fd41d7cf29781df51bcf5eceeb23535390b" }
+longbridge-httpcli = { git = "https://github.com/longbridge/openapi", rev = "a0436fd41d7cf29781df51bcf5eceeb23535390b" }
+longbridge-wscli = { git = "https://github.com/longbridge/openapi", rev = "a0436fd41d7cf29781df51bcf5eceeb23535390b" }
+longbridge-proto = { git = "https://github.com/longbridge/openapi", rev = "a0436fd41d7cf29781df51bcf5eceeb23535390b" }
+longbridge-oauth = { git = "https://github.com/longbridge/openapi", rev = "a0436fd41d7cf29781df51bcf5eceeb23535390b" }
+longbridge-geo = { git = "https://github.com/longbridge/openapi", rev = "a0436fd41d7cf29781df51bcf5eceeb23535390b" }
+longbridge-candlesticks = { git = "https://github.com/longbridge/openapi", rev = "a0436fd41d7cf29781df51bcf5eceeb23535390b" }

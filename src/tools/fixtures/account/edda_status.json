@@ -1,0 +1,5 @@
+{"list":[
+ {"id":"9","flow_id":"hk_sdda","name":"eDDA","currency":"HKD","status":3,"message":"bank refused","created_at":"1764064746","updated_at":"1764151146","aaid":"1"},
+ {"id":"10","flow_id":"hk_edda","name":"eDDA","currency":"HKD","status":6,"message":"","created_at":"1764064746","updated_at":"1764151146","aaid":"1"},
+ {"id":"11","flow_id":"hk_edda","name":"eDDA","currency":"HKD","status":2,"message":"","created_at":"1764064746","updated_at":"1764151146","aaid":"1"}
+]}

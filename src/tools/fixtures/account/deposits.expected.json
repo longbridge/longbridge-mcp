@@ -1,0 +1,53 @@
+{
+  "items": [
+    {
+      "id": "30001",
+      "created_at": "2025-11-25T17:59:06+08:00",
+      "updated_at": "2025-11-26T17:59:06+08:00",
+      "currency": "HKD",
+      "amount": "1000.00",
+      "state": "已到账",
+      "reference_no": "REF1",
+      "state_code": 1,
+      "sub_state_code": 0,
+      "can_cancel": false,
+      "receivable_amount": "1000.00",
+      "bank_operation_type_name": "FPS",
+      "state_label": "credited",
+      "voucher_count": 1,
+      "status": "Finished"
+    },
+    {
+      "id": "30002",
+      "created_at": "2025-11-26T17:59:06+08:00",
+      "updated_at": "2025-11-26T17:59:06+08:00",
+      "state_label": "processing",
+      "currency": "USD",
+      "amount": "200",
+      "state": "处理中",
+      "state_code": 0,
+      "sub_state_code": 2,
+      "can_cancel": true,
+      "receivable_amount": "0",
+      "bank_operation_type_name": "eDDA",
+      "voucher_count": 0,
+      "status": "Pending"
+    },
+    {
+      "id": "30003",
+      "created_at": "2025-11-27T17:59:06+08:00",
+      "updated_at": "2025-11-27T17:59:06+08:00",
+      "currency": "HKD",
+      "amount": "50.5",
+      "state": "其他",
+      "reference_no": "REF3",
+      "state_code": 7,
+      "sub_state_code": 0,
+      "can_cancel": false,
+      "receivable_amount": "0",
+      "bank_operation_type_name": "bank transfer",
+      "voucher_count": 2
+    }
+  ],
+  "has_more": false
+}

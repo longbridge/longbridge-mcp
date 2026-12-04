@@ -1,0 +1,93 @@
+{
+  "rewards": [
+    {
+      "reward_type": 0,
+      "reward_type_label": "cash",
+      "record_id": "1001",
+      "activity_title": "Deposit bonus",
+      "amount": 38.5,
+      "currency": "HKD",
+      "status": 12,
+      "exit_status": 0,
+      "send_time": "2025-11-25T17:59:06+08:00",
+      "status_label": "issued"
+    },
+    {
+      "reward_type": 2,
+      "reward_type_label": "coupon",
+      "record_id": "1002",
+      "activity_title": "Open account",
+      "title": "HKD 100 fee card",
+      "description": "Deducts platform fees",
+      "card_type": "platform_fee_deduct",
+      "card_status": 0,
+      "amount": 100,
+      "currency": "HKD",
+      "status": 12,
+      "exit_status": 0,
+      "send_time": "2025-11-26T17:59:06+08:00",
+      "status_label": "issued"
+    },
+    {
+      "reward_type": 1,
+      "reward_type_label": "gift",
+      "record_id": "1003",
+      "activity_title": "Referral",
+      "title": "Coffee",
+      "description": "A coffee",
+      "prize_type": 0,
+      "status": 12,
+      "deliver_status": 8,
+      "exit_status": 0,
+      "send_time": "2025-11-27T17:59:06+08:00",
+      "receive_deadline": "2026-01-01T00:00:00+08:00",
+      "status_label": "issued",
+      "prize_type_label": "physical",
+      "deliver_status_label": "address_missing"
+    },
+    {
+      "reward_type": 3,
+      "reward_type_label": "task"
+    },
+    {
+      "reward_type": 0,
+      "reward_type_label": "cash",
+      "record_id": "1005",
+      "activity_title": "Upcoming",
+      "amount": 0,
+      "currency": "USD",
+      "status": 0,
+      "exit_status": 0,
+      "status_label": "upcoming"
+    },
+    {
+      "reward_type": 5,
+      "reward_type_label": "coupon",
+      "record_id": "1006",
+      "activity_title": "Odd",
+      "title": "x",
+      "card_type": "cash",
+      "card_status": 9,
+      "amount": 0,
+      "status": 99,
+      "exit_status": 1,
+      "send_time": "2025-11-27T17:59:06+08:00"
+    },
+    {
+      "reward_type": 1,
+      "reward_type_label": "gift",
+      "record_id": "1007",
+      "activity_title": "Gift",
+      "title": "Voucher",
+      "prize_type": 1,
+      "status": 0,
+      "deliver_status": 0,
+      "exit_status": 0,
+      "send_time": "2026-01-01T00:00:00+08:00",
+      "end_time": "2026-02-01T00:00:00+08:00",
+      "effective_time": "2026-02-01T00:00:00+08:00",
+      "status_label": "upcoming"
+    }
+  ],
+  "total": "7"
+}

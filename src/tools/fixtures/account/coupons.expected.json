@@ -1,0 +1,252 @@
+{
+  "cards": [
+    {
+      "card_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "card_type": "ai_benefit",
+      "title": "AI 专享 Pro 权益卡",
+      "description": "Synthetic terms line one.\nSynthetic terms line two, long enough to be shortened by the tool. Synthetic terms line two, long enough to be shortened by the tool. Synthetic terms line two, long enough to…",
+      "account_channel": "lb",
+      "card_status": 2,
+      "start_time": "2026-07-15T11:43:11+08:00",
+      "end_time": "2026-10-13T23:59:58+08:00",
+      "amount": "148",
+      "currency": "HKD",
+      "trade_sessions": [],
+      "ai_benefit": {
+        "benefit_days": 30,
+        "benefit_tag": "pro"
+      },
+      "card_status_label": "expired"
+    },
+    {
+      "card_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "card_type": "cash",
+      "title": "HKD 10 现金卡",
+      "description": "Synthetic terms line one.\nSynthetic terms line two, long enough to be shortened by the tool. Synthetic terms line two, long enough to be shortened by the tool. Synthetic terms line two, long enough to…",
+      "account_channel": "lb",
+      "card_status": 1,
+      "start_time": "2026-04-08T18:57:32+08:00",
+      "end_time": "2026-10-05T23:59:58+08:00",
+      "activate_time": "2026-04-08T19:01:58+08:00",
+      "amount": "10",
+      "currency": "HKD",
+      "trade_sessions": [],
+      "cash": {
+        "receive_duration": 0
+      },
+      "card_status_label": "used"
+    },
+    {
+      "card_id": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+      "card_type": "stock_fragment",
+      "title": "HKD 38 股票现金卡",
+      "description": "Synthetic terms line one.\nSynthetic terms line two, long enough to be shortened by the tool. Synthetic terms line two, long enough to be shortened by the tool. Synthetic terms line two, long enough to…",
+      "account_channel": "lb",
+      "card_status": 2,
+      "stock_fragment": {
+        "markets": [
+          "US",
+          "HK"
+        ],
+        "underlying_type": 0,
+        "amounts": {}
+      },
+      "start_time": "2026-06-26T14:47:20+08:00",
+      "end_time": "2026-09-24T23:59:58+08:00",
+      "amount": "38",
+      "currency": "HKD",
+      "available_trade_session": "夜盘、盘中+盘前盘后",
+      "trade_sessions": [
+        "overnight",
+        "intraday_with_extended"
+      ],
+      "card_status_label": "expired"
+    },
+    {
+      "card_id": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+      "card_type": "commission",
+      "title": "Commission",
+      "account_channel": "lb",
+      "card_status": 4,
+      "start_time": "2025-06-19T14:15:04+08:00",
+      "no_expiry": true,
+      "amount": "0",
+      "currency": "USD",
+      "trade_sessions": [
+        "intraday",
+        "overnight"
+      ],
+      "commission": {
+        "markets": [
+          "US"
+        ],
+        "rebate_rate": "1",
+        "bz_types": [
+          0,
+          2,
+          3
+        ],
+        "superposition": true,
+        "commission_duration": 0,
+        "unlimited": 2,
+        "amount_limit": 500,
+        "usage_count": 2,
+        "lave_usage_count": 0,
+        "targets": [
+          "stocks",
+          "warrants",
+          "ETF"
+        ]
+      },
+      "card_status_label": "in_use"
+    },
+    {
+      "card_id": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5",
+      "card_type": "stock",
+      "title": "All terms",
+      "account_channel": "lb",
+      "card_status": 0,
+      "stock_fragment": {
+        "market": "US",
+        "markets": [
+          "US"
+        ],
+        "underlying_type": 3,
+        "amounts": {
+          "a": "1"
+        }
+      },
+      "start_time": "2025-11-25T00:00:00+08:00",
+      "end_time": "2027-01-01T00:00:00+08:00",
+      "stock": {
+        "counter_id": "C4",
+        "amount": "12.5",
+        "redemption_type": "shares_number",
+        "send_way": "account_transfer",
+        "optional_counters": [
+          {
+            "counter_id": "C5",
+            "shares": "3"
+          }
+        ],
+        "fallback": {
+          "enabled": true,
+          "shares": "1",
+          "type": "cash"
+        }
+      },
+      "trade_sessions": [],
+      "ai_benefit": {
+        "benefit_days": 30,
+        "benefit_start": "1767196800",
+        "benefit_tag": "tag"
+      },
+      "cash": {
+        "receive_duration": 7
+      },
+      "coffee_coupon": {
+        "coupon_channel": "chan",
+        "coupon_no": "N1",
+        "is_available_all_store": true,
+        "period_type": "day",
+        "store_id_list": [
+          11,
+          12
+        ],
+        "store_list": [
+          {
+            "store_id": 11,
+            "store_name": "S"
+          }
+        ],
+        "threshold": 2,
+        "use_limit": "total"
+      },
+      "crypto": {
+        "fallback": {
+          "enabled": true,
+          "counter_id": "C1"
+        },
+        "optional_counters": [
+          {
+            "counter_id": "C2"
+          }
+        ]
+      },
+      "finance_interest": {
+        "discount_mode": 1,
+        "discount_rate": "0.5",
+        "superposition": false
+      },
+      "fund_deduct": {
+        "max_risk_level": 3,
+        "min_order_amount": "100",
+        "order_types": [
+          "buy"
+        ],
+        "underlying_type": "fund",
+        "underlying_values": [
+          "F1"
+        ],
+        "underlying_names": [
+          "Fund"
+        ]
+      },
+      "fundamental": {
+        "inapplicable": false,
+        "investor_type": 2,
+        "superposition": false,
+        "manual_activate": false,
+        "markets": [
+          "US"
+        ],
+        "member_investor_type": 0,
+        "quote_duration": 0,
+        "quote_tags": []
+      },
+      "ipo": {
+        "subscription_id": "S1"
+      },
+      "ipo_commission": {
+        "bz_types": [
+          1,
+          2,
+          0
+        ],
+        "financing_limit": "10",
+        "counter_id": "C3",
+        "counter_name": "IPO"
+      },
+      "ipo_interest": {
+        "discount_rate": "0.8"
+      },
+      "platform_fee_deduct": {
+        "bz_types": [
+          1
+        ],
+        "superposition": true,
+        "markets": [
+          "US"
+        ],
+        "usage_count": 1,
+        "lave_usage_count": 4
+      },
+      "quote": {
+        "current_end_time": "2026-01-01T00:00:00+08:00",
+        "inapplicable": false,
+        "investor_type": 1,
+        "superposition": false,
+        "manual_activate": true,
+        "markets": [],
+        "member_investor_type": 2,
+        "quote_duration": 30,
+        "quote_tags": [
+          "L2"
+        ]
+      },
+      "card_status_label": "unused"
+    }
+  ],
+  "total": "5",
+  "expired_count": "2"
+}

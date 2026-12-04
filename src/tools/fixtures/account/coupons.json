@@ -1,0 +1,353 @@
+{
+  "top_list": [
+    {
+      "card_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "card_type": "ai_benefit",
+      "title": "AI 专享 Pro 权益卡",
+      "title_sec": "",
+      "member_id": "1",
+      "cover": "x",
+      "description": "Synthetic terms line one.\nSynthetic terms line two, long enough to be shortened by the tool. Synthetic terms line two, long enough to be shortened by the tool. Synthetic terms line two, long enough to be shortened by the tool. ",
+      "start_time": "1784086991",
+      "end_time": "1791907198",
+      "card_status": 2,
+      "detail": "",
+      "currency": "HKD",
+      "amount": "148",
+      "activate_time": "0",
+      "invisible": false,
+      "background": "x",
+      "style": "",
+      "cash": null,
+      "quote": null,
+      "fundamental": null,
+      "commission": null,
+      "ipo": null,
+      "ipo_interest": null,
+      "ipo_commission": null,
+      "stock": null,
+      "stock_fragment": null,
+      "platform_fee_deduct": null,
+      "finance_interest": null,
+      "fund_interest": null,
+      "receive_duration": "0",
+      "quote_duration": "0",
+      "markets": [],
+      "rebate_rate": "",
+      "bz_types": [],
+      "commission_balance": "",
+      "commission_duration": "0",
+      "subscription_id": "",
+      "account_channel": "lb",
+      "new_flag": true,
+      "coffee_coupon": null,
+      "crypto": null,
+      "ai_benefit": {
+        "benefit_tag": "pro",
+        "benefit_days": 30,
+        "benefit_start": "0",
+        "benefit_end": "0"
+      },
+      "available_trade_session": "",
+      "trade_sessions": []
+    }
+  ],
+  "list": [
+    {
+      "card_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+      "card_type": "cash",
+      "title": "HKD 10 现金卡",
+      "title_sec": "",
+      "member_id": "1",
+      "cover": "x",
+      "description": "Synthetic terms line one.\nSynthetic terms line two, long enough to be shortened by the tool. Synthetic terms line two, long enough to be shortened by the tool. Synthetic terms line two, long enough to be shortened by the tool. ",
+      "start_time": "1775645852",
+      "end_time": "1791215998",
+      "card_status": 1,
+      "detail": "",
+      "currency": "HKD",
+      "amount": "10",
+      "activate_time": "1775646118",
+      "invisible": false,
+      "background": "x",
+      "style": "",
+      "cash": {
+        "receive_duration": "0"
+      },
+      "quote": null,
+      "fundamental": null,
+      "commission": null,
+      "ipo": null,
+      "ipo_interest": null,
+      "ipo_commission": null,
+      "stock": null,
+      "stock_fragment": null,
+      "platform_fee_deduct": null,
+      "finance_interest": null,
+      "fund_interest": null,
+      "receive_duration": "0",
+      "quote_duration": "0",
+      "markets": [],
+      "rebate_rate": "",
+      "bz_types": [],
+      "commission_balance": "",
+      "commission_duration": "0",
+      "subscription_id": "",
+      "account_channel": "lb",
+      "new_flag": false,
+      "coffee_coupon": null,
+      "crypto": null,
+      "ai_benefit": null,
+      "available_trade_session": "",
+      "trade_sessions": []
+    },
+    {
+      "card_id": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+      "card_type": "stock_fragment",
+      "title": "HKD 38 股票现金卡",
+      "title_sec": "",
+      "member_id": "1",
+      "cover": "",
+      "description": "Synthetic terms line one.\nSynthetic terms line two, long enough to be shortened by the tool. Synthetic terms line two, long enough to be shortened by the tool. Synthetic terms line two, long enough to be shortened by the tool. ",
+      "start_time": "1782456440",
+      "end_time": "1790265598",
+      "card_status": 2,
+      "detail": "",
+      "currency": "HKD",
+      "amount": "38",
+      "activate_time": "0",
+      "invisible": false,
+      "background": "x",
+      "style": "",
+      "cash": null,
+      "quote": null,
+      "fundamental": null,
+      "commission": null,
+      "ipo": null,
+      "ipo_interest": null,
+      "ipo_commission": null,
+      "stock": null,
+      "stock_fragment": {
+        "counter_id": "",
+        "market": "",
+        "markets": [
+          "US",
+          "HK"
+        ],
+        "amounts": {},
+        "underlying_type": 0,
+        "counter_name": ""
+      },
+      "platform_fee_deduct": null,
+      "finance_interest": null,
+      "fund_interest": null,
+      "receive_duration": "0",
+      "quote_duration": "0",
+      "markets": [],
+      "rebate_rate": "",
+      "bz_types": [],
+      "commission_balance": "",
+      "commission_duration": "0",
+      "subscription_id": "",
+      "account_channel": "lb",
+      "new_flag": true,
+      "coffee_coupon": null,
+      "crypto": null,
+      "ai_benefit": null,
+      "available_trade_session": "夜盘、盘中+盘前盘后",
+      "trade_sessions": [
+        "overnight",
+        "intraday_with_extended"
+      ]
+    },
+    {
+      "card_id": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+      "card_type": "commission",
+      "title": "Commission",
+      "start_time": 1750313704,
+      "end_time": "8061747303",
+      "card_status": 4,
+      "activate_time": "0",
+      "cover": "x",
+      "trade_sessions": [
+        "intraday",
+        "overnight"
+      ],
+      "currency": "USD",
+      "amount": "0",
+      "account_channel": "lb",
+      "member_id": "1",
+      "markets": [
+        "US"
+      ],
+      "bz_types": [
+        0,
+        2,
+        3
+      ],
+      "rebate_rate": "1",
+      "commission": {
+        "markets": [
+          "US"
+        ],
+        "bz_types": [
+          0,
+          "HkStockWarrant",
+          3
+        ],
+        "rebate_rate": "1",
+        "commission_expired_time": "0",
+        "unlimited": 2,
+        "usage_count": "2",
+        "amount_limit": "500",
+        "superposition": true
+      },
+      "cash": null,
+      "quote": null,
+      "stock": []
+    },
+    {
+      "card_id": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5",
+      "card_type": "stock",
+      "subscription_id": "",
+      "title": "All terms",
+      "card_status": 0,
+      "start_time": 1764000000,
+      "end_time": 1798732800000,
+      "account_channel": "lb",
+      "ai_benefit": {
+        "benefit_days": 30,
+        "benefit_start": "1767196800",
+        "benefit_end": "0",
+        "benefit_tag": "tag"
+      },
+      "cash": {
+        "receive_duration": "7"
+      },
+      "coffee_coupon": {
+        "coupon_channel": "chan",
+        "coupon_id": "",
+        "coupon_no": "N1",
+        "is_available_all_store": true,
+        "period_type": "day",
+        "settled_store_id": "0",
+        "store_id_list": [
+          "11",
+          12
+        ],
+        "store_list": [
+          {
+            "store_id": "11",
+            "store_name": "S"
+          }
+        ],
+        "threshold": "2",
+        "use_limit": "total"
+      },
+      "crypto": {
+        "fallback": {
+          "enabled": true,
+          "counter_id": "C1"
+        },
+        "optional_counters": [
+          {
+            "counter_id": "C2"
+          }
+        ]
+      },
+      "finance_interest": {
+        "discount_mode": 1,
+        "discount_rate": "0.5",
+        "superposition": false
+      },
+      "fund_deduct": {
+        "max_risk_level": "3",
+        "min_order_amount": "100",
+        "order_types": [
+          "buy"
+        ],
+        "underlying_type": "fund",
+        "underlying_values": [
+          "F1"
+        ],
+        "underlying_names": [
+          "Fund"
+        ]
+      },
+      "fund_interest": null,
+      "fundamental": {
+        "investor_type": "INVESTOR_TYPE_PROFESSIONAL",
+        "markets": [
+          "US"
+        ]
+      },
+      "ipo": {
+        "subscription_id": "S1"
+      },
+      "ipo_commission": {
+        "bz_types": [
+          1,
+          "CashIPO",
+          0
+        ],
+        "counter_id": "C3",
+        "counter_name": "IPO",
+        "financing_limit": "10"
+      },
+      "ipo_interest": {
+        "discount_rate": "0.8"
+      },
+      "platform_fee_deduct": {
+        "bz_types": [
+          "UsStockOptions"
+        ],
+        "markets": [
+          "US"
+        ],
+        "usage_count": "1",
+        "lave_usage_count": "4",
+        "superposition": true
+      },
+      "quote": {
+        "current_end_time": "1767196800",
+        "investor_type": 1,
+        "member_investor_type": "2",
+        "quote_duration": "30",
+        "quote_tags": [
+          "L2"
+        ],
+        "manual_activate": true
+      },
+      "stock": {
+        "amount": 12.5,
+        "counter_id": "C4",
+        "redemption_type": "shares_number",
+        "send_way": "account_transfer",
+        "optional_counters": [
+          {
+            "counter_id": "C5",
+            "shares": "3"
+          }
+        ],
+        "fallback": {
+          "enabled": true,
+          "type": "cash",
+          "shares": "1"
+        }
+      },
+      "stock_fragment": {
+        "amounts": {
+          "a": "1"
+        },
+        "market": "US",
+        "markets": [
+          "US"
+        ],
+        "underlying_type": "ETF"
+      }
+    }
+  ],
+  "bottom_list": [],
+  "total": "5",
+  "expired_count": "2"
+}

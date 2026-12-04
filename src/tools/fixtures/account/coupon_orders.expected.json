@@ -1,0 +1,25 @@
+{
+  "card_id": "bd6b40914cd411f08becae6ae6fae931",
+  "locked": [
+    {
+      "order_id": "1149",
+      "state": "已成交",
+      "state_val": "FilledStatus",
+      "executed_price": "12.500",
+      "executed_quantity": "200",
+      "currency": "HKD",
+      "settlement_currency": "HKD",
+      "rebate": "15.00",
+      "rebate_dt": "2026-11-25"
+    },
+    {
+      "order_id": "1150",
+      "state": "部分成交",
+      "state_val": "PartialFilledStatus",
+      "executed_price": "0",
+      "executed_quantity": "0",
+      "currency": "USD"
+    }
+  ],
+  "settled": []
+}
