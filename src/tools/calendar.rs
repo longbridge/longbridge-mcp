@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 
+use futures_util::stream::{self, StreamExt};
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 use rmcp::schemars::JsonSchema;
@@ -9,14 +10,24 @@ use crate::error::{Error, sanitize_longbridge_error};
 use crate::serialize::{convert_unix_paths, transform_json};
 use crate::tools::support::exchange_time::localize_tool_output;
 use crate::tools::support::parse;
+use crate::tools::{is_backoff, rate_limit_delay};
 
-/// Maximum pages to fetch per request (matches CLI behaviour).
-const MAX_PAGES: usize = 20;
+/// Days covered by one call; a longer window is cut here and marked partial.
+const MAX_DAYS: usize = 31;
 
-/// Events per upstream page. A date bucket this full may continue on the next
-/// `offset` page of the same date (the date cursor alone skips the rest).
-const PAGE_SIZE: usize = 100;
-const PAGE_SIZE_STR: &str = "100";
+/// Days requested from the upstream at the same time.
+const CONCURRENCY: usize = 4;
+
+/// Events per upstream page. Nearly every date fits in one page (the busiest
+/// seen had about 700 events); a fuller date continues on the next `offset`.
+const PAGE_SIZE: usize = 1000;
+const PAGE_SIZE_STR: &str = "1000";
+
+/// Pages fetched for a single date before giving up on the rest of it.
+const MAX_PAGES_PER_DAY: usize = 5;
+
+/// Attempts per page before a rate-limited request counts as failed.
+const ATTEMPTS: usize = 4;
 
 /// Accepted `category` values, in the order shown to callers on a bad input.
 const CATEGORIES: [&str; 6] = ["report", "dividend", "split", "ipo", "macrodata", "closed"];
@@ -40,18 +51,134 @@ pub struct FinanceCalendarParam {
     /// Start date in YYYY-MM-DD format (inclusive). Defaults to today (UTC).
     pub start: Option<String>,
     /// End date in YYYY-MM-DD format (inclusive). Defaults to 7 days after `start`.
+    /// One call covers at most 31 days.
     pub end: Option<String>,
     /// Optional market filter. One of: HK, US, CN, SG, JP, UK, DE, AU.
     /// Omit to include all markets.
     pub market: Option<String>,
 }
 
-/// Extract the optional `next_date` cursor from a raw API page response.
-fn next_date_of(raw: &serde_json::Value) -> Option<String> {
-    raw["next_date"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
+/// The days of the inclusive window `start..=end` (both `YYYY-MM-DD`), at most
+/// [`MAX_DAYS`] of them, plus the first day left out when the window is longer.
+fn days_between(start: &str, end: &str) -> Result<(Vec<String>, Option<String>), Error> {
+    let parse = |s: &str| {
+        time::Date::parse(s, DATE_FORMAT)
+            .map_err(|e| Error::Other(format!("failed to parse date {s}: {e}")))
+    };
+    let fmt = |d: time::Date| {
+        d.format(DATE_FORMAT)
+            .map_err(|e| Error::Other(format!("failed to format date: {e}")))
+    };
+    let (start, end) = (parse(start)?, parse(end)?);
+    let mut days = Vec::new();
+    let mut day = start;
+    while day <= end {
+        if days.len() == MAX_DAYS {
+            return Ok((days, Some(fmt(day)?)));
+        }
+        days.push(fmt(day)?);
+        match day.next_day() {
+            Some(next) => day = next,
+            None => break,
+        }
+    }
+    Ok((days, None))
+}
+
+/// Number of events in the `day` bucket of a raw API page.
+fn events_on(page: &serde_json::Value, day: &str) -> usize {
+    page["list"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|bucket| bucket["date"].as_str() == Some(day))
+        .filter_map(|bucket| bucket["infos"].as_array())
+        .map(Vec::len)
+        .sum()
+}
+
+/// A day whose events could not be fetched: the error to return when no day
+/// succeeded, and the text naming why in a partial result.
+struct DayError {
+    error: Box<McpError>,
+    reason: String,
+}
+
+/// GET one page of the calendar. A rate-limited (or otherwise retryable)
+/// request waits the delay the upstream suggests and is sent again, up to
+/// [`ATTEMPTS`] times: the days are fetched side by side, so a burst can
+/// briefly exceed the gateway's per-second limit.
+async fn fetch_page(
+    mctx: &crate::tools::McpContext,
+    params: &[(&str, &str)],
+) -> Result<serde_json::Value, DayError> {
+    let mut attempt = 1;
+    loop {
+        // A fresh client per request: the upstream closes the connection after
+        // each response, so a reused one fails with SendRequest.
+        let resp = mctx
+            .create_http_client()
+            .request(reqwest::Method::GET, "/v1/quote/finance_calendar")
+            .query_params(params.to_vec())
+            .response::<String>()
+            .send()
+            .await;
+        match resp {
+            Ok(body) => {
+                return serde_json::from_str(&body).map_err(|e| DayError {
+                    error: Box::new(Error::Serialize(e).into()),
+                    reason: "unreadable upstream response".to_string(),
+                });
+            }
+            Err(e) => {
+                let err: longbridge::Error = e.into();
+                let reason = sanitize_longbridge_error(&err);
+                let error: McpError = Error::longbridge(err).into();
+                if attempt < ATTEMPTS && is_backoff(&error) {
+                    tokio::time::sleep(rate_limit_delay(&error)).await;
+                    attempt += 1;
+                    continue;
+                }
+                return Err(DayError {
+                    error: Box::new(error),
+                    reason,
+                });
+            }
+        }
+    }
+}
+
+/// Fetch every event of one day, paging by `offset` while pages come back
+/// full. A day still full after [`MAX_PAGES_PER_DAY`] pages keeps what was
+/// fetched; its bucket `count` tells the caller there are more.
+async fn fetch_day(
+    mctx: &crate::tools::McpContext,
+    category: &str,
+    market: Option<&str>,
+    day: &str,
+) -> Result<Vec<serde_json::Value>, DayError> {
+    let mut pages = Vec::new();
+    for page_no in 0..MAX_PAGES_PER_DAY {
+        let offset = (page_no * PAGE_SIZE).to_string();
+        let mut params: Vec<(&str, &str)> = vec![
+            ("date", day),
+            ("date_end", day),
+            ("types[]", category),
+            ("next", "later"),
+            ("count", PAGE_SIZE_STR),
+            ("offset", offset.as_str()),
+        ];
+        if let Some(m) = market {
+            params.push(("markets[]", m));
+        }
+        let raw = fetch_page(mctx, &params).await?;
+        let full = events_on(&raw, day) >= PAGE_SIZE;
+        pages.push(raw);
+        if !full {
+            break;
+        }
+    }
+    Ok(pages)
 }
 
 /// Whether a `YYYY-MM-DD` bucket date lies inside the inclusive window.
@@ -193,143 +320,49 @@ pub async fn finance_calendar(
     let (start, end) = resolve_range(p.start.as_deref(), p.end.as_deref())?;
     let market_upper = p.market.as_deref().map(str::to_uppercase);
 
+    let (days, rest) = days_between(&start, &end)?;
+    // Set when the result misses part of the window, so the caller is told it
+    // is short rather than silently reading it as complete.
+    let mut partial_reason: Option<String> = rest.map(|first_missing| {
+        format!(
+            "stopped after {MAX_DAYS} days; events from {first_missing} to {end} are not included"
+        )
+    });
+
+    // One request per day: the upstream answers each request with a single
+    // date bucket, so walking its `next_date` cursor costs one sequential round
+    // trip per date. Asking for each day directly lets them run side by side.
+    let results: Vec<(String, Result<Vec<serde_json::Value>, DayError>)> = stream::iter(days)
+        .map(|day| async {
+            let pages = fetch_day(mctx, &category, market_upper.as_deref(), &day).await;
+            (day, pages)
+        })
+        .buffered(CONCURRENCY)
+        .collect()
+        .await;
+
+    // One bad day should not discard the days that succeeded: report what was
+    // collected and name the days that are missing.
     let mut pages: Vec<serde_json::Value> = Vec::new();
-    let mut current_date = start.clone();
-    // Set when the walk stops before covering the whole window, so the caller
-    // is told the result is short rather than silently reading it as complete.
-    let mut partial_reason: Option<String> = None;
-
-    let mut fetched = 0usize;
-    loop {
-        if fetched >= MAX_PAGES {
-            partial_reason = Some(format!(
-                "stopped after {MAX_PAGES} pages; events from {current_date} to {end} are not included"
-            ));
-            break;
-        }
-
-        let mut params: Vec<(&str, &str)> = vec![
-            ("date", current_date.as_str()),
-            ("date_end", end.as_str()),
-            ("types[]", category.as_str()),
-            ("next", "later"),
-            ("count", PAGE_SIZE_STR),
-            ("offset", "0"),
-        ];
-        if let Some(ref m) = market_upper {
-            params.push(("markets[]", m.as_str()));
-        }
-
-        // Create a fresh client per page — the upstream server closes the
-        // connection after each response, causing SendRequest on reuse.
-        let resp = mctx
-            .create_http_client()
-            .request(reqwest::Method::GET, "/v1/quote/finance_calendar")
-            .query_params(params)
-            .response::<String>()
-            .send()
-            .await;
-
-        // One bad page should not discard the pages that already succeeded:
-        // report what was collected and say where the walk stopped.
-        let resp: String = match resp {
-            Ok(resp) => resp,
-            Err(e) if pages.is_empty() => return Err(Error::longbridge(e.into()).into()),
+    let mut failed: Vec<String> = Vec::new();
+    let mut first_error: Option<DayError> = None;
+    for (day, result) in results {
+        match result {
+            Ok(day_pages) => pages.extend(day_pages),
             Err(e) => {
-                let reason = sanitize_longbridge_error(&e.into());
-                partial_reason = Some(format!(
-                    "upstream request failed at {current_date}: {reason}; events from {current_date} to {end} are not included"
-                ));
-                break;
+                failed.push(day);
+                first_error.get_or_insert(e);
             }
-        };
-
-        let raw: serde_json::Value = serde_json::from_str(&resp).map_err(Error::Serialize)?;
-        let next_date = next_date_of(&raw);
-        pages.push(raw);
-        fetched += 1;
-
-        match next_date {
-            Some(nd) if nd.as_str() <= end.as_str() && nd != current_date => current_date = nd,
-            _ => break,
         }
     }
-
-    // A date with a full page of events may have more: the date cursor moves
-    // on to the next date and silently drops them (e.g. 122 US earnings on one
-    // day came back as 100). Page through such dates by offset.
-    let full_dates: Vec<String> = pages
-        .iter()
-        .flat_map(|page| page["list"].as_array().into_iter().flatten())
-        .filter(|bucket| {
-            bucket["infos"]
-                .as_array()
-                .is_some_and(|infos| infos.len() >= PAGE_SIZE)
-        })
-        .filter_map(|bucket| bucket["date"].as_str().map(str::to_string))
-        .filter(|date| in_window(date, &start, &end))
-        .collect();
-    'dates: for date in full_dates {
-        let mut offset = PAGE_SIZE;
-        loop {
-            if fetched >= MAX_PAGES {
-                partial_reason.get_or_insert_with(|| {
-                    format!("stopped after {MAX_PAGES} pages; {date} has more events than returned")
-                });
-                break 'dates;
-            }
-            let offset_s = offset.to_string();
-            let mut params: Vec<(&str, &str)> = vec![
-                ("date", date.as_str()),
-                ("date_end", date.as_str()),
-                ("types[]", category.as_str()),
-                ("next", "later"),
-                ("count", PAGE_SIZE_STR),
-                ("offset", offset_s.as_str()),
-            ];
-            if let Some(ref m) = market_upper {
-                params.push(("markets[]", m.as_str()));
-            }
-            let resp = mctx
-                .create_http_client()
-                .request(reqwest::Method::GET, "/v1/quote/finance_calendar")
-                .query_params(params)
-                .response::<String>()
-                .send()
-                .await;
-            let resp = match resp {
-                Ok(resp) => resp,
-                Err(e) => {
-                    let reason = sanitize_longbridge_error(&e.into());
-                    partial_reason.get_or_insert_with(|| {
-                        format!("upstream request failed paging {date}: {reason}; it has more events than returned")
-                    });
-                    break 'dates;
-                }
-            };
-            // Like a failed request, an unreadable extra page must not discard
-            // the pages already collected.
-            let Ok(raw) = serde_json::from_str::<serde_json::Value>(&resp) else {
-                partial_reason.get_or_insert_with(|| {
-                    format!("unreadable upstream page while paging {date}; it has more events than returned")
-                });
-                break 'dates;
-            };
-            fetched += 1;
-            let more = raw["list"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|bucket| bucket["date"].as_str() == Some(date.as_str()))
-                .filter_map(|bucket| bucket["infos"].as_array())
-                .map(Vec::len)
-                .sum::<usize>();
-            pages.push(raw);
-            if more < PAGE_SIZE {
-                break;
-            }
-            offset += PAGE_SIZE;
+    if let Some(DayError { error, reason }) = first_error {
+        if pages.is_empty() {
+            return Err(*error);
         }
+        partial_reason = Some(format!(
+            "upstream request failed for {}: {reason}; their events are not included",
+            failed.join(", ")
+        ));
     }
 
     let merged = merge_pages(pages, &start, &end);
@@ -446,31 +479,6 @@ mod tests {
         );
     }
 
-    // ── next_date_of ────────────────────────────────────────────────────────
-
-    #[test]
-    fn next_date_of_returns_value() {
-        let raw = serde_json::json!({"list": [], "next_date": "2026-05-27"});
-        assert_eq!(next_date_of(&raw).as_deref(), Some("2026-05-27"));
-    }
-
-    #[test]
-    fn next_date_of_absent_returns_none() {
-        assert!(next_date_of(&serde_json::json!({"list": []})).is_none());
-    }
-
-    #[test]
-    fn next_date_of_null_returns_none() {
-        assert!(next_date_of(&serde_json::json!({"next_date": null})).is_none());
-    }
-
-    #[test]
-    fn next_date_of_empty_string_returns_none() {
-        assert!(next_date_of(&serde_json::json!({"next_date": ""})).is_none());
-    }
-
-    // ── merge_pages ─────────────────────────────────────────────────────────
-
     #[test]
     fn merge_pages_concatenates_distinct_dates() {
         let page1 = serde_json::json!({
@@ -550,18 +558,6 @@ mod tests {
         );
     }
 
-    // ── pagination boundary ─────────────────────────────────────────────────
-
-    #[test]
-    fn next_date_after_end_stops() {
-        assert!("2026-05-31" > "2026-05-30");
-    }
-
-    #[test]
-    fn next_date_equal_end_continues() {
-        assert!("2026-05-30" <= "2026-05-30");
-    }
-
     #[test]
     fn normalize_category_accepts_known_values_case_insensitively() {
         assert_eq!(normalize_category("report").unwrap(), "report");
@@ -618,5 +614,38 @@ mod tests {
     #[test]
     fn resolve_range_rejects_a_malformed_date() {
         assert!(resolve_range(Some("2026/01/01"), None).is_err());
+    }
+
+    #[test]
+    fn days_between_lists_each_day_inclusive() {
+        let (days, rest) = days_between("2026-12-30", "2027-01-02").unwrap();
+        assert_eq!(
+            days,
+            vec!["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]
+        );
+        assert!(rest.is_none(), "a short window is complete");
+
+        let (days, rest) = days_between("2026-12-03", "2026-12-03").unwrap();
+        assert_eq!(days, vec!["2026-12-03"]);
+        assert!(rest.is_none(), "a one-day window is complete");
+    }
+
+    #[test]
+    fn days_between_caps_a_long_window() {
+        let (days, rest) = days_between("2026-01-01", "2026-03-31").unwrap();
+        assert_eq!(days.len(), MAX_DAYS);
+        assert_eq!(days.last().map(String::as_str), Some("2026-01-31"));
+        assert_eq!(rest.as_deref(), Some("2026-02-01"));
+    }
+
+    #[test]
+    fn events_on_counts_only_the_requested_day() {
+        let page = serde_json::json!({"list": [
+            {"date": "2026-12-04", "infos": [{"id": "1"}, {"id": "2"}]},
+            {"date": "2026-12-05", "infos": [{"id": "3"}]}
+        ]});
+        assert_eq!(events_on(&page, "2026-12-04"), 2);
+        assert_eq!(events_on(&page, "2026-12-06"), 0);
+        assert_eq!(events_on(&serde_json::json!({}), "2026-12-04"), 0);
     }
 }

@@ -557,11 +557,11 @@
     },
     "finance_calendar": {
       "title": "財經日曆",
-      "description": "按類別查詢財經日曆：report（財報）/ dividend（派息）/ split（拆股）/ ipo / macrodata（CPI、非農、利率）/ closed（休市日）。start、end（YYYY-MM-DD）均為可選，預設為今天起 7 天。只關心某一市場時請傳入 market（如 US）：不篩選市場時一週的全市場財報數據達數百 KB，會被截斷。返回 {list: [{date, infos: [{symbol, counter_name, market, content, type, date, datetime, date_type, data_kv: [{type, value, value_raw}], star（macrodata）, currency, …}]}]}，每天一項財報、宏觀數據和休市日的 datetime 為所屬市場當地時間（帶時區偏移）；分紅、拆股和 IPO 條目仍為 UTC 日期。",
+      "description": "按類別查詢財經日曆：report（財報）/ dividend（派息）/ split（拆股）/ ipo / macrodata（CPI、非農、利率）/ closed（休市日）。start、end（YYYY-MM-DD）均為可選，預設為今天起 7 天；單次最多查詢 31 天（超出時只返回前 31 天並帶 partial: true），更長的範圍請分段查詢。只關心某一市場時請傳入 market（如 US）：不篩選市場時一週的全市場財報數據達數百 KB，會被截斷。返回 {list: [{date, infos: [{symbol, counter_name, market, content, type, date, datetime, date_type, data_kv: [{type, value, value_raw}], star（macrodata）, currency, …}]}]}，每天一項財報、宏觀數據和休市日的 datetime 為所屬市場當地時間（帶時區偏移）；分紅、拆股和 IPO 條目仍為 UTC 日期。",
       "properties": {
         "market": "可選市場篩選：HK、US、CN、SG、JP、UK、DE、AU，省略則包含所有市場",
         "start": "起始日期（`YYYY-MM-DD`，含當日），預設為今天（UTC）",
-        "end": "結束日期（`YYYY-MM-DD`，含當日），預設為 `start` 之後 7 天",
+        "end": "結束日期（`YYYY-MM-DD`，含當日），預設為 `start` 之後 7 天。單次最多查詢 31 天",
         "category": "事件類別：`report`（財報，含財務報表）/ `dividend`（派息公告）/ `split`（拆股與反向拆股即合股）/ `ipo`（即將上市的 IPO）/ `macrodata`（宏觀經濟數據發佈，如 CPI、非農、議息決議等）/ `closed`（市場休市日）"
       }
     },

@@ -557,11 +557,11 @@
     },
     "finance_calendar": {
       "title": "経済カレンダー",
-      "description": "カテゴリ別に経済カレンダーを取得します：report（決算）/ dividend（配当）/ split（株式分割）/ ipo / macrodata（CPI、非農業部門雇用者数、金利）/ closed（休場日）。start、end（YYYY-MM-DD）はいずれも任意で、デフォルトは今日から 7 日間です。特定の市場のみが対象の場合は必ず market（例：US）を指定してください：市場で絞り込まない 1 週間分の全市場決算データは数百 KB に達し、切り詰められます。{list: [{date, infos: [{symbol, counter_name, market, content, type, date, datetime, date_type, data_kv: [{type, value, value_raw}], star（macrodata）, currency, …}]}]} を 1 日 1 件で返します",
+      "description": "カテゴリ別に経済カレンダーを取得します：report（決算）/ dividend（配当）/ split（株式分割）/ ipo / macrodata（CPI、非農業部門雇用者数、金利）/ closed（休場日）。start、end（YYYY-MM-DD）はいずれも任意で、デフォルトは今日から 7 日間です。1 回の呼び出しは最大 31 日間で（超える場合は最初の 31 日間のみを partial: true 付きで返します）、それより長い期間は分割して取得してください。特定の市場のみが対象の場合は必ず market（例：US）を指定してください：市場で絞り込まない 1 週間分の全市場決算データは数百 KB に達し、切り詰められます。{list: [{date, infos: [{symbol, counter_name, market, content, type, date, datetime, date_type, data_kv: [{type, value, value_raw}], star（macrodata）, currency, …}]}]} を 1 日 1 件で返します",
       "properties": {
         "market": "任意の市場フィルター：HK、US、CN、SG、JP、UK、DE、AU。省略するとすべての市場を含みます",
         "start": "開始日（`yyyy-mm-dd`、当日を含む）。任意で、デフォルトは今日（UTC）です",
-        "end": "終了日（`yyyy-mm-dd`、当日を含む）。任意で、デフォルトは `start` の 7 日後です",
+        "end": "終了日（`yyyy-mm-dd`、当日を含む）。任意で、デフォルトは `start` の 7 日後です。1 回の呼び出しは最大 31 日間です",
         "category": "イベントカテゴリ：`report`（決算。財務諸表を含む）/ `dividend`（配当発表）/ `split`（株式分割および株式併合）/ `ipo`（上場予定の IPO）/ `macrodata`（マクロ経済指標の発表。CPI、非農業部門雇用者数、金利決定など）/ `closed`（市場の休場日）"
       }
     },
