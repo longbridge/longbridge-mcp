@@ -833,13 +833,35 @@ where
 /// date (see [`exchange_time`](crate::tools::support::exchange_time)).
 /// NOTE: the REST payload omits the SDK's `open_updated` flag — pending a
 /// gateway/backend addition (see verification report); not synthesized here.
-fn reshape_candlesticks(resp: &str, symbol: &str) -> Result<CallToolResult, McpError> {
+/// The `adjust` marker each bar carries: whether its prices are
+/// forward-adjusted for splits and dividends (`forward`) or raw (`none`).
+/// Upstream's reply does not say, so it is taken from the request.
+fn adjust_label(adjust: longbridge::quote::AdjustType) -> &'static str {
+    match adjust {
+        longbridge::quote::AdjustType::ForwardAdjust => "forward",
+        _ => "none",
+    }
+}
+
+fn reshape_candlesticks(
+    resp: &str,
+    symbol: &str,
+    adjust: longbridge::quote::AdjustType,
+) -> Result<CallToolResult, McpError> {
     let transformed =
         crate::serialize::transform_json(resp.as_bytes()).map_err(Error::Serialize)?;
     let mut value: serde_json::Value =
         serde_json::from_str(&transformed).map_err(Error::Serialize)?;
     if let Some(inner) = value.get_mut("candlesticks").map(serde_json::Value::take) {
         value = inner;
+    }
+    if let Some(bars) = value.as_array_mut() {
+        let label = serde_json::Value::from(adjust_label(adjust));
+        bars.iter_mut()
+            .filter_map(serde_json::Value::as_object_mut)
+            .for_each(|bar| {
+                bar.insert("adjust".into(), label.clone());
+            });
     }
     crate::serialize::drop_keys(&mut value, &["volume_str"]);
     crate::serialize::convert_unix_paths(&mut value, &["*.timestamp"]);
@@ -884,7 +906,7 @@ pub async fn candlesticks(
     })
     .await
     .map_err(|e| Error::longbridge(*e))?;
-    reshape_candlesticks(&resp, &p.symbol)
+    reshape_candlesticks(&resp, &p.symbol, adjust)
 }
 
 pub async fn history_candlesticks_by_offset(
@@ -943,7 +965,7 @@ pub async fn history_candlesticks_by_offset(
             return Err(err);
         }
     };
-    reshape_candlesticks(&resp, &p.symbol)
+    reshape_candlesticks(&resp, &p.symbol, adjust)
 }
 
 pub async fn history_candlesticks_by_date(
@@ -990,7 +1012,7 @@ pub async fn history_candlesticks_by_date(
             return Err(err);
         }
     };
-    let result = reshape_candlesticks(&resp, &p.symbol)?;
+    let result = reshape_candlesticks(&resp, &p.symbol, adjust)?;
     // With no range, upstream returns ~1000 bars (~170k chars), past what MCP
     // clients accept for one tool result. Keep the newest, like `candlesticks`.
     Ok(if unbounded {
@@ -1603,7 +1625,36 @@ pub async fn calc_indexes(
     }
     crate::serialize::empty_str_to_null(&mut value);
     crate::serialize::strip_nulls(&mut value);
+    let fields: Vec<String> = indexes
+        .iter()
+        .filter_map(|i| parse::calc_index_field(*i))
+        .collect();
+    keep_requested_calc_fields(&mut value, &fields);
     tool_json(&value)
+}
+
+/// Keep only the requested index fields on each calc-index row, with `null`
+/// for the requested ones the backend left out.
+///
+/// The backend fills unrequested integer fields (`volume`, `outstanding_qty`,
+/// `open_interest`) with `"0"` rather than `""`, so they survive the
+/// empty-string strip and read as real zeros. It also returns nothing for
+/// indexes a security doesn't have — PE/PB/dividend yield for a market index
+/// such as 000300.SH or HSI.HK — and a missing key alone doesn't tell the
+/// model the value is unavailable rather than lost; an explicit `null` does.
+fn keep_requested_calc_fields(value: &mut serde_json::Value, fields: &[String]) {
+    let Some(rows) = value.as_array_mut() else {
+        return;
+    };
+    for row in rows.iter_mut() {
+        let Some(obj) = row.as_object_mut() else {
+            continue;
+        };
+        obj.retain(|key, _| key == "symbol" || fields.iter().any(|f| f == key));
+        for field in fields {
+            obj.entry(field.clone()).or_insert(serde_json::Value::Null);
+        }
+    }
 }
 
 /// Normalize the option Greeks on a calc-index row to the values the Longbridge
@@ -1833,7 +1884,7 @@ fn normalize_short_positions(result: CallToolResult, is_hk: bool, symbol: &str) 
     let Ok(json) = serde_json::to_string(&d) else {
         return result;
     };
-    CallToolResult::success(vec![rmcp::model::Content::text(json)])
+    CallToolResult::success(vec![rmcp::model::ContentBlock::text(json)])
 }
 
 pub async fn option_volume(
@@ -1880,6 +1931,46 @@ pub async fn option_volume_daily(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn calc_rows_keep_requested_fields_and_null_the_missing_ones() {
+        let mut v = serde_json::json!([
+            {"symbol": "000300.SH", "last_done": "3909.12", "volume": "0",
+             "outstanding_qty": "0", "open_interest": "0"},
+            {"symbol": "600519.SH", "last_done": "1427.56", "pe_ttm_ratio": "21.72",
+             "volume": "0", "open_interest": "0"},
+        ]);
+        let fields = vec!["last_done".to_string(), "pe_ttm_ratio".to_string()];
+        super::keep_requested_calc_fields(&mut v, &fields);
+        assert_eq!(
+            v,
+            serde_json::json!([
+                {"symbol": "000300.SH", "last_done": "3909.12", "pe_ttm_ratio": null},
+                {"symbol": "600519.SH", "last_done": "1427.56", "pe_ttm_ratio": "21.72"},
+            ]),
+            "unrequested zero fields are dropped and missing requested ones are null"
+        );
+    }
+
+    #[test]
+    fn calc_index_fields_are_snake_case_names() {
+        use crate::tools::support::parse::{calc_index_field, parse_calc_index};
+        let field = |s: &str| {
+            calc_index_field(parse_calc_index(s).expect("a known calc index"))
+                .expect("every known index has a field")
+        };
+        assert_eq!(field("PeTtmRatio"), "pe_ttm_ratio", "PE field name");
+        assert_eq!(
+            field("change_value"),
+            "change_value",
+            "renamed change field"
+        );
+        assert_eq!(
+            field("FiveMinutesChangeRate"),
+            "five_minutes_change_rate",
+            "multi-word name"
+        );
+        assert_eq!(field("Vega"), "vega", "single-word name");
+    }
 
     fn bar_timestamps(result: rmcp::model::CallToolResult) -> Vec<String> {
         let text = result
@@ -1909,17 +2000,30 @@ mod tests {
         // 1793635200 = 2026-11-02T16:00:00Z, the HK/A-share bar for 2026-11-03.
         let hk = r#"{"candlesticks":[{"timestamp":"1793635200","close":"23784.000"}]}"#;
         assert_eq!(
-            bar_timestamps(super::reshape_candlesticks(hk, "HSI.HK").unwrap()),
+            bar_timestamps(
+                super::reshape_candlesticks(hk, "HSI.HK", longbridge::quote::AdjustType::NoAdjust)
+                    .unwrap()
+            ),
             ["2026-11-03T00:00:00+08:00"]
         );
         assert_eq!(
-            bar_timestamps(super::reshape_candlesticks(hk, "600519.SH").unwrap()),
+            bar_timestamps(
+                super::reshape_candlesticks(
+                    hk,
+                    "600519.SH",
+                    longbridge::quote::AdjustType::NoAdjust
+                )
+                .unwrap()
+            ),
             ["2026-11-03T00:00:00+08:00"]
         );
         // 1793332800 = 2026-10-30T04:00:00Z, the US bar for 2026-10-30 (EDT).
         let us = r#"{"candlesticks":[{"timestamp":"1793332800","close":"344.630"}]}"#;
         assert_eq!(
-            bar_timestamps(super::reshape_candlesticks(us, "AAPL.US").unwrap()),
+            bar_timestamps(
+                super::reshape_candlesticks(us, "AAPL.US", longbridge::quote::AdjustType::NoAdjust)
+                    .unwrap()
+            ),
             ["2026-10-30T00:00:00-04:00"]
         );
     }
@@ -1929,7 +2033,8 @@ mod tests {
         // HKEX short-position dates are stamped at Hong Kong midnight:
         // 2026-10-08T16:00:00Z is the 2026-10-09 record.
         let raw = r#"{"data":[{"timestamp":"2026-10-08T16:00:00Z","amount":"1"}]}"#;
-        let result = rmcp::model::CallToolResult::success(vec![rmcp::model::Content::text(raw)]);
+        let result =
+            rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(raw)]);
         let text = super::normalize_short_positions(result, true, "700.HK")
             .content
             .first()
@@ -1975,8 +2080,42 @@ mod tests {
     fn candlestick_timestamps_stay_utc_for_unknown_markets() {
         let raw = r#"{"candlesticks":[{"timestamp":"1793635200","close":"1.000"}]}"#;
         assert_eq!(
-            bar_timestamps(super::reshape_candlesticks(raw, "XYZ").unwrap()),
+            bar_timestamps(
+                super::reshape_candlesticks(raw, "XYZ", longbridge::quote::AdjustType::NoAdjust)
+                    .unwrap()
+            ),
             ["2026-11-02T16:00:00Z"]
+        );
+    }
+
+    /// Each bar says whether its prices are forward-adjusted, taken from the
+    /// request: upstream's reply does not carry it.
+    #[test]
+    fn candlesticks_carry_their_adjust_type() {
+        use longbridge::quote::AdjustType;
+
+        let raw = r#"{"candlesticks":[{"timestamp":"1793635200","close":"1.000"},
+            {"timestamp":"1793721600","close":"2.000"}]}"#;
+        let adjust_of = |adjust: AdjustType| -> Vec<serde_json::Value> {
+            let result =
+                super::reshape_candlesticks(raw, "700.HK", adjust).expect("reshape succeeds");
+            let text = &result.content[0].as_text().expect("text result").text;
+            let bars: serde_json::Value = serde_json::from_str(text).expect("valid JSON");
+            bars.as_array()
+                .expect("top-level array")
+                .iter()
+                .map(|bar| bar["adjust"].clone())
+                .collect()
+        };
+        assert_eq!(
+            adjust_of(AdjustType::NoAdjust),
+            ["none", "none"],
+            "unadjusted bars say so"
+        );
+        assert_eq!(
+            adjust_of(AdjustType::ForwardAdjust),
+            ["forward", "forward"],
+            "forward-adjusted bars say so"
         );
     }
 

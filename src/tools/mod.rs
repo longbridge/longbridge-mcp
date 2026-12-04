@@ -1,12 +1,15 @@
 use std::sync::Arc;
 
+use crate::tools::support::confirm::Confirmer;
 use rmcp::ErrorData as McpError;
 use rmcp::RoleServer;
 use rmcp::ServerHandler;
+use rmcp::handler::server::tool::{InputResponses, RequestState};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolResult, Content, ErrorData as McpErrorData, ListResourcesResult, RawResource,
-    ReadResourceRequestParams, ReadResourceResult, Resource, ResourceContents,
+    CallToolResponse, CallToolResult, ContentBlock, ErrorData as McpErrorData, ListResourcesResult,
+    ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
+    ResourceContents,
 };
 use rmcp::service::RequestContext;
 use rmcp::tool;
@@ -256,7 +259,7 @@ fn tool_error(name: &str, err: &McpError) -> CallToolResult {
             "hint": terminal_hint(name, err),
             "note": terminal_note(name, err),
         });
-        let mut result = CallToolResult::success(vec![Content::text(envelope.to_string())]);
+        let mut result = CallToolResult::success(vec![ContentBlock::text(envelope.to_string())]);
         if TERMINAL_OBJECT_ROOTED.contains(&name)
             && let Some(schema) = output_schema_map().get(name)
         {
@@ -286,7 +289,7 @@ fn tool_error(name: &str, err: &McpError) -> CallToolResult {
         "hint": hint,
         "data": serde_json::Value::Null,
     });
-    CallToolResult::error(vec![Content::text(envelope.to_string())])
+    CallToolResult::error(vec![ContentBlock::text(envelope.to_string())])
 }
 
 /// Hint for a write tool whose request got no response.
@@ -489,6 +492,13 @@ fn error_hint(err: &McpError) -> Option<&'static str> {
             "Hint: check the argument values against this tool's input schema, then retry.",
         );
     }
+    if is_index_unsupported(err) {
+        return Some(
+            "Hint: this data is not available for an index (e.g. HSI.HK, .DJI.US); the symbol \
+             itself is correct. Do not retry with another spelling: use a stock or ETF instead, \
+             or tell the user this data isn't available for indices.",
+        );
+    }
 
     let code = openapi_error_code_of(err);
     let msg = err.message.to_lowercase();
@@ -507,6 +517,22 @@ fn error_hint(err: &McpError) -> Option<&'static str> {
              HSI.HK / STI.SG. Other markets (.TW, .JP, .KS, FX pairs, crypto) are not \
              covered, and OTC tickers, delisted codes and expired options also fail; tell the \
              user instead of retrying variants.",
+        );
+    }
+
+    // A paper-trading request refused for a real-money token. Checked first:
+    // its message mentions the token, which the auth needles below would
+    // otherwise read as "reconnect and re-authorize" — advice that cannot
+    // help, since the token is valid; it is the wrong account for the mode.
+    if err
+        .data
+        .as_ref()
+        .is_some_and(|d| d.get("papertrading_real_money_token").is_some())
+    {
+        return Some(
+            "Hint: paper trading is on, but the signed-in account trades real money, so this \
+             order was not sent. Do not retry. Tell the user: to practise, sign in with their \
+             paper-trading account; to trade for real, turn paper trading off first.",
         );
     }
 
@@ -677,6 +703,9 @@ fn recoverable_of(err: &McpError) -> &'static str {
     if history_quota_exhausted(err).is_some() {
         return "none";
     }
+    if is_index_unsupported(err) {
+        return "none";
+    }
     let code = openapi_error_code_of(err);
     let msg = err.message.to_lowercase();
 
@@ -736,6 +765,22 @@ fn recoverable_of(err: &McpError) -> &'static str {
         return "fix_params";
     }
     "none"
+}
+
+/// Whether upstream refused `err`'s request because the symbol is an index:
+/// it answers with `invalid counter id: IX/…` (the index counter-id prefix),
+/// although the symbol is well-formed. Some endpoints, e.g. trade statistics,
+/// have no data for indices; reading this as "fix the arguments" made models
+/// retry the same index in other spellings.
+fn is_index_unsupported(err: &McpError) -> bool {
+    err.message
+        .to_lowercase()
+        .contains("invalid counter id: ix/")
+}
+
+/// The wait before retrying `err`, a rate-limited call (see [`is_backoff`]).
+pub(crate) fn rate_limit_delay(err: &McpError) -> std::time::Duration {
+    backoff_delay(upstream_message_of(err).unwrap_or(err.message.as_ref()))
 }
 
 /// True when `err` is a rate-limit / too-frequent condition the caller can
@@ -801,7 +846,7 @@ pub(crate) fn terminal_none_ok(name: &str, err: &McpError) -> Option<CallToolRes
         "hint": terminal_hint(name, err),
         "note": terminal_note(name, err),
     });
-    Some(CallToolResult::success(vec![Content::text(
+    Some(CallToolResult::success(vec![ContentBlock::text(
         envelope.to_string(),
     )]))
 }
@@ -812,12 +857,17 @@ mod authenticate;
 mod calendar;
 mod content;
 mod dca;
+pub(crate) use jq_sandbox::{
+    is_worker_invocation as is_jq_worker_invocation, worker_main as jq_worker_main,
+};
+
 mod fund;
 mod fundamental;
 mod fx;
 mod grid;
 mod ipo;
 mod jq;
+mod jq_sandbox;
 mod macrodata;
 mod market;
 mod output;
@@ -825,12 +875,35 @@ mod portfolio;
 mod profile;
 mod quant;
 mod quote;
+mod reward;
 mod screener;
 mod search;
 mod sharelist;
 mod signal;
 mod statement;
 mod support;
+
+/// What this connection may see of the skills served over MCP: mutating
+/// skills are hidden on the read-only endpoint, and the account's data center
+/// picks the copy that names the tools it cannot use. Unauthenticated callers
+/// get the AP copy, like the default tool list.
+async fn skills_view(context: &RequestContext<RoleServer>) -> support::skills::View {
+    let region = match extract_context(context) {
+        Ok(mctx) => mctx.dc_region().await.into(),
+        Err(_) => support::skills::Region::Ap,
+    };
+    support::skills::View {
+        read_only: restricted_version(context).is_some(),
+        region,
+    }
+}
+
+/// Load the skills served over MCP (if configured) and start reloading them
+/// on the configured interval. See `support::skills`.
+pub fn init_skills() {
+    support::skills::enabled();
+    support::skills::spawn_reload();
+}
 mod trade;
 
 /// Helper to build a JSON Schema `Arc<JsonObject>` from a `JsonSchema`-derived
@@ -840,7 +913,6 @@ where
     T: rmcp::schemars::JsonSchema + 'static,
 {
     rmcp::handler::server::common::schema_for_output::<T>()
-        .expect("output schema must be a valid JSON Schema with root type \"object\"")
 }
 
 /// A JSON value that satisfies `schema` by filling every `required` property
@@ -937,7 +1009,7 @@ pub(crate) fn tool_result(json: String) -> CallToolResult {
     let structured = serde_json::from_str::<serde_json::Value>(&json)
         .ok()
         .filter(serde_json::Value::is_object);
-    let mut result = CallToolResult::success(vec![Content::text(json)]);
+    let mut result = CallToolResult::success(vec![ContentBlock::text(json)]);
     result.structured_content = structured;
     result
 }
@@ -1129,10 +1201,28 @@ impl McpContext {
     /// evict.
     pub fn evict_quote_context(&self) {}
 
-    /// Extracts `account_channel` from the JWT bearer token's `sub` claim.
-    /// Falls back to `"lb"` when the token cannot be decoded.
+    /// The account channel of the bearer token (see
+    /// [`crate::auth::jwt::account_channel`]). Falls back to `"lb"` when the
+    /// token cannot be decoded or names none.
     pub fn account_channel(&self) -> String {
         crate::auth::jwt::account_channel(&self.token).unwrap_or_else(|| "lb".to_string())
+    }
+
+    /// Whether this request runs in paper-trading mode: an `x-papertrading`
+    /// header, or `LONGBRIDGE_PAPERTRADING` / `LONGPORT_PAPERTRADING=true` for
+    /// the whole deployment (the variables the SDK itself reads).
+    pub fn papertrading_enabled(&self) -> bool {
+        Self::papertrading_requested(&self.extra_headers)
+            || ["LONGBRIDGE_PAPERTRADING", "LONGPORT_PAPERTRADING"]
+                .iter()
+                .any(|key| std::env::var(key).as_deref() == Ok("true"))
+    }
+
+    /// Whether paper trading was asked for while the token is not provably a
+    /// paper-trading one (see [`crate::auth::jwt::is_papertrading`]: every
+    /// channel claim present must name a paper-trading channel).
+    pub fn papertrading_with_real_money_token(&self) -> bool {
+        self.papertrading_enabled() && !crate::auth::jwt::is_papertrading(&self.token)
     }
 
     /// The DC region (`Us` or `Ap`) this session's credentials resolve to,
@@ -1291,6 +1381,19 @@ const AP_ONLY_TOOLS: &[&str] = &[
     "dca_history",
     "dca_stats",
     "dca_check",
+    // Account tools on lb-portfolio-atm / lb-reward-center routes, which
+    // exist only in the AP data center (a US account gets an internal
+    // server error from them).
+    "bank_cards",
+    "deposits",
+    "withdrawals",
+    "edda_authorizations",
+    "edda_status",
+    "stock_transfers_in",
+    "stock_transfers_out",
+    "reward_records",
+    "coupons",
+    "coupon_orders",
 ];
 
 /// Guidance appended to the rejection of an [`AP_ONLY_TOOLS`] tool called by a
@@ -1320,6 +1423,45 @@ fn us_alternative_for_ap_only_tool(name: &str) -> &'static str {
 /// names the region and, for a US account calling an AP-only tool, the US
 /// alternative (or that there is none). [`tool_error`] also delivers that
 /// alternative as the envelope's `hint`.
+/// Tools that place, change or cancel orders, or set up or change recurring
+/// investments: the calls a paper-trading request must never send to a
+/// real-money account.
+const MONEY_WRITE_TOOLS: &[&str] = &[
+    "submit_order",
+    "submit_multileg_order",
+    "replace_order",
+    "cancel_order",
+    "grid_submit",
+    "grid_replace",
+    "grid_cancel",
+    "grid_suspend",
+    "grid_restart",
+    "fund_submit_order",
+    "fund_cancel_order",
+    "dca_create",
+    "dca_update",
+    "dca_pause",
+    "dca_resume",
+    "dca_stop",
+];
+
+/// The rejection for a money-moving tool called in paper-trading mode with a
+/// real-money token. Upstream does not refuse such a request for OAuth
+/// tokens — it runs it against the real-money account — so this server
+/// refuses it instead.
+fn papertrading_rejection(name: &str, account_channel: &str) -> (String, serde_json::Value) {
+    let message = format!(
+        "Tool `{name}` was not run: paper trading was requested, but this token belongs to a \
+         real-money account ({account_channel}), so the order would have moved real money. \
+         Sign in with the paper-trading account, or turn paper trading off to trade for real."
+    );
+    let data = serde_json::json!({
+        "error_code": "papertrading_real_money_token",
+        "papertrading_real_money_token": { "account_channel": account_channel },
+    });
+    (message, data)
+}
+
 fn dc_region_rejection(name: &str, region: longbridge::DcRegion) -> (String, serde_json::Value) {
     let mut message =
         format!("Tool `{name}` is not available for accounts in the {region} data center.");
@@ -1409,7 +1551,14 @@ fn finish_result(name: &str, result: CallToolResult) -> CallToolResult {
         .filter_map(|c| c.as_text())
         .map(|t| t.text.len())
         .sum();
-    let (mut result, truncated) = support::response_limit::limit(result);
+    // A non-read-only tool has already run: the truncation note must not
+    // suggest calling it again (with `_jq`) to get the rest.
+    let hint = if is_read_only_tool(name) {
+        support::response_limit::RestHint::Response
+    } else {
+        support::response_limit::RestHint::None
+    };
+    let (mut result, truncated) = support::response_limit::limit_with(result, hint);
     crate::metrics::record_response_size(tool_label(name), bytes, truncated);
     if truncated {
         tracing::info!(
@@ -1437,6 +1586,16 @@ pub(crate) fn tool_label(name: &str) -> &str {
 /// Prefix rmcp puts on a tool-argument deserialization failure, which it
 /// returns as a plain-text `isError` result before our tool code runs.
 const ARGUMENT_ERROR_PREFIX: &str = "failed to deserialize parameters:";
+
+/// Unwraps a router response. This server runs every tool synchronously; the
+/// only other outcome, `input_required` from a confirmation-gated write, is
+/// taken out before this is called.
+fn complete_result(response: CallToolResponse) -> CallToolResult {
+    match response {
+        CallToolResponse::Complete(result) => result,
+        other => unreachable!("tools in this server always complete synchronously: {other:?}"),
+    }
+}
 
 /// Replace rmcp's plain-text argument-deserialization error with the standard
 /// envelope (so `recoverable` is present), naming the tool's parameters. It
@@ -1473,7 +1632,7 @@ fn wrap_argument_error(name: &str, result: CallToolResult) -> CallToolResult {
         ),
         "data": serde_json::Value::Null,
     });
-    CallToolResult::error(vec![Content::text(envelope.to_string())])
+    CallToolResult::error(vec![ContentBlock::text(envelope.to_string())])
 }
 
 /// `name*: type, …` for a tool's input parameters (excluding `_jq`), so a
@@ -1914,6 +2073,7 @@ const TOOL_ENDPOINTS: &[(&str, u8)] = &[
     ("profit_analysis_realized", V2),
     ("quant_run", V2),
     ("rank_categories", V2),
+    ("risk_assessment", V2),
     ("screener_indicators", V2),
     ("screener_recommend_strategies", V2),
     ("screener_strategy", V2),
@@ -1960,6 +2120,8 @@ const TOOL_ENDPOINTS: &[(&str, u8)] = &[
     // IPO order management, money movement / PCI.
     ("bank_cards", 0),
     ("cancel_order", 0),
+    ("coupon_orders", 0),
+    ("coupons", 0),
     ("dca_check", 0),
     ("dca_create", 0),
     ("dca_history", 0),
@@ -1970,6 +2132,8 @@ const TOOL_ENDPOINTS: &[(&str, u8)] = &[
     ("dca_stop", 0),
     ("dca_update", 0),
     ("deposits", 0),
+    ("edda_authorizations", 0),
+    ("edda_status", 0),
     ("fund_cancel_order", 0),
     ("fund_submit_order", 0),
     ("grid_cancel", 0),
@@ -1986,6 +2150,9 @@ const TOOL_ENDPOINTS: &[(&str, u8)] = &[
     ("ipo_orders", 0),
     ("ipo_profit_loss", 0),
     ("replace_order", 0),
+    ("reward_records", 0),
+    ("stock_transfers_in", 0),
+    ("stock_transfers_out", 0),
     ("submit_multileg_order", 0),
     ("submit_order", 0),
     ("withdrawals", 0),
@@ -2178,7 +2345,7 @@ fn output_schema_resources() -> Vec<Resource> {
                 .ok()
                 .and_then(|bytes| u32::try_from(bytes.len()).ok());
             let title = tool.title.clone().unwrap_or_else(|| tool.name.to_string());
-            let mut raw = RawResource::new(uri, format!("{}.output_schema", tool.name))
+            let mut raw = Resource::new(uri, format!("{}.output_schema", tool.name))
                 .with_title(format!("{title} Output Schema"))
                 .with_description(format!(
                     "Full JSON Schema for the `{}` tool before optional jq filtering.",
@@ -2186,9 +2353,9 @@ fn output_schema_resources() -> Vec<Resource> {
                 ))
                 .with_mime_type(OUTPUT_SCHEMA_RESOURCE_MIME);
             if let Some(size) = size {
-                raw = raw.with_size(size);
+                raw = raw.with_size(u64::from(size));
             }
-            Some(rmcp::model::Annotated::new(raw, None))
+            Some(raw)
         })
         .collect()
 }
@@ -2482,7 +2649,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get candlestick data (OHLCV). Only symbol is required; period defaults to day, count to 100 (max 1000), forward_adjust to false, trade_sessions to all. period: 1m/5m/15m/30m/60m/day/week/month/year. trade_sessions: intraday/all. If the account's entitlement caps out below the requested count, this returns as many candles as allowed instead of erroring — check the returned array length against count if an exact number matters. Each bar's timestamp is its open time in the exchange's local time (HK/CN/SG +08:00, US America/New_York), so for day/week/month/year bars its date part is the trading date."
+        description = "Get candlestick data (OHLCV). Only symbol is required; period defaults to day, count to 100 (max 1000), forward_adjust to false, trade_sessions to all. period: 1m/5m/15m/30m/60m/day/week/month/year. trade_sessions: intraday/all. If the account's entitlement caps out below the requested count, this returns as many candles as allowed instead of erroring — check the returned array length against count if an exact number matters. Each bar's timestamp is its open time in the exchange's local time (HK/CN/SG +08:00, US America/New_York), so for day/week/month/year bars its date part is the trading date. Each bar also carries adjust: \"none\" (raw prices) or \"forward\" (forward-adjusted for splits and dividends), matching forward_adjust."
     )]
     async fn candlesticks(
         &self,
@@ -2505,7 +2672,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get historical candlestick data by offset from a reference time. Only symbol is required; period defaults to day (1m/5m/15m/30m/60m/day/week/month/year), count to 100, forward_adjust/forward to false, trade_sessions to all. If the account's entitlement caps out below the requested count, this returns as many candles as allowed instead of erroring — check the returned array length against count if an exact number matters. Each bar's timestamp is its open time in the exchange's local time (HK/CN/SG +08:00, US America/New_York), so for day/week/month/year bars its date part is the trading date."
+        description = "Get historical candlestick data by offset from a reference time. Only symbol is required; period defaults to day (1m/5m/15m/30m/60m/day/week/month/year), count to 100, forward_adjust/forward to false, trade_sessions to all. If the account's entitlement caps out below the requested count, this returns as many candles as allowed instead of erroring — check the returned array length against count if an exact number matters. Each bar's timestamp is its open time in the exchange's local time (HK/CN/SG +08:00, US America/New_York), so for day/week/month/year bars its date part is the trading date. Each bar also carries adjust: \"none\" (raw prices) or \"forward\" (forward-adjusted for splits and dividends), matching forward_adjust."
     )]
     async fn history_candlesticks_by_offset(
         &self,
@@ -2528,7 +2695,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get historical candlestick data by date range. Only symbol is required (with no start/end, the most recent 100 bars are returned — pass start/end for a specific range); period defaults to day (1m/5m/15m/30m/60m/day/week/month/year), forward_adjust to false, trade_sessions to all. Returns a top-level array of {timestamp, open, high, low, close, volume, turnover, trade_session}. Each bar's timestamp is its open time in the exchange's local time (HK/CN/SG +08:00, US America/New_York), so for day/week/month/year bars its date part is the trading date."
+        description = "Get historical candlestick data by date range. Only symbol is required (with no start/end, the most recent 100 bars are returned — pass start/end for a specific range); period defaults to day (1m/5m/15m/30m/60m/day/week/month/year), forward_adjust to false, trade_sessions to all. Returns a top-level array of {timestamp, open, high, low, close, volume, turnover, trade_session, adjust}; adjust is \"none\" (raw prices) or \"forward\" (forward-adjusted for splits and dividends), matching forward_adjust. Each bar's timestamp is its open time in the exchange's local time (HK/CN/SG +08:00, US America/New_York), so for day/week/month/year bars its date part is the trading date."
     )]
     async fn history_candlesticks_by_date(
         &self,
@@ -2837,7 +3004,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Calculate financial indexes for symbols. Pass symbols, and optionally indexes (e.g. [\"PeTtmRatio\",\"PbRatio\",\"LastDone\",\"TurnoverRate\"]). When indexes is omitted or empty, defaults to [\"LastDone\",\"ChangeValue\",\"ChangeRate\",\"Volume\",\"PeTtmRatio\",\"PbRatio\",\"DividendRatioTtm\",\"TurnoverRate\",\"TotalMarketValue\"]. Returns per-symbol index values. When Greek indexes (Delta, Gamma, Theta, Vega, Rho) are requested, they are normalized: theta is the per-day value (one day's time decay), vega is the price change per 1% change in implied volatility, and rho is the price change per 1% change in the risk-free interest rate."
+        description = "Calculate financial indexes for symbols. Pass symbols, and optionally indexes (e.g. [\"PeTtmRatio\",\"PbRatio\",\"LastDone\",\"TurnoverRate\"]). When indexes is omitted or empty, defaults to [\"LastDone\",\"ChangeValue\",\"ChangeRate\",\"Volume\",\"PeTtmRatio\",\"PbRatio\",\"DividendRatioTtm\",\"TurnoverRate\",\"TotalMarketValue\"]. Returns per-symbol index values, one row per symbol holding only the requested indexes; a requested index the security has no value for is null (market indexes such as 000300.SH or HSI.HK have no PeTtmRatio/PbRatio/DividendRatioTtm; use their constituents instead). When Greek indexes (Delta, Gamma, Theta, Vega, Rho) are requested, they are normalized: theta is the per-day value (one day's time decay), vega is the price change per 1% change in implied volatility, and rho is the price change per 1% change in the risk-free interest rate."
     )]
     async fn calc_indexes(
         &self,
@@ -2956,7 +3123,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get account cash balance and asset summary. Returns a top-level array of {currency, total_cash, net_assets, buy_power, max_finance_amount, remaining_finance_amount, risk_level, margin_call, init_margin, maintenance_margin, cash_infos[]{currency, available_cash, withdraw_cash, frozen_cash, settling_cash}}. Filter by currency (e.g. \"USD\", \"HKD\"). US accounts get a US-specific variant: the same array, one entry for the account currency with currency, total_cash, net_assets, buy_power, maintenance_margin and cash_infos[] (settled_cash in place of settling_cash); max_finance_amount, remaining_finance_amount, risk_level, margin_call and init_margin are absent; US buying-power and margin detail is under us{buy_limit_info, margin_status, cash_list[]}."
+        description = "Get account cash balance and asset summary. Returns a top-level array of {currency, total_cash, net_assets, buy_power, max_finance_amount, remaining_finance_amount, risk_level, margin_call, init_margin, maintenance_margin, cash_infos[]{currency, available_cash, withdraw_cash, frozen_cash, settling_cash}, frozen_transaction_fees[]{currency, frozen_transaction_fee} (transaction fees held in frozen_cash, per currency)}. Filter by currency (e.g. \"USD\", \"HKD\"). US accounts get a US-specific variant: the same array, one entry for the account currency with currency, total_cash, net_assets, buy_power, maintenance_margin and cash_infos[] (settled_cash in place of settling_cash); max_finance_amount, remaining_finance_amount, risk_level, margin_call and init_margin are absent; US buying-power and margin detail is under us{buy_limit_info, margin_status, cash_list[]}."
     )]
     async fn account_balance(
         &self,
@@ -2975,7 +3142,7 @@ impl Longbridge {
         title = "Stock Positions",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true),
         output_schema = schema_for::<output::StockPositionsResponse>(),
-        description = "Get current stock positions across all channels. Returns list[].stock_info[]{symbol, symbol_name, quantity, available_quantity, currency, cost_price, market}. US accounts get a US-specific variant: the same list[].stock_info[] without available_quantity, plus last_done, market_price, prev_close, today_pl, position_side; cash, options, crypto (symbol e.g. BTCUSD.BKKT) and buying power are under us{cash_list, option_list, crypto_list, cash_buy_power, …}."
+        description = "Get current stock positions across all channels. Returns list[].stock_info[]{symbol, symbol_name, quantity, available_quantity, init_quantity, currency, cost_price, market}. quantity is the current holding; available_quantity the part that can be sold now, so quantity − available_quantity is frozen or pending (e.g. in open sell orders); init_quantity is the holding at the start of the day. No market value: multiply quantity by last_done from quote. US accounts get a US-specific variant: the same list[].stock_info[] without available_quantity, plus last_done, market_price, prev_close, today_pl, position_side; cash, options, crypto (symbol e.g. BTCUSD.BKKT) and buying power are under us{cash_list, option_list, crypto_list, cash_buy_power, ...}."
     )]
     async fn stock_positions(
         &self,
@@ -3021,6 +3188,24 @@ impl Longbridge {
         let mctx = extract_context(&ctx)?;
         measured_tool_call("margin_ratio", format!("{p:?}"), || {
             trade::margin_ratio(&mctx, p)
+        })
+        .await
+    }
+
+    /// Get the member's risk assessment (suitability) profile.
+    #[tool(
+        title = "Risk Assessment",
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true),
+        output_schema = schema_for::<output::RiskAssessmentResponse>(),
+        description = "Get the logged-in member's risk assessment (suitability) profile: the latest risk questionnaire result and related investor qualifications. No parameters. Returns {risk, pi, approvals, re_authentication, pi_end_at, deadlines, risk_assessment_at, score, strategy_risk_levels[]}: risk is the questionnaire's risk level (e.g. \"A5\"), score its score, risk_assessment_at its date (yyyy-mm-dd); pi is the professional investor status code and pi_end_at its end time; approvals maps qualification items to their state (e.g. car, cka, risk_audit -> \"pass\"; is_corporate_client -> \"false\"); deadlines maps items to deadlines; re_authentication is the re-authentication flag; strategy_risk_levels lists the member's strategy risk levels. Report these values as returned: the server defines no vocabulary for risk, pi, approvals or strategy_risk_levels, so never infer an ordering between levels and never decide product eligibility or suitability from them. approvals values are strings (\"pass\", \"false\"), not booleans; pi_end_at and deadlines are raw server values with an undocumented unit (0 means not set)."
+    )]
+    async fn risk_assessment(
+        &self,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let mctx = extract_context(&ctx)?;
+        measured_tool_call("risk_assessment", String::new(), || {
+            trade::risk_assessment(&mctx)
         })
         .await
     }
@@ -3076,18 +3261,22 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Cancel an open order by order_id. Returns plain text \"order cancelled\" on success; errors if the order is already filled or cancelled. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed that exact order. The code is derived from the order itself, so it applies only to that exact order. Never quote it back on your own initiative, and never in the same turn the user first asks. The dry run also echoes the order being targeted so the user can verify it is the right one. Set is_attached=true to cancel a single take-profit/stop-loss leg by its own order_id; cancelling a parent order cancels its legs along with it."
+        description = "Cancel an open order by order_id. Returns plain text \"order cancelled\" on success; errors if the order is already filled or cancelled. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed that exact order. The code is derived from the order itself, so it applies only to that exact order. Never quote it back on your own initiative, and never in the same turn the user first asks. The dry run also echoes the order being targeted so the user can verify it is the right one. Set is_attached=true to cancel a single take-profit/stop-loss leg by its own order_id; cancelling a parent order cancels its legs along with it. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn cancel_order(
         &self,
         ctx: RequestContext<RoleServer>,
         Parameters(p): Parameters<trade::CancelOrderParam>,
-    ) -> Result<CallToolResult, McpError> {
+        InputResponses(input_responses): InputResponses,
+        RequestState(request_state): RequestState,
+    ) -> Result<CallToolResponse, McpError> {
         let mctx = extract_context(&ctx)?;
-        measured_tool_call("cancel_order", format!("{p:?}"), || {
-            trade::cancel_order(&mctx, p)
+        let confirm = Confirmer::new(&ctx, input_responses, request_state);
+        let result = measured_tool_call("cancel_order", format!("{p:?}"), || {
+            trade::cancel_order(&mctx, &confirm, p)
         })
-        .await
+        .await?;
+        Ok(confirm.respond(result))
     }
 
     /// Get today's trade executions.
@@ -3189,18 +3378,43 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::SubmitOrderResult>(),
-        description = "Submit a buy/sell order. DRY RUN unless execute is the confirmation_code from its own dry run: call once without execute, show the preview to the user, then re-call quoting the code only after they explicitly confirm. order_type: LO (Limit) / ELO (Enhanced Limit, HK) / MO (Market) / AO (At-auction, HK) / ALO (At-auction Limit, HK) / ODD (Odd Lots, HK) / LIT (Limit If Touched) / MIT (Market If Touched) / TSLPAMT (Trailing Limit by Amount) / TSLPPCT (Trailing Limit by Percent) / SLO (Special Limit, HK). side: Buy/Sell. time_in_force: Day/GTC/GTD. To attach a take-profit/stop-loss leg, set attached_order_type (PROFIT_TAKER / STOP_LOSS / BRACKET) with attached_profit_taker_price and/or attached_stop_loss_price; the legs are echoed in the dry-run preview and are part of what the confirmation_code covers"
+        description = "Submit a buy/sell order. DRY RUN unless execute is the confirmation_code from its own dry run: call once without execute, show the preview to the user, then re-call quoting the code only after they explicitly confirm. order_type: LO (Limit) / ELO (Enhanced Limit, HK) / MO (Market) / AO (At-auction, HK) / ALO (At-auction Limit, HK) / ODD (Odd Lots, HK) / LIT (Limit If Touched) / MIT (Market If Touched) / TSLPAMT (Trailing Limit by Amount) / TSLPPCT (Trailing Limit by Percent) / SLO (Special Limit, HK). side: Buy/Sell. time_in_force: Day/GTC/GTD. To attach a take-profit/stop-loss leg, set attached_order_type (PROFIT_TAKER / STOP_LOSS / BRACKET) with attached_profit_taker_price and/or attached_stop_loss_price; the legs are echoed in the dry-run preview and are part of what the confirmation_code covers When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn submit_order(
         &self,
         ctx: RequestContext<RoleServer>,
         Parameters(p): Parameters<SubmitOrderParam>,
-    ) -> Result<CallToolResult, McpError> {
+        InputResponses(input_responses): InputResponses,
+        RequestState(request_state): RequestState,
+    ) -> Result<CallToolResponse, McpError> {
         let mctx = extract_context(&ctx)?;
-        measured_tool_call("submit_order", format!("{p:?}"), || {
-            trade::submit_order(&mctx, p)
+        let confirm = Confirmer::new(&ctx, input_responses, request_state);
+        let result = measured_tool_call("submit_order", format!("{p:?}"), || {
+            trade::submit_order(&mctx, &confirm, p)
         })
-        .await
+        .await?;
+        if let Some(input_required) = confirm.take_input_required() {
+            return Ok(input_required.into());
+        }
+        // A client that declared the tasks extension gets a task that follows
+        // the order (see `support::order_task`); everyone else the order ID.
+        // `tasks/get` cannot read US orders yet, so a US account keeps the
+        // plain order ID rather than a task it could never follow.
+        let tasks = ctx
+            .client_capabilities()
+            .is_some_and(|caps| caps.supports_tasks())
+            && mctx.dc_region().await != longbridge::DcRegion::Us;
+        let submitted = result
+            .structured_content
+            .as_ref()
+            .filter(|v| v["dry_run"] == false && result.is_error != Some(true))
+            .and_then(|v| v["order_id"].as_str());
+        Ok(match submitted {
+            Some(order_id) if tasks => {
+                rmcp::model::CreateTaskResult::new(support::order_task::created(order_id)).into()
+            }
+            _ => result.into(),
+        })
     }
 
     /// Submit a multi-leg option combination order.
@@ -3212,19 +3426,23 @@ impl Longbridge {
             idempotent_hint = false,
             open_world_hint = true
         ),
-        output_schema = schema_for::<output::OrderIdResponse>(),
-        description = "Submit a multi-leg option combination order; all legs fill or rest together as one strategy order. strategy: CoveredCall / CoveredPut / VerticalCallSpread / VerticalPutSpread / Collar / Straddle / Strangle / CalendarCallSpread / CalendarPutSpread. side: Buy/Sell (direction of the whole strategy). order_type: LO (needs submitted_price, a net price for the combination) or MO. legs[]: {symbol, ratio_quantity} in strategy order, option symbols only; ratio_quantity is always positive — each leg's buy/sell direction is implied by strategy plus side."
+        output_schema = schema_for::<output::SubmitOrderResult>(),
+        description = "Submit a multi-leg option combination order; all legs fill or rest together as one strategy order. strategy: CoveredCall / CoveredPut / VerticalCallSpread / VerticalPutSpread / Collar / Straddle / Strangle / CalendarCallSpread / CalendarPutSpread. side: Buy/Sell (direction of the whole strategy). order_type: LO (needs submitted_price, a net price for the combination) or MO. legs[]: {symbol, ratio_quantity} in strategy order, option symbols only; ratio_quantity is always positive — each leg's buy/sell direction is implied by strategy plus side. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn submit_multileg_order(
         &self,
         ctx: RequestContext<RoleServer>,
         Parameters(p): Parameters<SubmitMultiLegOrderParam>,
-    ) -> Result<CallToolResult, McpError> {
+        InputResponses(input_responses): InputResponses,
+        RequestState(request_state): RequestState,
+    ) -> Result<CallToolResponse, McpError> {
         let mctx = extract_context(&ctx)?;
-        measured_tool_call("submit_multileg_order", format!("{p:?}"), || {
-            trade::submit_multileg_order(&mctx, p)
+        let confirm = Confirmer::new(&ctx, input_responses, request_state);
+        let result = measured_tool_call("submit_multileg_order", format!("{p:?}"), || {
+            trade::submit_multileg_order(&mctx, &confirm, p)
         })
-        .await
+        .await?;
+        Ok(confirm.respond(result))
     }
 
     /// Replace (modify) an order.
@@ -3236,18 +3454,22 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Modify an open order's quantity, price, trigger_price, or trailing params. Returns \"order replaced\" on success. Only open/pending orders can be modified. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed that exact order. The code is derived from the order itself, so it applies only to that exact order. Never quote it back on your own initiative, and never in the same turn the user first asks. The dry run echoes the current order alongside the requested change. Attached take-profit/stop-loss legs are changed here too: attached_order_type with the new attached_profit_taker_price / attached_stop_loss_price adds or reprices a leg, attached_profit_taker_id / attached_stop_loss_id target an existing leg, and attached_cancel_all=true removes every leg while leaving the order in place."
+        description = "Modify an open order's quantity, price, trigger_price, or trailing params. Returns \"order replaced\" on success. Only open/pending orders can be modified. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed that exact order. The code is derived from the order itself, so it applies only to that exact order. Never quote it back on your own initiative, and never in the same turn the user first asks. The dry run echoes the current order alongside the requested change. Attached take-profit/stop-loss legs are changed here too: attached_order_type with the new attached_profit_taker_price / attached_stop_loss_price adds or reprices a leg, attached_profit_taker_id / attached_stop_loss_id target an existing leg, and attached_cancel_all=true removes every leg while leaving the order in place. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn replace_order(
         &self,
         ctx: RequestContext<RoleServer>,
         Parameters(p): Parameters<ReplaceOrderParam>,
-    ) -> Result<CallToolResult, McpError> {
+        InputResponses(input_responses): InputResponses,
+        RequestState(request_state): RequestState,
+    ) -> Result<CallToolResponse, McpError> {
         let mctx = extract_context(&ctx)?;
-        measured_tool_call("replace_order", format!("{p:?}"), || {
-            trade::replace_order(&mctx, p)
+        let confirm = Confirmer::new(&ctx, input_responses, request_state);
+        let result = measured_tool_call("replace_order", format!("{p:?}"), || {
+            trade::replace_order(&mctx, &confirm, p)
         })
-        .await
+        .await?;
+        Ok(confirm.respond(result))
     }
 
     /// Estimate max purchase quantity.
@@ -3304,7 +3526,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::us_market::FinancialReportResponse>(),
-        description = "Get financial reports (income statement, balance sheet, cash flow). kind: IS/BS/CF/ALL. report_type: af (annual), saf (semi-annual), q1/q2/q3, qf (quarterly full). Each line item carries its newest 8 periods by default; set periods for more. Returns {report, list: {i_s|b_s|c_f: {indicators: [{title, currency, has_yoy, accounts: [{name, field, percent, tip, industry_ranking, values: [{year, period, fp_end, value, yoy, ratio}]}]}]}}}. US accounts querying a .US symbol without kind are routed to a US-specific overview endpoint (is_list/bs_list/cf_list); passing kind explicitly always uses the generic path."
+        description = "Get financial reports (income statement, balance sheet, cash flow). kind: IS/BS/CF/ALL. report_type: af (annual), saf (semi-annual), q1/q2/q3, qf (quarterly full). Quarterly values (q1/q2/q3, qf) are single-quarter figures, not year-to-date; saf covers the half year and af the full year; there is no TTM. Each line item carries its newest 8 periods by default; set periods for more. Returns {report, list: {i_s|b_s|c_f: {indicators: [{title, currency, has_yoy, accounts: [{name, field, percent, tip, industry_ranking, values: [{year, period, fp_end, value, yoy, ratio}]}]}]}}}. US accounts querying a .US symbol without kind are routed to a US-specific overview endpoint (is_list/bs_list/cf_list); passing kind explicitly always uses the generic path."
     )]
     async fn financial_report(
         &self,
@@ -3472,7 +3694,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::ValuationResponse>(),
-        description = "Get the PE valuation overview: historical low/median/high and the PE series. Returns {range (years), metrics: {pe: {low, median, high, desc, list: [{timestamp, value}]}}}. US accounts querying a .US symbol get a US-specific variant (ai_summary plus a metrics.pe object with different sub-fields). The region is detected from the account automatically. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
+        description = "Get the PE valuation overview: the fair-value band, its median and the PE series. Returns {range (years), metrics: {pe: {low, median, high, desc, list: [{timestamp, value}]}}}; low/high are the lower/upper bounds of the fair-value band, not the period's min/max (the series can fall below low or rise above high), so take the extremes from list. US accounts querying a .US symbol get a US-specific variant (ai_summary plus a metrics.pe object with different sub-fields). The region is detected from the account automatically. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
     )]
     async fn valuation(
         &self,
@@ -3496,7 +3718,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::ValuationHistoryResponse>(),
-        description = "Get PE valuation history for long-term percentile analysis. Returns overview{indicator, metrics.pe{metric, desc, industry_median}, range, date, ccy_symbol}, history{range, metrics.pe{low, median, high, desc, list[]{timestamp, value}}}, peers.pe{industry_median, list[]{symbol, name, value}}, and stocks (industry stocks keyed by counter id, e.g. \"ST/US/AMD\", each {name, market_cap}). PE only; no PB/PS or dividend-yield series. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
+        description = "Get PE valuation history for long-term percentile analysis. Returns overview{indicator, metrics.pe{metric, desc, industry_median}, range, date, ccy_symbol}, history{range, metrics.pe{low, median, high, desc, list[]{timestamp, value}}} (low/high are the fair-value band's lower/upper bounds, not the period's min/max; take extremes from list), peers.pe{industry_median, list[]{symbol, name, value}}, and stocks (industry stocks keyed by counter id, e.g. \"ST/US/AMD\", each {name, market_cap}). PE only; no PB/PS or dividend-yield series. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
     )]
     async fn valuation_history(
         &self,
@@ -3876,7 +4098,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get trade statistics (buy/sell/neutral distribution by price) for a price-volume profile. Returns {trades[]{price, buy_amount, sell_amount, neutral_amount}, statistics{avgprice, trades_count, total_amount, buy, sell, neutral, preclose, timestamp, trade_date[]}}. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
+        description = "Get trade statistics (buy/sell/neutral distribution by price) for a price-volume profile. Not available for indices (e.g. HSI.HK, .DJI.US). Returns {trades[]{price, buy_amount, sell_amount, neutral_amount}, statistics{avgprice, trades_count, total_amount, buy, sell, neutral, preclose, timestamp, trade_date[]}}. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
     )]
     async fn trade_stats(
         &self,
@@ -3944,7 +4166,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::market::FinanceCalendarResponse>(),
-        description = "Finance calendar by category: report (earnings) / dividend / split / ipo / macrodata (CPI, NFP, rates) / closed (holidays). start and end (YYYY-MM-DD) are optional, default today plus 7 days. Pass market (e.g. US) whenever the user cares about one market: an unfiltered week of earnings across all markets is several hundred KB and gets truncated. Returns {list: [{date, infos: [{symbol, counter_name, market, content, type, date, datetime, date_type, data_kv: [{type, value, value_raw}], star (macrodata), currency, …}]}]}, one entry per day. For the report, macrodata and closed categories, datetime is in the market's local time (with offset); dividend, split and ipo entries keep UTC dates."
+        description = "Finance calendar by category: report (earnings) / dividend / split / ipo / macrodata (CPI, NFP, rates) / closed (holidays). start and end (YYYY-MM-DD) are optional, default today plus 7 days; one call covers at most 31 days (a longer range returns the first 31 days with partial: true), so split longer ranges. Pass market (e.g. US) whenever the user cares about one market: an unfiltered week of earnings across all markets is several hundred KB and gets truncated. Only dates within start..end are returned. Returns {list: [{date, count, infos: [{symbol, counter_name, market, content, type, date, datetime, date_type, data_kv: [{type, value, value_raw}], star (macrodata), currency, …}]}]}, one entry per day; count is the date's total, so infos shorter than count means that date is incomplete. For the report, macrodata and closed categories, datetime is in the market's local time (with offset); dividend, split and ipo entries keep UTC dates."
     )]
     async fn finance_calendar(
         &self,
@@ -4523,18 +4745,22 @@ impl Longbridge {
             idempotent_hint = false,
             open_world_hint = true
         ),
-        description = "Submit a fund buy/sell order. DRY RUN unless execute is the confirmation_code from its own dry run: call once without execute, show the preview to the user, then re-call quoting the code only after they explicitly confirm. Requires auth. counter_id from fund_hot / fund_list; action is buy or sell; currency e.g. HKD/USD; give either amount (cash to invest) or units (shares to sell); is_sell_all=true redeems the whole position. Use fund_validate_order first for a safe pre-trade check."
+        description = "Submit a fund buy/sell order. DRY RUN unless execute is the confirmation_code from its own dry run: call once without execute, show the preview to the user, then re-call quoting the code only after they explicitly confirm. Requires auth. counter_id from fund_hot / fund_list; action is buy or sell; currency e.g. HKD/USD; give either amount (cash to invest) or units (shares to sell); is_sell_all=true redeems the whole position. Use fund_validate_order first for a safe pre-trade check. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn fund_submit_order(
         &self,
         ctx: RequestContext<RoleServer>,
         Parameters(p): Parameters<fund::FundSubmitOrderParam>,
-    ) -> Result<CallToolResult, McpError> {
+        InputResponses(input_responses): InputResponses,
+        RequestState(request_state): RequestState,
+    ) -> Result<CallToolResponse, McpError> {
         let mctx = extract_context(&ctx)?;
-        measured_tool_call("fund_submit_order", format!("{p:?}"), || {
-            fund::fund_submit_order(&mctx, p)
+        let confirm = Confirmer::new(&ctx, input_responses, request_state);
+        let result = measured_tool_call("fund_submit_order", format!("{p:?}"), || {
+            fund::fund_submit_order(&mctx, &confirm, p)
         })
-        .await
+        .await?;
+        Ok(confirm.respond(result))
     }
 
     /// Cancel a fund order.
@@ -4546,18 +4772,22 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Cancel a fund order by order_id. DRY RUN unless execute is the confirmation_code from its own dry run: call once without execute, show the returned preview (which echoes the order being cancelled) to the user, then re-call quoting the code only after they explicitly confirm that exact order. Requires auth. order_id from fund_orders."
+        description = "Cancel a fund order by order_id. DRY RUN unless execute is the confirmation_code from its own dry run: call once without execute, show the returned preview (which echoes the order being cancelled) to the user, then re-call quoting the code only after they explicitly confirm that exact order. Requires auth. order_id from fund_orders. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn fund_cancel_order(
         &self,
         ctx: RequestContext<RoleServer>,
         Parameters(p): Parameters<fund::FundCancelOrderParam>,
-    ) -> Result<CallToolResult, McpError> {
+        InputResponses(input_responses): InputResponses,
+        RequestState(request_state): RequestState,
+    ) -> Result<CallToolResponse, McpError> {
         let mctx = extract_context(&ctx)?;
-        measured_tool_call("fund_cancel_order", format!("{p:?}"), || {
-            fund::fund_cancel_order(&mctx, p)
+        let confirm = Confirmer::new(&ctx, input_responses, request_state);
+        let result = measured_tool_call("fund_cancel_order", format!("{p:?}"), || {
+            fund::fund_cancel_order(&mctx, &confirm, p)
         })
-        .await
+        .await?;
+        Ok(confirm.respond(result))
     }
 
     /// Get exchange rates.
@@ -4699,15 +4929,22 @@ impl Longbridge {
             idempotent_hint = false,
             open_world_hint = true
         ),
-        description = "Add a price alert. condition: price_rise/price_fall (absolute price) or percent_rise/percent_fall (relative %). frequency: once/daily/every. Returns created alert object."
+        description = "Add a price alert. condition: price_rise/price_fall (absolute price) or percent_rise/percent_fall (relative %). frequency: once/daily/every. Returns created alert object. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn alert_add(
         &self,
         ctx: RequestContext<RoleServer>,
         Parameters(p): Parameters<alert::AlertAddParam>,
-    ) -> Result<CallToolResult, McpError> {
+        InputResponses(input_responses): InputResponses,
+        RequestState(request_state): RequestState,
+    ) -> Result<CallToolResponse, McpError> {
         let mctx = extract_context(&ctx)?;
-        measured_tool_call("alert_add", format!("{p:?}"), || alert::alert_add(&mctx, p)).await
+        let confirm = Confirmer::new(&ctx, input_responses, request_state);
+        let result = measured_tool_call("alert_add", format!("{p:?}"), || {
+            alert::alert_add(&mctx, &confirm, p)
+        })
+        .await?;
+        Ok(confirm.respond(result))
     }
 
     /// Delete a price alert.
@@ -4719,18 +4956,22 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Delete a price alert by alert_id (numeric string from alert_list). Returns upstream API response on success; errors if alert_id is invalid."
+        description = "Delete a price alert by alert_id (numeric string from alert_list). Returns upstream API response on success; errors if alert_id is invalid. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn alert_delete(
         &self,
         ctx: RequestContext<RoleServer>,
         Parameters(p): Parameters<alert::AlertIdParam>,
-    ) -> Result<CallToolResult, McpError> {
+        InputResponses(input_responses): InputResponses,
+        RequestState(request_state): RequestState,
+    ) -> Result<CallToolResponse, McpError> {
         let mctx = extract_context(&ctx)?;
-        measured_tool_call("alert_delete", format!("{p:?}"), || {
-            alert::alert_delete(&mctx, p)
+        let confirm = Confirmer::new(&ctx, input_responses, request_state);
+        let result = measured_tool_call("alert_delete", format!("{p:?}"), || {
+            alert::alert_delete(&mctx, &confirm, p)
         })
-        .await
+        .await?;
+        Ok(confirm.respond(result))
     }
 
     /// Enable a price alert.
@@ -4743,18 +4984,22 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::social::AlertToggleResponse>(),
-        description = "Enable a price alert by alert_id. Returns {alert_id, enabled: true} on success. Use alert_list to find the numeric alert_id."
+        description = "Enable a price alert by alert_id. Returns {dry_run: false, alert_id, enabled: true} on success. Use alert_list to find the numeric alert_id. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn alert_enable(
         &self,
         ctx: RequestContext<RoleServer>,
         Parameters(p): Parameters<alert::AlertIdParam>,
-    ) -> Result<CallToolResult, McpError> {
+        InputResponses(input_responses): InputResponses,
+        RequestState(request_state): RequestState,
+    ) -> Result<CallToolResponse, McpError> {
         let mctx = extract_context(&ctx)?;
-        measured_tool_call("alert_enable", format!("{p:?}"), || {
-            alert::alert_enable(&mctx, p)
+        let confirm = Confirmer::new(&ctx, input_responses, request_state);
+        let result = measured_tool_call("alert_enable", format!("{p:?}"), || {
+            alert::alert_enable(&mctx, &confirm, p)
         })
-        .await
+        .await?;
+        Ok(confirm.respond(result))
     }
 
     /// Disable a price alert.
@@ -4767,18 +5012,22 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::social::AlertToggleResponse>(),
-        description = "Disable a price alert by alert_id. Returns {alert_id, enabled: false} on success. Use alert_list to find the numeric alert_id."
+        description = "Disable a price alert by alert_id. Returns {dry_run: false, alert_id, enabled: false} on success. Use alert_list to find the numeric alert_id. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn alert_disable(
         &self,
         ctx: RequestContext<RoleServer>,
         Parameters(p): Parameters<alert::AlertIdParam>,
-    ) -> Result<CallToolResult, McpError> {
+        InputResponses(input_responses): InputResponses,
+        RequestState(request_state): RequestState,
+    ) -> Result<CallToolResponse, McpError> {
         let mctx = extract_context(&ctx)?;
-        measured_tool_call("alert_disable", format!("{p:?}"), || {
-            alert::alert_disable(&mctx, p)
+        let confirm = Confirmer::new(&ctx, input_responses, request_state);
+        let result = measured_tool_call("alert_disable", format!("{p:?}"), || {
+            alert::alert_disable(&mctx, &confirm, p)
         })
-        .await
+        .await?;
+        Ok(confirm.respond(result))
     }
 
     /// Query strategy signals.
@@ -5151,15 +5400,22 @@ impl Longbridge {
             idempotent_hint = false,
             open_world_hint = true
         ),
-        description = "Create a DCA recurring investment plan. frequency: Daily/Weekly/Monthly. day_of_week (Weekly): Mon/Tue/Wed/Thu/Fri. day_of_month (Monthly): 1-28."
+        description = "Create a DCA recurring investment plan. frequency: Daily/Weekly/Monthly. day_of_week (Weekly): Mon/Tue/Wed/Thu/Fri. day_of_month (Monthly): 1-28. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn dca_create(
         &self,
         ctx: RequestContext<RoleServer>,
         Parameters(p): Parameters<dca::DcaCreateParam>,
-    ) -> Result<CallToolResult, McpError> {
+        InputResponses(input_responses): InputResponses,
+        RequestState(request_state): RequestState,
+    ) -> Result<CallToolResponse, McpError> {
         let mctx = extract_context(&ctx)?;
-        measured_tool_call("dca_create", format!("{p:?}"), || dca::dca_create(&mctx, p)).await
+        let confirm = Confirmer::new(&ctx, input_responses, request_state);
+        let result = measured_tool_call("dca_create", format!("{p:?}"), || {
+            dca::dca_create(&mctx, &confirm, p)
+        })
+        .await?;
+        Ok(confirm.respond(result))
     }
 
     /// Update a DCA plan.
@@ -5171,15 +5427,22 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Update an existing DCA plan by plan_id. Can change amount, frequency (Daily/Weekly/Monthly), day_of_week (Mon-Fri), or day_of_month (1-28). Returns updated plan."
+        description = "Update an existing DCA plan by plan_id. Can change amount, frequency (Daily/Weekly/Monthly), day_of_week (Mon-Fri), or day_of_month (1-28). Returns updated plan. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn dca_update(
         &self,
         ctx: RequestContext<RoleServer>,
         Parameters(p): Parameters<dca::DcaUpdateParam>,
-    ) -> Result<CallToolResult, McpError> {
+        InputResponses(input_responses): InputResponses,
+        RequestState(request_state): RequestState,
+    ) -> Result<CallToolResponse, McpError> {
         let mctx = extract_context(&ctx)?;
-        measured_tool_call("dca_update", format!("{p:?}"), || dca::dca_update(&mctx, p)).await
+        let confirm = Confirmer::new(&ctx, input_responses, request_state);
+        let result = measured_tool_call("dca_update", format!("{p:?}"), || {
+            dca::dca_update(&mctx, &confirm, p)
+        })
+        .await?;
+        Ok(confirm.respond(result))
     }
 
     /// Pause a DCA plan.
@@ -5191,15 +5454,22 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Pause (suspend) a DCA plan by plan_id. The plan stops executing until resumed. Returns upstream API response. Use dca_resume to restart."
+        description = "Pause (suspend) a DCA plan by plan_id. The plan stops executing until resumed. Returns upstream API response. Use dca_resume to restart. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn dca_pause(
         &self,
         ctx: RequestContext<RoleServer>,
         Parameters(p): Parameters<dca::DcaPlanIdParam>,
-    ) -> Result<CallToolResult, McpError> {
+        InputResponses(input_responses): InputResponses,
+        RequestState(request_state): RequestState,
+    ) -> Result<CallToolResponse, McpError> {
         let mctx = extract_context(&ctx)?;
-        measured_tool_call("dca_pause", format!("{p:?}"), || dca::dca_pause(&mctx, p)).await
+        let confirm = Confirmer::new(&ctx, input_responses, request_state);
+        let result = measured_tool_call("dca_pause", format!("{p:?}"), || {
+            dca::dca_pause(&mctx, &confirm, p)
+        })
+        .await?;
+        Ok(confirm.respond(result))
     }
 
     /// Resume a paused DCA plan.
@@ -5211,15 +5481,22 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Resume a suspended DCA plan by plan_id. Resumes automated execution on the configured schedule. Returns upstream API response."
+        description = "Resume a suspended DCA plan by plan_id. Resumes automated execution on the configured schedule. Returns upstream API response. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn dca_resume(
         &self,
         ctx: RequestContext<RoleServer>,
         Parameters(p): Parameters<dca::DcaPlanIdParam>,
-    ) -> Result<CallToolResult, McpError> {
+        InputResponses(input_responses): InputResponses,
+        RequestState(request_state): RequestState,
+    ) -> Result<CallToolResponse, McpError> {
         let mctx = extract_context(&ctx)?;
-        measured_tool_call("dca_resume", format!("{p:?}"), || dca::dca_resume(&mctx, p)).await
+        let confirm = Confirmer::new(&ctx, input_responses, request_state);
+        let result = measured_tool_call("dca_resume", format!("{p:?}"), || {
+            dca::dca_resume(&mctx, &confirm, p)
+        })
+        .await?;
+        Ok(confirm.respond(result))
     }
 
     /// Stop a DCA plan permanently.
@@ -5231,15 +5508,22 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Permanently stop a DCA plan by plan_id. This cannot be undone. To temporarily pause, use dca_pause instead. Returns upstream API response."
+        description = "Permanently stop a DCA plan by plan_id. This cannot be undone. To temporarily pause, use dca_pause instead. Returns upstream API response. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn dca_stop(
         &self,
         ctx: RequestContext<RoleServer>,
         Parameters(p): Parameters<dca::DcaPlanIdParam>,
-    ) -> Result<CallToolResult, McpError> {
+        InputResponses(input_responses): InputResponses,
+        RequestState(request_state): RequestState,
+    ) -> Result<CallToolResponse, McpError> {
         let mctx = extract_context(&ctx)?;
-        measured_tool_call("dca_stop", format!("{p:?}"), || dca::dca_stop(&mctx, p)).await
+        let confirm = Confirmer::new(&ctx, input_responses, request_state);
+        let result = measured_tool_call("dca_stop", format!("{p:?}"), || {
+            dca::dca_stop(&mctx, &confirm, p)
+        })
+        .await?;
+        Ok(confirm.respond(result))
     }
 
     /// Get DCA plan execution history.
@@ -5410,18 +5694,22 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::grid::GridSubmitResponse>(),
-        description = "Submit a grid trading order. DRY RUN unless execute is the confirmation_code from its own dry run: call once without execute, show the preview, then re-call quoting the code only after the user confirms. A live grid keeps trading on its own. Requires symbol, settlement_currency, and the grid rule: base/upper/lower price, trigger_price_type (1=spread, 2=percent) with the matching spread/percent up/down, trigger_quantity, upper/lower_limit_quantity, time_in_force (0=Day, 1=GTC, 6=GTD), grid_order_type_up/down (GMO/GLO/GTG), and boundary events (1=ignore, 2=close-at-last). Prices/quantities are decimal strings."
+        description = "Submit a grid trading order. DRY RUN unless execute is the confirmation_code from its own dry run: call once without execute, show the preview, then re-call quoting the code only after the user confirms. A live grid keeps trading on its own. Requires symbol, settlement_currency, and the grid rule: base/upper/lower price, trigger_price_type (1=spread, 2=percent) with the matching spread/percent up/down, trigger_quantity, upper/lower_limit_quantity, time_in_force (0=Day, 1=GTC, 6=GTD), grid_order_type_up/down (GMO/GLO/GTG), and boundary events (1=ignore, 2=close-at-last). Prices/quantities are decimal strings. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn grid_submit(
         &self,
         ctx: RequestContext<RoleServer>,
         Parameters(p): Parameters<grid::GridSubmitParam>,
-    ) -> Result<CallToolResult, McpError> {
+        InputResponses(input_responses): InputResponses,
+        RequestState(request_state): RequestState,
+    ) -> Result<CallToolResponse, McpError> {
         let mctx = extract_context(&ctx)?;
-        measured_tool_call("grid_submit", format!("{p:?}"), || {
-            grid::grid_submit(&mctx, p)
+        let confirm = Confirmer::new(&ctx, input_responses, request_state);
+        let result = measured_tool_call("grid_submit", format!("{p:?}"), || {
+            grid::grid_submit(&mctx, &confirm, p)
         })
-        .await
+        .await?;
+        Ok(confirm.respond(result))
     }
 
     /// Replace (modify) a grid trading order.
@@ -5433,18 +5721,22 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Replace an existing grid order's rule by order_id. Accepts the same grid rule fields as grid_submit. Overwrites the order's entire rule. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code is derived from the order itself, so it applies only to that exact request. Never quote it back on your own initiative. The dry run echoes the rule that would replace the current one."
+        description = "Replace an existing grid order's rule by order_id. Accepts the same grid rule fields as grid_submit. Overwrites the order's entire rule. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code is derived from the order itself, so it applies only to that exact request. Never quote it back on your own initiative. The dry run echoes the rule that would replace the current one. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn grid_replace(
         &self,
         ctx: RequestContext<RoleServer>,
         Parameters(p): Parameters<grid::GridReplaceParam>,
-    ) -> Result<CallToolResult, McpError> {
+        InputResponses(input_responses): InputResponses,
+        RequestState(request_state): RequestState,
+    ) -> Result<CallToolResponse, McpError> {
         let mctx = extract_context(&ctx)?;
-        measured_tool_call("grid_replace", format!("{p:?}"), || {
-            grid::grid_replace(&mctx, p)
+        let confirm = Confirmer::new(&ctx, input_responses, request_state);
+        let result = measured_tool_call("grid_replace", format!("{p:?}"), || {
+            grid::grid_replace(&mctx, &confirm, p)
         })
-        .await
+        .await?;
+        Ok(confirm.respond(result))
     }
 
     /// Cancel a grid trading order.
@@ -5456,18 +5748,22 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Cancel (terminate) a grid order by order_id. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code is derived from the order itself, so it applies only to that exact request. Never quote it back on your own initiative."
+        description = "Cancel (terminate) a grid order by order_id. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code is derived from the order itself, so it applies only to that exact request. Never quote it back on your own initiative. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn grid_cancel(
         &self,
         ctx: RequestContext<RoleServer>,
         Parameters(p): Parameters<grid::GridOrderIdParam>,
-    ) -> Result<CallToolResult, McpError> {
+        InputResponses(input_responses): InputResponses,
+        RequestState(request_state): RequestState,
+    ) -> Result<CallToolResponse, McpError> {
         let mctx = extract_context(&ctx)?;
-        measured_tool_call("grid_cancel", format!("{p:?}"), || {
-            grid::grid_cancel(&mctx, p)
+        let confirm = Confirmer::new(&ctx, input_responses, request_state);
+        let result = measured_tool_call("grid_cancel", format!("{p:?}"), || {
+            grid::grid_cancel(&mctx, &confirm, p)
         })
-        .await
+        .await?;
+        Ok(confirm.respond(result))
     }
 
     /// Suspend a grid trading order.
@@ -5479,18 +5775,22 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Suspend (pause) a running grid order by order_id. Resume with grid_restart. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code is derived from the order itself, so it applies only to that exact request. Never quote it back on your own initiative."
+        description = "Suspend (pause) a running grid order by order_id. Resume with grid_restart. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code is derived from the order itself, so it applies only to that exact request. Never quote it back on your own initiative. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn grid_suspend(
         &self,
         ctx: RequestContext<RoleServer>,
         Parameters(p): Parameters<grid::GridOrderIdParam>,
-    ) -> Result<CallToolResult, McpError> {
+        InputResponses(input_responses): InputResponses,
+        RequestState(request_state): RequestState,
+    ) -> Result<CallToolResponse, McpError> {
         let mctx = extract_context(&ctx)?;
-        measured_tool_call("grid_suspend", format!("{p:?}"), || {
-            grid::grid_suspend(&mctx, p)
+        let confirm = Confirmer::new(&ctx, input_responses, request_state);
+        let result = measured_tool_call("grid_suspend", format!("{p:?}"), || {
+            grid::grid_suspend(&mctx, &confirm, p)
         })
-        .await
+        .await?;
+        Ok(confirm.respond(result))
     }
 
     /// Restart a suspended grid trading order.
@@ -5502,18 +5802,22 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Restart (resume) a suspended grid order by order_id. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code is derived from the order itself, so it applies only to that exact request. Never quote it back on your own initiative. A restarted grid resumes placing orders on its own."
+        description = "Restart (resume) a suspended grid order by order_id. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code is derived from the order itself, so it applies only to that exact request. Never quote it back on your own initiative. A restarted grid resumes placing orders on its own. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn grid_restart(
         &self,
         ctx: RequestContext<RoleServer>,
         Parameters(p): Parameters<grid::GridOrderIdParam>,
-    ) -> Result<CallToolResult, McpError> {
+        InputResponses(input_responses): InputResponses,
+        RequestState(request_state): RequestState,
+    ) -> Result<CallToolResponse, McpError> {
         let mctx = extract_context(&ctx)?;
-        measured_tool_call("grid_restart", format!("{p:?}"), || {
-            grid::grid_restart(&mctx, p)
+        let confirm = Confirmer::new(&ctx, input_responses, request_state);
+        let result = measured_tool_call("grid_restart", format!("{p:?}"), || {
+            grid::grid_restart(&mctx, &confirm, p)
         })
-        .await
+        .await?;
+        Ok(confirm.respond(result))
     }
 
     /// List community sharelists.
@@ -5783,7 +6087,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::us_market::FinancialStatementResponse>(),
-        description = "Get financial statements (income statement, balance sheet, or cash flow) for a security. kind: IS/BS/CF/ALL. report: af (annual, default), saf (semi-annual), qf (quarterly full), q1/q2/q3. Returns {report, currency, empty_fields, list[]}: list[] holds the reporting periods, most recent first, each with its fields[] line items; it can be empty when no data is available. US accounts querying a .US symbol are routed to a US-specific statement endpoint (same report vocabulary as the generic path): a single kind returns the same envelope, while kind=ALL/default fans out to IS+BS+CF and returns {income_statement, balance_sheet, cash_flow}, each holding that envelope, since the backend doesn't support a combined request; all other symbol/account combinations use the generic path."
+        description = "Get financial statements (income statement, balance sheet, or cash flow) for a security. kind (required): IS/BS/CF, one statement per call; call again for each statement you need. report: af (annual, default), saf (semi-annual), qf (quarterly full), q1/q2/q3. Quarterly values (q1/q2/q3, qf) are single-quarter figures, not year-to-date; saf covers the half year and af the full year; there is no TTM. periods: how many reporting periods to return, newest first (default 8). Returns {report, currency, empty_fields, list[]}: list[] holds the reporting periods, most recent first, each with its fields[]{name, field, level, value, yoy} line items (yoy is year over year, as a ratio); it can be empty when no data is available. US accounts querying a .US symbol are routed to a US-specific statement endpoint (same report vocabulary and envelope); all other symbol/account combinations use the generic path."
     )]
     async fn financial_statement(
         &self,
@@ -5968,7 +6272,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "List linked withdrawal bank cards for the current account. Returns cards[]{id, bank_name, account_number (masked), currency, status}."
+        description = "List the current account's linked bank cards and their review state. Returns cards[]{id, bank, bank_en, bank_code, account (last 4 digits), account_type, region, region_name, country, verification (unverified: covers \"not verified\" and \"reviewed, awaiting a deposit\"; a deposit from this card or an eDDA / bank-securities authorization verifies it; under_review: manual review after binding, card unusable meanwhile; verified), witness (not_required/pending/witnessed), binding (binding/bound/failed), review_days (days since the card was added, only while under_review), bind_tip, bind_fail_reason, remark, created_at, auth_list[]{flow_id (hk_edda/hk_sdda: eDDA, hk_bank_sec: bank-securities transfer, hk_fps: FPS), name, currency, authorization (unauthorized/authorized/authorizing/failed), failure_reason, max_amount, max_amount_unlimited, daily_max_count, daily_max_count_unlimited, expiry_date, long_term_valid, is_support, doc_reviewing, no_prior_deposit_reviewing}}. Unlabelled codes stay raw: status, witness_state, bind_state, auth_list[].status. For eDDA alone use edda_authorizations instead (same upstream call; do not call both in one turn). Times are Hong Kong time (+08:00)."
     )]
     async fn bank_cards(
         &self,
@@ -5987,7 +6291,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "List withdrawal history for the current account. Returns items[]{id, amount, currency, status, created_at, bank_name, account_number (masked)}."
+        description = "List withdrawal history for the current account, newest first. Returns {list[]{id, order_id, created_at, currency, amount (amount applied for), fee (withdrawal fee; empty on old records), settlement_amount (amount actually paid out), state, state_label (submitted/processing/rejected/cancelled/remitted/failed/refunded/approved_awaiting_payout/large_amount_review/awaiting_confirmation/…), state_description (status text as the app shows it; prefer it when present), status (Pending / Finished / Failed: remitted is Finished, every code that ends without a payout is Failed, the rest Pending), bank_account (last 4 digits; matches cards[].account from bank_cards), account_number (the same masked account), bank_name (the payee bank, from the linked card with the same last 4 digits; absent when none or several match), display_bank_account, user_bank_swift_code}, total, has_more (a full page came back; ask for the next page)}. start/end: yyyy-mm-dd (a Hong Kong date) or RFC3339 on the application time. An estimated processing time and a back-office remark are not available. Times are Hong Kong time (+08:00)."
     )]
     async fn withdrawals(
         &self,
@@ -6010,7 +6314,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "List deposit history for the current account. Returns items[]{id, amount, currency, status, created_at, updated_at}. states: comma-separated (Pending/Finished/Failed). currencies: comma-separated codes."
+        description = "List deposit history for the current account, newest first. Returns {items[]{id, created_at, updated_at, currency, amount (amount the user notified/applied for), receivable_amount (amount actually received by Longbridge's bank; 0 means not received yet), state (status text), state_code, state_label (processing/credited/failed/cancelled/invalidated/rejected), status (Pending / Finished / Failed: credited is Finished, every code that ends without the money arriving is Failed), sub_state_code, bank_operation_type_name (deposit method, e.g. eDDA, FPS, bank transfer), reference_no, can_cancel, voucher_count (receipts uploaded)}, has_more (a full page came back; ask for the next page)}. There is no reliable total count. states: comma-separated state codes (0 processing, 1 credited, 2 failed, 3 cancelled, 4 invalidated, 5 rejected) or status values (Pending / Finished / Failed; Failed covers codes 2-5). currencies: comma-separated codes. start/end: yyyy-mm-dd (a Hong Kong date) or RFC3339 on the application time. A back-office remark is not available. Times are Hong Kong time (+08:00)."
     )]
     async fn deposits(
         &self,
@@ -6019,6 +6323,163 @@ impl Longbridge {
     ) -> Result<CallToolResult, McpError> {
         let mctx = extract_context(&ctx)?;
         measured_tool_call("deposits", format!("{p:?}"), || atm::deposits(&mctx, p)).await
+    }
+
+    /// List eDDA authorizations across linked bank cards.
+    #[tool(
+        title = "eDDA Authorizations",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        ),
+        description = "List the current account's eDDA (electronic direct debit) authorizations across its linked bank cards. Returns authorizations[]{card_id, bank, bank_en, account (last 4 digits only), card_binding (binding/bound/failed; an unlabelled code comes back raw as bind_state instead), flow (hk_edda: authorized at the bank, hk_sdda: authorized in the app), name, currency, authorization (unauthorized/authorized/authorizing/failed; an unlabelled code comes back raw as status instead), failure_reason (the bank's message), max_amount (deposit limit), max_amount_unlimited, daily_max_count, daily_max_count_unlimited, expiry_date, long_term_valid, is_support (1: the bank supports this flow), doc_reviewing (documents under review), no_prior_deposit_reviewing (under review because the card has no prior deposit)}. An empty list means no card has an eDDA authorization. This is the current state; edda_status only lists the applications filed for one card. Times are Hong Kong time (+08:00)."
+    )]
+    async fn edda_authorizations(
+        &self,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<CallToolResult, McpError> {
+        let mctx = extract_context(&ctx)?;
+        measured_tool_call("edda_authorizations", String::new(), || {
+            atm::edda_authorizations(&mctx)
+        })
+        .await
+    }
+
+    /// Get one bank card's eDDA authorization status.
+    #[tool(
+        title = "eDDA Status",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        ),
+        description = "List the eDDA authorization applications filed for one linked bank card in one currency. Most eDDA authorizations (e.g. pushed by the bank) have no application, so this is usually empty: answer eDDA questions from edda_authorizations first and use this only to look up an application. card_id: cards[].id from bank_cards (or authorizations[].card_id from edda_authorizations). Returns {applications[]{id, flow_id, name, currency, authorization (unauthorized/authorized/authorizing/failed; an unlabelled code comes back raw as status instead), failure_reason, created_at, updated_at}}: the eDDA authorization applications filed for that card. An empty list means no application was filed (an eDDA pushed by the bank, or one never applied for); the card's current eDDA state is then in edda_authorizations. Times are Hong Kong time (+08:00)."
+    )]
+    async fn edda_status(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(p): Parameters<atm::EddaStatusParam>,
+    ) -> Result<CallToolResult, McpError> {
+        let mctx = extract_context(&ctx)?;
+        measured_tool_call("edda_status", format!("{p:?}"), || {
+            atm::edda_status(&mctx, p)
+        })
+        .await
+    }
+
+    /// List stock transfer-in applications.
+    #[tool(
+        title = "Stock Transfers In",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        ),
+        description = "List the current account's stock transfer-in applications (shares moving from another broker into this account), newest first. state filter / state_code: 0 submitted, 1 cancelled, 3 completed (shares received), 5 processing, 7 partially completed, 8 failed. start/end: yyyy-mm-dd (a Hong Kong date) or RFC3339, on the creation time. Returns {records[]{id, order_id, market, broker, broker_en, code (broker code), account (the user's account at the other broker, last 4 digits), state (status text), state_code, state_label (submitted/cancelled/completed/processing/partially_completed/failed), can_modify (1: can still be cancelled or changed in the app), app_state, user_notified_broker (the user tapped \"I have notified the broker\" in the app; their own confirmation, not a Longbridge action), stocks[]{code, name, amount, state, state_label (processing/succeeded/failed)}, created_at, updated_at, process_at, exec_at, days_in_process (days from creation until execution; for a cancelled or failed one until it ended; for an open one until today), remark, reason}, total}. A failure or cancellation reason, when there is one, is in remark/reason. Times are Hong Kong time (+08:00)."
+    )]
+    async fn stock_transfers_in(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(p): Parameters<atm::StockTransferParam>,
+    ) -> Result<CallToolResult, McpError> {
+        let mctx = extract_context(&ctx)?;
+        measured_tool_call("stock_transfers_in", format!("{p:?}"), || {
+            atm::stock_transfers_in(&mctx, p)
+        })
+        .await
+    }
+
+    /// List stock transfer-out applications.
+    #[tool(
+        title = "Stock Transfers Out",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        ),
+        description = "List the current account's stock transfer-out applications (shares moving from this account to another broker), newest first. state filter / state_code: 0 submitted, 1 processing, 2 executing, 3 completed, 4 cancelled, 5 partially completed, 6 failed, 7 rejected. start/end: yyyy-mm-dd (a Hong Kong date) or RFC3339, on the creation time. Returns {records[]{id, broker, broker_en, code (broker code), account (the user's account at the other broker, last 4 digits), state (status text), state_code (only 0 can still be cancelled), state_label (submitted/processing/executing/completed/cancelled/partially_completed/failed/rejected), app_state, user_notified_broker (as for transfers in), stocks[]{code, name, amount, state, state_label (processing/succeeded/failed)}, created_at, updated_at, agree_at, refuse_at, cancel_at, process_at, exec_at, days_in_process (as for transfers in), reason}}. A rejection or cancellation reason, when there is one, is in reason. Times are Hong Kong time (+08:00)."
+    )]
+    async fn stock_transfers_out(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(p): Parameters<atm::StockTransferParam>,
+    ) -> Result<CallToolResult, McpError> {
+        let mctx = extract_context(&ctx)?;
+        measured_tool_call("stock_transfers_out", format!("{p:?}"), || {
+            atm::stock_transfers_out(&mctx, p)
+        })
+        .await
+    }
+
+    /// List activity reward records.
+    #[tool(
+        title = "Reward Records",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        ),
+        description = "List the current account's activity reward records (cash, coupon cards, prizes), newest first. kind filters by type (cash/gift/coupon/task). start/end (yyyy-mm-dd as a Hong Kong date, or RFC3339) filter by send_time: the tool then pages through up to 300 records and returns searched_all instead of total (false: older records were not read, so a missing reward may be among them); records not issued yet (no send_time) are always included. Returns {rewards[]{reward_type, reward_type_label (cash/gift/coupon/task, as the kind filter), record_id, activity_title, title, description, card_type, card_status, prize_type, prize_type_label (physical: shipped goods), amount, currency, status, status_label (upcoming/cancelled/exited_activity/unclaimed/issuing/issued/failed/exchanged/expired/refunded), deliver_status, deliver_status_label (issued prizes only: not_activated/activated_or_shipping/consumed/address_missing/shipping/…), send_time, start_time, end_time, effective_time, receive_deadline}, total (all records of this type; only without start/end)}. A reward is identified by activity_title and send_time; coupon cards it granted are listed by coupons. Times are Hong Kong time (+08:00)."
+    )]
+    async fn reward_records(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(p): Parameters<reward::RewardRecordsParam>,
+    ) -> Result<CallToolResult, McpError> {
+        let mctx = extract_context(&ctx)?;
+        measured_tool_call("reward_records", format!("{p:?}"), || {
+            reward::reward_records(&mctx, p)
+        })
+        .await
+    }
+
+    /// List coupon cards.
+    #[tool(
+        title = "Coupons",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        ),
+        description = "List the current account's coupon cards (commission-free cards, platform-fee deduction cards, stock cards, quote/fundamental data cards, cash cards, IPO cards, …). status: \"valid\" (default, not expired: unused, in use or used) or \"expired\". description is shortened and detail omitted unless with_terms is true; set it when the terms of use are needed. Returns {cards[]{card_id, card_type, title, title_sec, description, detail, card_status, card_status_label (unused/used/expired/redeeming/in_use/processing), start_time, end_time (validity; absent with no_expiry: true for a card that never expires), activate_time, amount, currency, available_trade_session, trade_sessions (sessions the card can be used in), commission{markets, targets (instruments the card applies to: stocks/options/warrants/ETF/LOF), rebate_rate, bz_types, commission_balance, commission_expired_time}, quote{markets, quote_market, current_end_time}, stock{…}, platform_fee_deduct{…}, …}, total, expired_count}. Which orders a card was applied to: coupon_orders. Times are Hong Kong time (+08:00)."
+    )]
+    async fn coupons(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(p): Parameters<reward::CouponsParam>,
+    ) -> Result<CallToolResult, McpError> {
+        let mctx = extract_context(&ctx)?;
+        measured_tool_call("coupons", format!("{p:?}"), || reward::coupons(&mctx, p)).await
+    }
+
+    /// List the orders a coupon card was applied to.
+    #[tool(
+        title = "Coupon Orders",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        ),
+        description = "List the orders a coupon card (e.g. a commission-free or platform-fee deduction card) was applied to. card_id: cards[].card_id from coupons (32 hex characters; a numeric id is a bank card, not a coupon). Returns {card_id, locked[] (orders holding the card, rebate not settled yet), settled[] (rebate settled)}, each {order_id, state, state_val, executed_price, executed_quantity, currency, rebate, rebate_dt, settlement_currency}. Times are Hong Kong time (+08:00)."
+    )]
+    async fn coupon_orders(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(p): Parameters<reward::CouponOrdersParam>,
+    ) -> Result<CallToolResult, McpError> {
+        let mctx = extract_context(&ctx)?;
+        measured_tool_call("coupon_orders", format!("{p:?}"), || {
+            reward::coupon_orders(&mctx, p)
+        })
+        .await
     }
 
     /// List IPO stocks currently in subscription stage (HK and US).
@@ -6031,7 +6492,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::discovery::IpoSubscriptionsResponse>(),
-        description = "List IPO stocks in subscription/pre-filing stage (HK+US). Returns {hk, us}, each {list[]{symbol, code, name, issue_price, entrance_fee, min_sub_num, sub_end_date, remaining_day, share_planned, state, …}}."
+        description = "List IPO stocks in subscription/pre-filing stage (HK+US). Returns {hk, us}, each {list[]{symbol, code, name, issue_price, entrance_fee, min_sub_num, sub_end_date, remaining_day, share_planned, state, …}}. If one market's list cannot be fetched, the other is still returned, that market is null and unavailable{<market>: reason} says so; tell the user that market is temporarily unavailable, not that they need to re-authorize."
     )]
     async fn ipo_subscriptions(
         &self,
@@ -6074,7 +6535,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::discovery::IpoListedResponse>(),
-        description = "List recently listed IPO stocks (HK+US). Returns {hk, us}, each {total, list[]{symbol, code, name, description, ipo_date, listed_day, issue_price, prev_close, last_done, ipo_change, amount, …}}."
+        description = "List recently listed IPO stocks (HK+US). Returns {hk, us}, each {total, list[]{symbol, code, name, description, ipo_date, listed_day, issue_price, prev_close, last_done, ipo_change, amount, …}}. If one market's list cannot be fetched, the other is still returned, that market is null and unavailable{<market>: reason} says so; tell the user that market is temporarily unavailable, not that they need to re-authorize."
     )]
     async fn ipo_listed(
         &self,
@@ -6095,7 +6556,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::discovery::IpoDetailResponse>(),
-        description = "Show IPO detail for a symbol. Returns profile (business overview), timeline[]{event, date}, subscription eligibility, pricing_range, lot_size, allotment_rules."
+        description = "Show IPO detail for a symbol. Returns {symbol, market, profile{name, profile (business overview), industry, issue_price, offer_price_min, offer_price_max, issue_currency, trade_unit (lot size), ipo_date (listing date), mart_begin/mart_end (HK grey-market session), sponsor, underwriter, prospectus, …}, timeline{steps[]{event, time, reached}, pay_end_date, tags}}. Dates are in the exchange's local time (HK +08:00, US America/New_York); reached marks a step already passed. Whether an IPO is open for subscription now: use ipo_subscriptions."
     )]
     async fn ipo_detail(
         &self,
@@ -6607,7 +7068,7 @@ impl Longbridge {
 
 #[tool_handler(
     name = "longbridge-mcp",
-    instructions = "Longbridge OpenAPI MCP — market data, trading, analysis. Order writes (submit_order, cancel_order, replace_order, grid_*, fund_submit_order, fund_cancel_order) are two-step: call once without execute to get a confirmation_code, show the preview, then re-call with execute=code after the user confirms. On failure, tools return a JSON envelope with an `error_code` and a `recoverable` field: `reauth` (re-authenticate then retry), `backoff` (wait then retry), `fix_params` (fix arguments then retry), or `none` (do not retry; tell the user)."
+    instructions = "Longbridge OpenAPI MCP — market data, trading, analysis. Every tool with an `execute` parameter is two-step: call it without `execute` to get a preview and a `confirmation_code`, show the preview, and re-call with `execute` set to that code only after the user confirms. When the client asks the user with a confirmation form instead, `execute` is ignored. On failure, tools return a JSON envelope with `error_code` and `recoverable`: `reauth` (re-authenticate, then retry), `backoff` (wait, then retry), `fix_params` (fix the arguments, then retry) or `none` (do not retry; tell the user)."
 )]
 impl ServerHandler for Longbridge {
     // `get_info` mirrors the `#[tool_handler]` default tool metadata, plus the
@@ -6617,19 +7078,29 @@ impl ServerHandler for Longbridge {
     // `Authorization` header, which re-initializes the session and re-fetches
     // the full tool list.
 
-    fn get_info(&self) -> rmcp::model::ServerInfo {
-        rmcp::model::ServerInfo::new(
-            rmcp::model::ServerCapabilities::builder()
-                .enable_tools()
-                .enable_resources()
-                .build(),
+    fn get_info(&self) -> rmcp::model::ServerConfig {
+        rmcp::model::ServerConfig::new(
+            if support::skills::enabled() {
+                rmcp::model::ServerCapabilities::builder()
+                    .enable_tools()
+                    .enable_resources()
+                    .enable_skills_with_directory_read()
+                    .enable_tasks()
+                    .build()
+            } else {
+                rmcp::model::ServerCapabilities::builder()
+                    .enable_tools()
+                    .enable_resources()
+                    .enable_tasks()
+                    .build()
+            },
         )
         .with_server_info(rmcp::model::Implementation::new(
             "longbridge-mcp",
             env!("CARGO_PKG_VERSION"),
         ))
         .with_instructions(
-            "Longbridge OpenAPI MCP — market data, trading, analysis. Order writes (submit_order, cancel_order, replace_order, grid_*, fund_submit_order, fund_cancel_order) are two-step: call once without execute to get a confirmation_code, show the preview, then re-call with execute=code after the user confirms. On failure, tools return a JSON envelope with an `error_code` and a `recoverable` field: `reauth` (re-authenticate then retry), `backoff` (wait then retry), `fix_params` (fix arguments then retry), or `none` (do not retry; tell the user).",
+            "Longbridge OpenAPI MCP — market data, trading, analysis. Every tool with an `execute` parameter is two-step: call it without `execute` to get a preview and a `confirmation_code`, show the preview, and re-call with `execute` set to that code only after the user confirms. When the client asks the user with a confirmation form instead, `execute` is ignored. On failure, tools return a JSON envelope with `error_code` and `recoverable`: `reauth` (re-authenticate, then retry), `backoff` (wait, then retry), `fix_params` (fix the arguments, then retry) or `none` (do not retry; tell the user).",
         )
     }
 
@@ -6717,7 +7188,7 @@ impl ServerHandler for Longbridge {
         &self,
         mut request: rmcp::model::CallToolRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
-    ) -> Result<rmcp::model::CallToolResult, rmcp::ErrorData> {
+    ) -> Result<CallToolResponse, rmcp::ErrorData> {
         let client = client_bucket_from_context(&context);
         // Rewrite non-canonical US index spellings (`SPX.US`, `^GSPC.US`, …) to
         // the dotted form upstream accepts, so they don't fail as invalid symbols.
@@ -6733,7 +7204,7 @@ impl ServerHandler for Longbridge {
         if let Some(version) = restricted_version(&context)
             && !is_restricted_tool_allowed(version, request.name.as_ref())
         {
-            return Ok(rejected_call(
+            return Ok(CallToolResponse::from(rejected_call(
                 &request.name,
                 client,
                 format!(
@@ -6743,7 +7214,7 @@ impl ServerHandler for Longbridge {
                     request.name
                 ),
                 serde_json::json!({ "error_code": "tool_not_on_endpoint" }),
-            ));
+            )));
         }
         // DC-region execution gate, independent of the /v1/v2 restricted-endpoint
         // check above: on every authenticated endpoint — main (`/mcp`), `/agent`,
@@ -6755,7 +7226,28 @@ impl ServerHandler for Longbridge {
             let region = mctx.dc_region().await;
             if is_hidden_for_dc_region(request.name.as_ref(), region) {
                 let (message, data) = dc_region_rejection(request.name.as_ref(), region);
-                return Ok(rejected_call(&request.name, client, message, data));
+                return Ok(CallToolResponse::from(rejected_call(
+                    &request.name,
+                    client,
+                    message,
+                    data,
+                )));
+            }
+            // Paper-trading gate: upstream runs a paper-trading request made
+            // with a real-money OAuth token against the real-money account,
+            // so a money-moving call is refused here before it is routed.
+            // Reads stay allowed; they move nothing.
+            if MONEY_WRITE_TOOLS.contains(&request.name.as_ref())
+                && mctx.papertrading_with_real_money_token()
+            {
+                let channel = mctx.account_channel();
+                let (message, data) = papertrading_rejection(request.name.as_ref(), &channel);
+                return Ok(CallToolResponse::from(rejected_call(
+                    &request.name,
+                    client,
+                    message,
+                    data,
+                )));
             }
         }
         // Classify the originating client here — NOT in the HTTP middleware. In
@@ -6770,14 +7262,26 @@ impl ServerHandler for Longbridge {
         // with the same client as the tool call it belongs to.
         let tool_name = request.name.to_string();
         let retryable = is_read_only_tool(request.name.as_ref());
-        let call = jq::call(request, |request| async move {
+        // A write gated on the user's confirmation ends with `input_required`
+        // instead of a tool result (see `support::confirm`). It bypasses `_jq`
+        // and the result post-processing, which only apply to tool results.
+        let input_required = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let pending = input_required.clone();
+        let call = jq::call(request, retryable, |request| async move {
             use rmcp::handler::server::tool::ToolCallContext;
             let name = request.name.clone();
             if !retryable {
                 return cached_router()
                     .call(ToolCallContext::new(self, request, context))
                     .await
-                    .map(|result| wrap_argument_error(&name, result));
+                    .map(|result| match result {
+                        response @ (CallToolResponse::InputRequired(_)
+                        | CallToolResponse::Task(_)) => {
+                            *pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(response);
+                            CallToolResult::success(vec![])
+                        }
+                        other => wrap_argument_error(&name, complete_result(other)),
+                    });
             }
             // Read-only tools get one server-side retry on an upstream rate
             // limit (429002/429003), which otherwise surfaces to the model as
@@ -6790,20 +7294,72 @@ impl ServerHandler for Longbridge {
                 })
                 .await;
             let Some(delay) = delay else {
-                return result.map(|result| wrap_argument_error(&name, result));
+                return result.map(|result| wrap_argument_error(&name, complete_result(result)));
             };
             crate::metrics::record_backoff_retry(request.name.as_ref());
             tokio::time::sleep(delay).await;
             cached_router()
                 .call(ToolCallContext::new(self, request, context))
                 .await
-                .map(|result| wrap_argument_error(&name, result))
+                .map(|result| wrap_argument_error(&name, complete_result(result)))
         });
         crate::metrics::CURRENT_CLIENT
             .scope(client, async {
-                call.await.map(|result| finish_result(&tool_name, result))
+                let result = call.await?;
+                if let Some(response) = input_required
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take()
+                {
+                    return Ok(response);
+                }
+                Ok(CallToolResponse::from(finish_result(&tool_name, result)))
             })
             .await
+    }
+
+    /// `tasks/get` for an order task created by `submit_order`.
+    async fn get_task(
+        &self,
+        request: rmcp::model::GetTaskParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::GetTaskResult, rmcp::ErrorData> {
+        let order_id = support::order_task::order_id(&request.task_id)
+            .ok_or_else(|| rmcp::ErrorData::invalid_params("unknown task", None))?;
+        let mctx = extract_context(&context)?;
+        match trade::order_task(&mctx, order_id).await {
+            Ok(task) => {
+                crate::metrics::record_task_request(
+                    "get",
+                    support::order_task::status_label(&task),
+                );
+                Ok(rmcp::model::GetTaskResult::new(task))
+            }
+            Err(err) => {
+                crate::metrics::record_task_request("get", "error");
+                Err(err)
+            }
+        }
+    }
+
+    /// `tasks/cancel` for an order task is refused: withdrawing an order moves
+    /// money, so it goes through `cancel_order` and its confirmation gate.
+    /// Cancelling here would skip the user's approval, and would also let the
+    /// read-only `/v2` endpoint, which never lists `cancel_order`, withdraw
+    /// orders by their task ID.
+    async fn cancel_task(
+        &self,
+        request: rmcp::model::CancelTaskParams,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<(), rmcp::ErrorData> {
+        support::order_task::order_id(&request.task_id)
+            .ok_or_else(|| rmcp::ErrorData::invalid_params("unknown task", None))?;
+        crate::metrics::record_task_request("cancel", "refused");
+        Err(rmcp::ErrorData::invalid_request(
+            "Cancelling an order task does not withdraw the order. To withdraw it, call \
+             cancel_order, which asks the user to confirm first.",
+            None,
+        ))
     }
 
     async fn list_tools(
@@ -6839,19 +7395,58 @@ impl ServerHandler for Longbridge {
     async fn list_resources(
         &self,
         _request: Option<rmcp::model::PaginatedRequestParams>,
-        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<ListResourcesResult, rmcp::ErrorData> {
-        Ok(ListResourcesResult::with_all_items(
-            output_schema_resources(),
-        ))
+        let mut resources = output_schema_resources();
+        resources.extend(support::skills::resources(skills_view(&context).await));
+        Ok(ListResourcesResult::with_all_items(resources))
     }
 
     async fn read_resource(
         &self,
         request: ReadResourceRequestParams,
-        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
-    ) -> Result<ReadResourceResult, rmcp::ErrorData> {
-        read_output_schema_resource(&request.uri)
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<ReadResourceResponse, rmcp::ErrorData> {
+        if let Some(result) = support::skills::read(&request.uri, skills_view(&context).await) {
+            return Ok(result.into());
+        }
+        read_output_schema_resource(&request.uri).map(ReadResourceResponse::from)
+    }
+
+    async fn list_skills(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::ListSkillsResult, rmcp::ErrorData> {
+        support::skills::list(skills_view(&context).await).ok_or_else(|| {
+            rmcp::ErrorData::method_not_found::<rmcp::model::ListSkillsRequestMethod>()
+        })
+    }
+
+    async fn get_skill(
+        &self,
+        request: rmcp::model::GetSkillRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::GetSkillResult, rmcp::ErrorData> {
+        support::skills::get(&request.uri, skills_view(&context).await).unwrap_or_else(|| {
+            Err(rmcp::ErrorData::method_not_found::<
+                rmcp::model::GetSkillRequestMethod,
+            >())
+        })
+    }
+
+    async fn read_resource_directory(
+        &self,
+        request: rmcp::model::ReadResourceDirectoryRequestParams,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::ReadResourceDirectoryResult, rmcp::ErrorData> {
+        support::skills::read_directory(&request.uri, skills_view(&context).await).unwrap_or_else(
+            || {
+                Err(rmcp::ErrorData::method_not_found::<
+                    rmcp::model::ReadResourceDirectoryRequestMethod,
+                >())
+            },
+        )
     }
 }
 
@@ -6962,6 +7557,171 @@ mod tests {
             client_user_agent: ua.map(str::to_owned),
             extra_headers: Vec::new(),
         }
+    }
+
+    fn ctx_for(channel: &str, papertrading_header: bool) -> super::McpContext {
+        let sub = format!(r#"{{"sub":"{{\"account_channel\":\"{channel}\"}}"}}"#);
+        super::McpContext {
+            token: crate::auth::jwt::test_token(&sub),
+            language: None,
+            client_user_agent: None,
+            extra_headers: if papertrading_header {
+                vec![("x-papertrading".to_string(), "true".to_string())]
+            } else {
+                Vec::new()
+            },
+        }
+    }
+
+    #[test]
+    fn papertrading_with_a_real_money_token_is_detected() {
+        assert!(
+            ctx_for("lb", true).papertrading_with_real_money_token(),
+            "paper trading requested on a real-money (lb) token"
+        );
+        assert!(
+            !ctx_for("lb_papertrading", true).papertrading_with_real_money_token(),
+            "paper trading on a paper-trading token is fine"
+        );
+        // Only meaningful while the deployment does not force paper trading.
+        if std::env::var("LONGBRIDGE_PAPERTRADING").as_deref() != Ok("true")
+            && std::env::var("LONGPORT_PAPERTRADING").as_deref() != Ok("true")
+        {
+            assert!(
+                !ctx_for("lb", false).papertrading_with_real_money_token(),
+                "no paper trading requested: nothing to refuse"
+            );
+        }
+    }
+
+    fn ctx_with_token(token: String) -> super::McpContext {
+        super::McpContext {
+            token,
+            language: None,
+            client_user_agent: None,
+            extra_headers: vec![("x-papertrading".to_string(), "true".to_string())],
+        }
+    }
+
+    #[test]
+    fn papertrading_detection_reads_the_ac_claim() {
+        use crate::auth::jwt::{test_prefixed_token, test_token};
+
+        let paper =
+            r#"{"iss":"longbridge","sub":"access_token","ak":"example","ac":"lb_papertrading"}"#;
+        for token in [test_token(paper), test_prefixed_token(paper)] {
+            let ctx = ctx_with_token(token);
+            assert_eq!(ctx.account_channel(), "lb_papertrading", "ac-only token");
+            assert!(
+                !ctx.papertrading_with_real_money_token(),
+                "a paper-trading channel in ac is not a real-money token"
+            );
+        }
+        let real = r#"{"iss":"longbridge","sub":"access_token","ac":"lb"}"#;
+        assert!(
+            ctx_with_token(test_prefixed_token(real)).papertrading_with_real_money_token(),
+            "a real-money channel in ac is detected"
+        );
+        let none = r#"{"iss":"longbridge","sub":"access_token"}"#;
+        let ctx = ctx_with_token(test_prefixed_token(none));
+        assert_eq!(ctx.account_channel(), "lb", "no channel falls back to lb");
+        assert!(
+            ctx.papertrading_with_real_money_token(),
+            "a token naming no channel counts as real money"
+        );
+    }
+
+    #[test]
+    fn papertrading_guard_rejects_conflicting_channel_claims() {
+        use crate::auth::jwt::test_prefixed_token;
+
+        let cases = [
+            (
+                r#"{"sub":"access_token","ac":"lb_papertrading"}"#,
+                false,
+                "ac paper, sub not JSON: paper token",
+            ),
+            (
+                r#"{"ac":"lb_papertrading","sub":"{\"account_channel\":\"lb\"}"}"#,
+                true,
+                "ac paper, sub real: rejected",
+            ),
+            (
+                r#"{"ac":"lb","sub":"{\"account_channel\":\"lb_papertrading\"}"}"#,
+                true,
+                "ac real, sub paper: rejected",
+            ),
+            (
+                r#"{"sub":"{\"account_channel\":\"lb_papertrading\"}"}"#,
+                false,
+                "only sub, paper: paper token",
+            ),
+            (r#"{"sub":"access_token"}"#, true, "no channel: rejected"),
+        ];
+        for (payload, rejected, why) in cases {
+            assert_eq!(
+                ctx_with_token(test_prefixed_token(payload)).papertrading_with_real_money_token(),
+                rejected,
+                "{why}"
+            );
+        }
+        let mixed = ctx_with_token(test_prefixed_token(
+            r#"{"ac":"lb_papertrading","sub":"{\"account_channel\":\"lb\"}"}"#,
+        ));
+        assert_eq!(
+            mixed.account_channel(),
+            "lb_papertrading",
+            "the channel sent upstream keeps ac precedence"
+        );
+    }
+
+    #[test]
+    fn money_write_tools_are_live_writes() {
+        let live = super::list_tools();
+        for name in super::MONEY_WRITE_TOOLS {
+            assert!(
+                live.iter().any(|tool| tool.name == *name),
+                "MONEY_WRITE_TOOLS lists `{name}`, which is not a live tool"
+            );
+            assert!(
+                !super::is_read_only_tool(name),
+                "`{name}` is guarded as a money write but marked read-only"
+            );
+        }
+    }
+
+    #[test]
+    fn papertrading_rejection_names_the_real_money_account() {
+        let (message, data) = super::papertrading_rejection("submit_order", "lb");
+        assert!(
+            message.contains("real-money account (lb)"),
+            "message names the account"
+        );
+        assert_eq!(
+            data["error_code"], "papertrading_real_money_token",
+            "error code"
+        );
+    }
+
+    #[test]
+    fn papertrading_rejection_gets_its_own_hint_and_no_retry() {
+        let (message, data) = super::papertrading_rejection("submit_order", "lb");
+        let err = super::McpError::invalid_request(message, Some(data));
+        assert_eq!(
+            super::recoverable_of(&err),
+            "none",
+            "not retryable, not reauth"
+        );
+        let envelope = super::tool_error("submit_order", &err);
+        let text = format!("{envelope:?}");
+        assert!(
+            text.contains("paper trading is on"),
+            "specific hint: {text}"
+        );
+        assert!(
+            !text.contains("reconnect this MCP server"),
+            "no re-auth advice"
+        );
     }
 
     #[test]
@@ -7261,6 +8021,13 @@ mod tests {
             "deposits",
             "withdrawals",
             "bank_cards",
+            "edda_authorizations",
+            "edda_status",
+            "stock_transfers_in",
+            "stock_transfers_out",
+            "reward_records",
+            "coupons",
+            "coupon_orders",
         ];
         for tool in hard_excluded {
             assert!(
@@ -7775,6 +8542,10 @@ mod tests {
                 "order_detail",
                 include_str!("fixtures/ap/order_detail.expected.json"),
             ),
+            (
+                "risk_assessment",
+                include_str!("fixtures/ap/risk_assessment.expected.json"),
+            ),
         ] {
             let value: serde_json::Value =
                 serde_json::from_str(text).expect("AP golden is valid JSON");
@@ -8111,12 +8882,12 @@ mod quote_cmd_tests {
         let resources = super::output_schema_resources();
         let depth_resource = resources
             .iter()
-            .find(|resource| resource.raw.uri == "lb://tools/depth/output-schema")
+            .find(|resource| resource.uri == "lb://tools/depth/output-schema")
             .expect("depth output schema resource must be listed");
 
-        assert_eq!(depth_resource.raw.name, "depth.output_schema");
+        assert_eq!(depth_resource.name, "depth.output_schema");
         assert_eq!(
-            depth_resource.raw.mime_type.as_deref(),
+            depth_resource.mime_type.as_deref(),
             Some("application/schema+json")
         );
 
@@ -8887,7 +9658,7 @@ mod tool_error_tests {
         // Logs through `tracing`; serialize with the log-capturing tests so this
         // callsite's registration cannot race their interest-cache rebuild.
         let _lock = crate::test_support::LOG_CAPTURE_LOCK.blocking_lock();
-        let raw = CallToolResult::error(vec![rmcp::model::Content::text(
+        let raw = CallToolResult::error(vec![rmcp::model::ContentBlock::text(
             "failed to deserialize parameters: missing field `symbol`",
         )]);
         let wrapped = super::wrap_argument_error("candlesticks", raw);
@@ -8907,7 +9678,8 @@ mod tool_error_tests {
         assert!(!hint.contains("_jq"), "{hint}");
 
         // Other error results pass through untouched.
-        let other = CallToolResult::error(vec![rmcp::model::Content::text("{\"error_code\":1}")]);
+        let other =
+            CallToolResult::error(vec![rmcp::model::ContentBlock::text("{\"error_code\":1}")]);
         assert_eq!(
             super::wrap_argument_error("candlesticks", other.clone()),
             other
@@ -9331,6 +10103,29 @@ mod tool_error_tests {
         assert_ne!(call_id_of(failed), call_id_of(rejected));
     }
 
+    /// An index the endpoint has no data for is not an argument error: the
+    /// envelope says so and tells the model not to retry other spellings.
+    #[test]
+    fn index_unsupported_is_terminal_with_a_hint() {
+        let err = McpError::internal_error(
+            "openapi error: code=400 message=invalid counter id: IX/HK/HSI".to_string(),
+            Some(serde_json::json!({ "openapi_error_code": 400 })),
+        );
+        assert_eq!(super::recoverable_of(&err), "none", "not fix_params");
+        let hint = super::error_hint(&err).expect("an index hint");
+        assert!(hint.contains("not available for an index"), "{hint}");
+        // A stock's invalid counter id stays an argument error.
+        let stock = McpError::internal_error(
+            "openapi error: code=400 message=invalid counter id: ST/HK/99999".to_string(),
+            Some(serde_json::json!({ "openapi_error_code": 400 })),
+        );
+        assert_eq!(
+            super::recoverable_of(&stock),
+            "fix_params",
+            "stock stays fix_params"
+        );
+    }
+
     #[test]
     fn recoverable_of_classifies_each_action_class() {
         use super::recoverable_of;
@@ -9536,5 +10331,112 @@ mod jq_catalog_tests {
             assert_eq!(lookup.input_schema, tool.input_schema);
             assert!(lookup.output_schema.is_none());
         }
+    }
+}
+
+#[cfg(test)]
+mod finish_result_tests {
+    use rmcp::model::{CallToolResult, ContentBlock};
+    use serde_json::json;
+
+    fn oversized() -> CallToolResult {
+        let rows: Vec<_> = (0..3000)
+            .map(|i| json!({"id": i, "name": "x".repeat(20)}))
+            .collect();
+        CallToolResult::success(vec![ContentBlock::text(json!({"list": rows}).to_string())])
+    }
+
+    fn note(result: &CallToolResult) -> &str {
+        result.content[0]
+            .as_text()
+            .map(|text| text.text.as_str())
+            .unwrap_or_default()
+    }
+
+    /// A trimmed write result must not suggest calling the tool again (with
+    /// `_jq`) to get the rest: the write already ran.
+    #[test]
+    fn a_trimmed_write_result_does_not_suggest_calling_again() {
+        let result = super::finish_result("submit_order", oversized());
+        assert!(note(&result).starts_with("[TRUNCATED"), "{}", note(&result));
+        assert!(
+            note(&result).contains("has already run"),
+            "{}",
+            note(&result)
+        );
+        assert!(!note(&result).contains("_jq `"), "{}", note(&result));
+    }
+
+    /// A read-only result keeps its `_jq` slice suggestion.
+    #[test]
+    fn a_trimmed_read_result_suggests_a_jq_slice() {
+        let result = super::finish_result("quote", oversized());
+        assert!(note(&result).contains("_jq `.list["), "{}", note(&result));
+    }
+}
+
+#[cfg(test)]
+mod tool_data_tests {
+    //! The tool counts and lists published outside the code (README,
+    //! `server.json`, `data/scopes.json`) drifted for several releases.
+    //! These fail as soon as a tool is added without updating them.
+
+    fn tool_names() -> Vec<String> {
+        super::all_tools_full_cached()
+            .iter()
+            .map(|t| t.name.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn scopes_json_lists_every_tool() {
+        let scopes: serde_json::Value =
+            serde_json::from_str(include_str!("../../data/scopes.json"))
+                .expect("data/scopes.json must be valid JSON");
+        let listed: Vec<&str> = scopes["scopes"]
+            .as_array()
+            .expect("scopes array")
+            .iter()
+            .flat_map(|s| s["tools"].as_array().into_iter().flatten())
+            .filter_map(|t| t.as_str())
+            .collect();
+        // `authenticate` only exists on the unauthenticated `/agent` endpoint
+        // and needs no scope.
+        let missing: Vec<String> = tool_names()
+            .into_iter()
+            .filter(|t| t != "authenticate" && !listed.contains(&t.as_str()))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "add these tools to data/scopes.json: {missing:?}"
+        );
+    }
+
+    #[test]
+    fn published_tool_counts_match_the_code() {
+        let count = tool_names().len();
+        let readme = include_str!("../../README.md");
+        assert!(
+            readme.contains(&format!("**{count} tools**")),
+            "README must say **{count} tools**"
+        );
+        let server: serde_json::Value = serde_json::from_str(include_str!("../../server.json"))
+            .expect("server.json must be valid JSON");
+        let meta = server
+            .pointer("/_meta")
+            .and_then(|m| m.as_object())
+            .and_then(|m| m.values().find(|v| v.get("toolCount").is_some()))
+            .expect("server.json must carry toolCount");
+        assert_eq!(meta["toolCount"], count, "server.json toolCount");
+        let by_category: u64 = meta["toolCategories"]
+            .as_object()
+            .expect("toolCategories")
+            .values()
+            .filter_map(|v| v.as_u64())
+            .sum();
+        assert_eq!(
+            by_category, count as u64,
+            "server.json toolCategories must add up to toolCount"
+        );
     }
 }

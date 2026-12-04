@@ -1,14 +1,14 @@
 [package]
 name = "longbridge-mcp"
-version = "0.16.1"
+version = "0.18.2"
 edition = "2024"
 
 [dependencies]
-# TODO: swap back to the released version once estimate_multileg ships in a crates.io release.
-longbridge = { git = "https://github.com/longbridge/openapi.git", rev = "c4e91b1b15f5c1bee5240575cca94f1786efa8fd" }
-longbridge-proto = { git = "https://github.com/longbridge/openapi.git", rev = "c4e91b1b15f5c1bee5240575cca94f1786efa8fd" }
+longbridge = "5.5"
+longbridge-proto = "5.5"
 rust_decimal = "1"
-rmcp = { version = "1.4", features = [
+rmcp = { version = "3.11", features = [
+    "skills-fs",
     "server",
     "transport-streamable-http-server",
     "transport-io",
@@ -21,6 +21,8 @@ tokio = { version = "1", features = [
     "sync",
     "time",
     "signal",
+    "process",
+    "io-util",
 ] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -37,9 +39,10 @@ time = { version = "0.3", features = [
 ] }
 # Already in the tree via the longbridge SDK; used for US-market-local dates.
 time-tz = "2.0.0"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "http2", "charset"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots", "rustls-tls-native-roots", "http2", "charset"] }
 tower = "0.5"
 tower-http = { version = "0.6", features = ["cors"] }
+http-body-util = "0.1"
 prometheus = "0.13"
 thiserror = "2"
 base64 = "0.22"
@@ -55,3 +58,8 @@ futures-util = "0.3"
 jaq-core = "3.1"
 jaq-std = "3.0"
 jaq-json = { version = "2.0", features = ["serde"] }
+
+# Resource limits for the `_jq` sandbox worker process (safe wrapper, so the
+# crate keeps `#![forbid(unsafe_code)]`).
+[target.'cfg(unix)'.dependencies]
+rlimit = "0.11"

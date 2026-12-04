@@ -1,6 +1,6 @@
 {
   "$schema": "../tools.schema.json",
-  "server_instructions": "长桥 OpenAPI MCP —— 市场数据、交易与分析。委托写操作（submit_order、cancel_order、replace_order、grid_*、fund_submit_order、fund_cancel_order）均为两步：先不带 execute 调用一次以获取 confirmation_code，向用户展示预览，待用户确认后再以 execute=该确认码 再次调用。调用失败时，工具会返回带 `error_code` 和 `recoverable` 字段的 JSON 信封：`reauth`（重新鉴权后重试）、`backoff`（等待后重试）、`fix_params`（修正参数后重试）、`none`（不要重试，告知用户）。\n\n所有工具都接受可选参数 `_jq`：一个使用 jq CLI 语法、作用于响应的过滤表达式；单个输出原样返回，多个输出以 JSON 数组返回。各工具的响应结构不同（有的是顶层数组，有的是对象；大多数没有 `data` 包装层），大多数工具描述中都写明了返回内容。若不确定，可先用 keys（对象）或 .[0] | keys（数组）低成本探查结构，而不是获取完整响应。省略该参数则返回完整 JSON 响应。",
+  "server_instructions": "长桥 OpenAPI MCP —— 市场数据、交易与分析。凡是带 `execute` 参数的工具都需两步确认：先不带 `execute` 调用，拿到预览和 `confirmation_code`，向用户展示预览，待用户确认后再以 `execute` 设为该确认码再次调用。若客户端改为直接向用户弹出确认表单，则 `execute` 会被忽略。调用失败时，工具会返回带 `error_code` 和 `recoverable` 字段的 JSON 信封：`reauth`（重新鉴权后重试）、`backoff`（等待后重试）、`fix_params`（修正参数后重试）或 `none`（不要重试，告知用户）。\n\n所有工具都接受可选参数 `_jq`：一个使用 jq CLI 语法、作用于响应的过滤表达式；单个输出原样返回，多个输出以 JSON 数组返回。各工具的响应结构不同（有的是顶层数组，有的是对象；大多数没有 `data` 包装层），大多数工具描述中都写明了返回内容。若不确定，可先用 keys（对象）或 .[0] | keys（数组）低成本探查结构，而不是获取完整响应。省略该参数则返回完整 JSON 响应。",
   "tools": {
     "create_watchlist_group": {
       "title": "新建自选分组",
@@ -44,7 +44,7 @@
     },
     "account_balance": {
       "title": "账户余额",
-      "description": "查询账户现金余额与资产概览，返回顶层数组 {currency, total_cash, net_assets, buy_power, max_finance_amount, remaining_finance_amount, risk_level, margin_call, init_margin, maintenance_margin, cash_infos[]{currency, available_cash, withdraw_cash, frozen_cash, settling_cash}}。美股账户返回同样的数组，只有账户币种一条：含 currency、total_cash、net_assets、buy_power、maintenance_margin 与 cash_infos[]（以 settled_cash 代替 settling_cash）；无 max_finance_amount、remaining_finance_amount、risk_level、margin_call、init_margin；美股购买力与保证金明细在 us{buy_limit_info, margin_status, cash_list[]} 下",
+      "description": "查询账户现金余额与资产概览，返回顶层数组 {currency, total_cash, net_assets, buy_power, max_finance_amount, remaining_finance_amount, risk_level, margin_call, init_margin, maintenance_margin, cash_infos[]{currency, available_cash, withdraw_cash, frozen_cash, settling_cash}}。美股账户返回同样的数组，只有账户币种一条：含 currency、total_cash、net_assets、buy_power、maintenance_margin 与 cash_infos[]（以 settled_cash 代替 settling_cash）；无 max_finance_amount、remaining_finance_amount、risk_level、margin_call、init_margin；美股购买力与保证金明细在 us{buy_limit_info, margin_status, cash_list[]} 下。另返回 frozen_transaction_fees[]{currency, frozen_transaction_fee}（冻结现金中按币种冻结的交易费用）。",
       "properties": {
         "currency": "按币种代码筛选（如 `\"USD\"`、`\"HKD\"`），省略则返回所有币种"
       }
@@ -67,6 +67,10 @@
       "properties": {
         "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
       }
+    },
+    "risk_assessment": {
+      "title": "风险评估",
+      "description": "查询当前登录会员的风险评估（适当性）档案：最近一次风险测评问卷的结果及相关投资者资质。无参数。返回 {risk, pi, approvals, re_authentication, pi_end_at, deadlines, risk_assessment_at, score, strategy_risk_levels[]}：risk 为最近一次问卷的风险等级（如 \"A5\"），score 为问卷得分，risk_assessment_at 为测评日期（yyyy-mm-dd）；pi 为专业投资者（PI）状态码，pi_end_at 为其截止时间（按服务端原样返回，未设置时为 0）；approvals 为各资质项的状态（如 car、cka、risk_audit -> \"pass\"；is_corporate_client -> \"false\"）；deadlines 为各项的截止期限（按服务端原样返回）；re_authentication 为重新认证标记（未设置时为空）；strategy_risk_levels 为会员的策略风险等级。请按原样呈现这些值。服务端未定义上述任何一套取值口径，因此不要推断等级高低，也不要用 risk、pi、approvals 或 strategy_risk_levels 判断产品适当性或购买资格；approvals 的值是字符串（如 \"pass\"、\"false\"）而非布尔值，pi_end_at 与 deadlines 为服务端原样返回且单位未定义"
     },
     "profit_analysis": {
       "title": "盈亏分析",
@@ -111,7 +115,7 @@
     },
     "stock_positions": {
       "title": "股票持仓",
-      "description": "查询所有渠道下的当前股票持仓，返回 list[].stock_info[]{symbol, symbol_name, quantity, available_quantity, currency, cost_price, market}。美股账户返回同样的 list[].stock_info[]（无 available_quantity，另含 last_done、market_price、prev_close、today_pl、position_side）；现金、期权、加密货币（symbol 如 BTCUSD.BKKT）及购买力在 us{cash_list, option_list, crypto_list, cash_buy_power, …} 下"
+      "description": "查询所有渠道下的当前股票持仓，返回 list[].stock_info[]{symbol, symbol_name, quantity, available_quantity, init_quantity, currency, cost_price, market}。quantity 为当前持仓，available_quantity 为当前可卖数量，quantity − available_quantity 即冻结或在途数量（如挂单中的卖单）；init_quantity 为当日开盘时持仓。不含市值：用 quantity 乘以 quote 的 last_done。美股账户返回同样的 list[].stock_info[]（无 available_quantity，另含 last_done、market_price、prev_close、today_pl、position_side）；现金、期权、加密货币（symbol 如 BTCUSD.BKKT）及购买力在 us{cash_list, option_list, crypto_list, cash_buy_power, …} 下"
     },
     "dca_history": {
       "title": "定投执行历史",
@@ -211,7 +215,7 @@
     },
     "cancel_order": {
       "title": "撤销委托",
-      "description": "按 order_id 撤销未成交的委托，成功返回 \"order cancelled\"；已成交或已撤销则报错。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显委托内容，不会发往交易所。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认这笔委托之后，才可再次调用并把该确认码传入 execute。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码，也不可在用户首次提出请求的同一轮就回填。试运行还会回显本次要撤销的委托，便于用户核对是否为目标订单。设为 is_attached=true 可按附加单自身的 order_id 单独撤销某个止盈/止损附加单；撤销母单则会连同其附加单一并撤销",
+      "description": "按 order_id 撤销未成交的委托，成功返回 \"order cancelled\"；已成交或已撤销则报错。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显委托内容，不会发往交易所。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认这笔委托之后，才可再次调用并把该确认码传入 execute。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码，也不可在用户首次提出请求的同一轮就回填。试运行还会回显本次要撤销的委托，便于用户核对是否为目标订单。设为 is_attached=true 可按附加单自身的 order_id 单独撤销某个止盈/止损附加单；撤销母单则会连同其附加单一并撤销。客户端支持直接询问用户时，会改为向用户弹出确认表单，此时 execute 会被忽略",
       "properties": {
         "order_id": "委托单号",
         "is_attached": "设为 true 表示按止盈/止损附加单自身的 order_id 撤销该附加单，母单保持不变；省略或传 false 表示撤销母单（其附加单会一并撤销）",
@@ -220,52 +224,57 @@
     },
     "dca_create": {
       "title": "创建定投计划",
-      "description": "创建定投（DCA）计划。frequency: Daily/Weekly/Monthly；周频对应 day_of_week（Mon–Fri），月频对应 day_of_month（1-28）",
+      "description": "创建定投（DCA）计划。frequency: Daily/Weekly/Monthly；周频对应 day_of_week（Mon–Fri），月频对应 day_of_month（1-28）。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显请求内容，不会真正执行。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认之后，才可再次调用并把该确认码传入 execute。确认码由请求本身推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码。客户端支持直接询问用户时，会改为向用户弹出确认表单，此时 execute 会被忽略",
       "properties": {
         "symbol": "证券代码，例如 `\"AAPL.US\"`",
         "amount": "每期投入金额，例如 `\"100\"`",
         "frequency": "定投频率：`Daily`（每日）、`Weekly`（每周）、`Monthly`（每月）",
         "day_of_week": "周频时指定的周几：`Mon`、`Tue`、`Wed`、`Thu`、`Fri`",
         "day_of_month": "月频时指定的日期（1-28）",
-        "allow_margin": "是否允许使用融资（默认 `false`）"
+        "allow_margin": "是否允许使用融资（默认 `false`）",
+        "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会真正执行。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由请求本身推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"
       }
     },
     "dca_pause": {
       "title": "暂停定投计划",
-      "description": "按 plan_id 暂停定投计划，计划停止执行直至恢复。返回上游 API 响应。使用 dca_resume 恢复",
+      "description": "按 plan_id 暂停定投计划，计划停止执行直至恢复。返回上游 API 响应。使用 dca_resume 恢复。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显请求内容，不会真正执行。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认之后，才可再次调用并把该确认码传入 execute。确认码由请求本身推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码。客户端支持直接询问用户时，会改为向用户弹出确认表单，此时 execute 会被忽略",
       "properties": {
-        "plan_id": "定投计划 ID"
+        "plan_id": "定投计划 ID",
+        "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会真正执行。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由请求本身推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"
       }
     },
     "dca_resume": {
       "title": "恢复定投计划",
-      "description": "按 plan_id 恢复已暂停的定投计划，按原有周期继续自动执行",
+      "description": "按 plan_id 恢复已暂停的定投计划，按原有周期继续自动执行。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显请求内容，不会真正执行。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认之后，才可再次调用并把该确认码传入 execute。确认码由请求本身推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码。客户端支持直接询问用户时，会改为向用户弹出确认表单，此时 execute 会被忽略",
       "properties": {
-        "plan_id": "定投计划 ID"
+        "plan_id": "定投计划 ID",
+        "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会真正执行。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由请求本身推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"
       }
     },
     "dca_stop": {
       "title": "终止定投计划",
-      "description": "按 plan_id 永久终止定投计划，操作不可撤销。如需临时暂停请使用 dca_pause",
+      "description": "按 plan_id 永久终止定投计划，操作不可撤销。如需临时暂停请使用 dca_pause。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显请求内容，不会真正执行。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认之后，才可再次调用并把该确认码传入 execute。确认码由请求本身推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码。客户端支持直接询问用户时，会改为向用户弹出确认表单，此时 execute 会被忽略",
       "properties": {
-        "plan_id": "定投计划 ID"
+        "plan_id": "定投计划 ID",
+        "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会真正执行。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由请求本身推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"
       }
     },
     "dca_update": {
       "title": "更新定投计划",
-      "description": "按 plan_id 更新定投计划，可修改 amount、frequency（Daily/Weekly/Monthly）、day_of_week（Mon-Fri）或 day_of_month（1-28）",
+      "description": "按 plan_id 更新定投计划，可修改 amount、frequency（Daily/Weekly/Monthly）、day_of_week（Mon-Fri）或 day_of_month（1-28）。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显请求内容，不会真正执行。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认之后，才可再次调用并把该确认码传入 execute。确认码由请求本身推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码。客户端支持直接询问用户时，会改为向用户弹出确认表单，此时 execute 会被忽略",
       "properties": {
         "plan_id": "待更新的定投计划 ID",
         "amount": "新的每期投入金额",
         "frequency": "新的定投频率：`Daily`、`Weekly`、`Monthly`",
         "day_of_week": "周频时指定的周几：`Mon`、`Tue`、`Wed`、`Thu`、`Fri`",
         "day_of_month": "月频时指定的日期（1-28）",
-        "allow_margin": "是否允许使用融资"
+        "allow_margin": "是否允许使用融资",
+        "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会真正执行。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由请求本身推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"
       }
     },
     "replace_order": {
       "title": "修改委托",
-      "description": "修改未成交委托的数量、价格、触发价或追踪止损参数，成功返回 \"order replaced\"。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显委托内容，不会发往交易所。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认这笔委托之后，才可再次调用并把该确认码传入 execute。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码，也不可在用户首次提出请求的同一轮就回填。试运行会同时回显当前委托与本次拟修改的内容。止盈/止损附加单也在此修改：attached_order_type 配合新的 attached_profit_taker_price / attached_stop_loss_price 可新增或改价，attached_profit_taker_id / attached_stop_loss_id 用于指定要修改的现有附加单，attached_cancel_all=true 则撤销全部附加单而保留母单",
+      "description": "修改未成交委托的数量、价格、触发价或追踪止损参数，成功返回 \"order replaced\"。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显委托内容，不会发往交易所。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认这笔委托之后，才可再次调用并把该确认码传入 execute。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码，也不可在用户首次提出请求的同一轮就回填。试运行会同时回显当前委托与本次拟修改的内容。止盈/止损附加单也在此修改：attached_order_type 配合新的 attached_profit_taker_price / attached_stop_loss_price 可新增或改价，attached_profit_taker_id / attached_stop_loss_id 用于指定要修改的现有附加单，attached_cancel_all=true 则撤销全部附加单而保留母单。客户端支持直接询问用户时，会改为向用户弹出确认表单，此时 execute 会被忽略",
       "properties": {
         "order_id": "委托单号",
         "quantity": "新的委托数量",
@@ -294,7 +303,7 @@
     },
     "submit_order": {
       "title": "提交委托",
-      "description": "提交买卖委托。order_type：LO（限价）/ ELO（港股增强限价）/ MO（市价）/ AO（港股竞价）/ ALO（港股竞价限价）/ ODD（港股碎股）/ LIT（触价限价）/ MIT（触价市价）/ TSLPAMT（按金额追踪止损）/ TSLPPCT（按百分比追踪止损）/ SLO（港股特别限价）；side：Buy/Sell；time_in_force：Day/GTC/GTD。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显委托内容，不会发往交易所。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认这笔委托之后，才可再次调用并把该确认码传入 execute。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码，也不可在用户首次提出请求的同一轮就回填。该委托会动用真实资金——试运行是用户发现代码、方向、数量或价格错误的唯一机会。如需附加止盈/止损单：设置 attached_order_type（PROFIT_TAKER / STOP_LOSS / BRACKET）并填写 attached_profit_taker_price 和/或 attached_stop_loss_price；附加单会在试运行预览中回显，并计入确认码",
+      "description": "提交买卖委托。order_type：LO（限价）/ ELO（港股增强限价）/ MO（市价）/ AO（港股竞价）/ ALO（港股竞价限价）/ ODD（港股碎股）/ LIT（触价限价）/ MIT（触价市价）/ TSLPAMT（按金额追踪止损）/ TSLPPCT（按百分比追踪止损）/ SLO（港股特别限价）；side：Buy/Sell；time_in_force：Day/GTC/GTD。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显委托内容，不会发往交易所。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认这笔委托之后，才可再次调用并把该确认码传入 execute。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码，也不可在用户首次提出请求的同一轮就回填。该委托会动用真实资金——试运行是用户发现代码、方向、数量或价格错误的唯一机会。如需附加止盈/止损单：设置 attached_order_type（PROFIT_TAKER / STOP_LOSS / BRACKET）并填写 attached_profit_taker_price 和/或 attached_stop_loss_price；附加单会在试运行预览中回显，并计入确认码。客户端支持直接询问用户时，会改为向用户弹出确认表单，此时 execute 会被忽略",
       "properties": {
         "symbol": "证券代码",
         "order_type": "委托类型（港股全部支持；美股仅支持 `LO` / `MO` / `LIT` / `MIT` / `TSLPAMT` / `TSLPPCT`）：<br>- `LO`（限价单）：需 `submitted_price`<br>- `ELO`（增强限价单，港股）：需 `submitted_price`<br>- `MO`（市价单）：无需价格<br>- `AO`（竞价单，港股）：以竞价价成交，无需价格<br>- `ALO`（竞价限价单，港股）：需 `submitted_price`<br>- `ODD`（碎股单，港股）：需 `submitted_price`，用于非标准手数<br>- `LIT`（触价限价）：需 `submitted_price` 与 `trigger_price`，行情触及触发价时激活<br>- `MIT`（触价市价）：仅需 `trigger_price`，触及后按市价成交<br>- `TSLPAMT`（按金额跟踪止损限价）：需 `trailing_amount` 与 `limit_offset`<br>- `TSLPPCT`（按百分比跟踪止损限价）：需 `trailing_percent`（0-1）与 `limit_offset`<br>- `SLO`（特别限价单，港股）：需 `submitted_price`，提交后不可改单",
@@ -324,7 +333,7 @@
     },
     "submit_multileg_order": {
       "title": "提交组合期权委托",
-      "description": "提交多腿期权组合委托，各腿作为一个策略单一起成交或挂单。strategy：CoveredCall（备兑看涨）/ CoveredPut（备兑看跌）/ VerticalCallSpread（垂直看涨价差）/ VerticalPutSpread（垂直看跌价差）/ Collar（领口）/ Straddle（跨式）/ Strangle（宽跨式）/ CalendarCallSpread（认购日历价差）/ CalendarPutSpread（认沽日历价差）；side：Buy/Sell（整个策略的方向）；order_type：LO（需 submitted_price，为组合净价）或 MO；legs[]：{symbol, ratio_quantity}，按策略顺序排列，仅接受期权代码；ratio_quantity 恒为正数——每条腿的买卖方向由 strategy 与 side 共同决定",
+      "description": "提交多腿期权组合委托，各腿作为一个策略单一起成交或挂单。strategy：CoveredCall（备兑看涨）/ CoveredPut（备兑看跌）/ VerticalCallSpread（垂直看涨价差）/ VerticalPutSpread（垂直看跌价差）/ Collar（领口）/ Straddle（跨式）/ Strangle（宽跨式）/ CalendarCallSpread（认购日历价差）/ CalendarPutSpread（认沽日历价差）；side：Buy/Sell（整个策略的方向）；order_type：LO（需 submitted_price，为组合净价）或 MO；legs[]：{symbol, ratio_quantity}，按策略顺序排列，仅接受期权代码；ratio_quantity 恒为正数——每条腿的买卖方向由 strategy 与 side 共同决定。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显请求内容，不会真正执行。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认之后，才可再次调用并把该确认码传入 execute。确认码由请求本身推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码。客户端支持直接询问用户时，会改为向用户弹出确认表单，此时 execute 会被忽略",
       "properties": {
         "strategy": "组合策略，决定所需腿数与每条腿的方向：`CoveredCall`（备兑看涨）/ `CoveredPut`（备兑看跌）/ `VerticalCallSpread`（垂直看涨价差）/ `VerticalPutSpread`（垂直看跌价差）/ `Collar`（领口）/ `Straddle`（跨式）/ `Strangle`（宽跨式）/ `CalendarCallSpread`（认购日历价差）/ `CalendarPutSpread`（认沽日历价差）。两种日历价差为相同行权价、不同到期日",
         "side": "买卖方向：`Buy`（买入）或 `Sell`（卖出），指整个策略的方向",
@@ -333,7 +342,8 @@
         "legs": "组合的各条腿，按策略顺序排列，仅接受期权代码",
         "submitted_price": "整个组合的净限价，`LO` 必填",
         "remark": "委托备注（最多 255 字符）",
-        "client_request_id": "幂等键，每笔委托唯一。含义同 submit_order 的同名字段"
+        "client_request_id": "幂等键，每笔委托唯一。含义同 submit_order 的同名字段",
+        "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会真正执行。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由请求本身推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"
       }
     },
     "ah_premium": {
@@ -354,33 +364,37 @@
     },
     "alert_add": {
       "title": "新增价格预警",
-      "description": "新增价格预警，返回已创建的预警对象。condition：price_rise/price_fall（绝对价格）或 percent_rise/percent_fall（涨跌幅）；frequency：once/daily/every",
+      "description": "新增价格预警，返回已创建的预警对象。condition：price_rise/price_fall（绝对价格）或 percent_rise/percent_fall（涨跌幅）；frequency：once/daily/every。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显请求内容，不会真正执行。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认之后，才可再次调用并把该确认码传入 execute。确认码由请求本身推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码。客户端支持直接询问用户时，会改为向用户弹出确认表单，此时 execute 会被忽略",
       "properties": {
         "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错",
         "condition": "预警条件：`price_rise`、`price_fall`、`percent_rise`、`percent_fall`",
         "price": "阈值价格或百分比数值",
-        "frequency": "预警频率：`once`（触发一次后停用）、`daily`（每日一次）、`every`（每次满足条件都触发）"
+        "frequency": "预警频率：`once`（触发一次后停用）、`daily`（每日一次）、`every`（每次满足条件都触发）",
+        "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会真正执行。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由请求本身推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"
       }
     },
     "alert_delete": {
       "title": "删除价格预警",
-      "description": "按 alert_id（来自 alert_list 的数字字符串）删除价格预警",
+      "description": "按 alert_id（来自 alert_list 的数字字符串）删除价格预警。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显请求内容，不会真正执行。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认之后，才可再次调用并把该确认码传入 execute。确认码由请求本身推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码。客户端支持直接询问用户时，会改为向用户弹出确认表单，此时 execute 会被忽略",
       "properties": {
-        "alert_id": "预警指标 id"
+        "alert_id": "预警指标 id",
+        "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会真正执行。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由请求本身推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"
       }
     },
     "alert_disable": {
       "title": "停用价格预警",
-      "description": "按 alert_id 停用价格预警，返回 {alert_id, enabled: false}",
+      "description": "按 alert_id 停用价格预警，返回 {alert_id, enabled: false}。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显请求内容，不会真正执行。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认之后，才可再次调用并把该确认码传入 execute。确认码由请求本身推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码。客户端支持直接询问用户时，会改为向用户弹出确认表单，此时 execute 会被忽略",
       "properties": {
-        "alert_id": "预警指标 id"
+        "alert_id": "预警指标 id",
+        "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会真正执行。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由请求本身推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"
       }
     },
     "alert_enable": {
       "title": "启用价格预警",
-      "description": "按 alert_id 启用价格预警，返回 {alert_id, enabled: true}",
+      "description": "按 alert_id 启用价格预警，返回 {alert_id, enabled: true}。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显请求内容，不会真正执行。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认之后，才可再次调用并把该确认码传入 execute。确认码由请求本身推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码。客户端支持直接询问用户时，会改为向用户弹出确认表单，此时 execute 会被忽略",
       "properties": {
-        "alert_id": "预警指标 id"
+        "alert_id": "预警指标 id",
+        "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会真正执行。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由请求本身推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"
       }
     },
     "alert_list": {
@@ -429,7 +443,7 @@
     },
     "calc_indexes": {
       "title": "指标计算",
-      "description": "批量计算证券的行情/财务指标（PE、PB、股息率、最新价、换手率等），传入 symbols 和 indexes 列表，返回各标的的指标值。当请求希腊字母指标（Delta、Gamma、Theta、Vega、Rho）时，返回值已归一化：theta 为每日值（一天的时间损耗），vega 为隐含波动率每变动 1% 的价格变化，rho 为无风险利率每变动 1% 的价格变化。",
+      "description": "批量计算证券的行情/财务指标（PE、PB、股息率、最新价、换手率等），传入 symbols 和 indexes 列表，返回各标的的指标值，每个标的一行，只含所请求的指标；该标的没有值的指标返回 null（000300.SH、HSI.HK 等市场指数没有 PeTtmRatio/PbRatio/DividendRatioTtm，可改查其成分股）。当请求希腊字母指标（Delta、Gamma、Theta、Vega、Rho）时，返回值已归一化：theta 为每日值（一天的时间损耗），vega 为隐含波动率每变动 1% 的价格变化，rho 为无风险利率每变动 1% 的价格变化。",
       "properties": {
         "symbols": "证券代码，例如 `[\"700.HK\", \"AAPL.US\"]`",
         "indexes": "待计算指标：`LastDone`、`ChangeValue`、`ChangeRate`、`Volume`、`Turnover`、`YtdChangeRate`、`TurnoverRate`、`TotalMarketValue`、`CapitalFlow`、`Amplitude`、`VolumeRatio`、`PeTtmRatio`、`PbRatio`、`DividendRatioTtm`、`FiveDayChangeRate`、`TenDayChangeRate`、`HalfYearChangeRate`、`FiveMinutesChangeRate`、`ExpiryDate`、`StrikePrice`、`UpperStrikePrice`、`LowerStrikePrice`、`OutstandingQty`、`OutstandingRatio`、`Premium`、`ItmOtm`、`ImpliedVolatility`、`WarrantDelta`、`CallPrice`、`ToCallPrice`、`EffectiveLeverage`、`LeverageRatio`、`ConversionRatio`、`BalancePoint`、`OpenInterest`、`Delta`、`Gamma`、`Theta`、`Vega`、`Rho`"
@@ -437,7 +451,7 @@
     },
     "candlesticks": {
       "title": "K 线数据",
-      "description": "获取 K 线数据（OHLCV）。period：1m/5m/15m/30m/60m/day/week/month/year；trade_sessions：intraday（默认，仅正常时段）或 all（含盘前盘后）。若账号权限上限低于请求的 count，会返回权限允许范围内尽量多的数据而不报错——如果需要精确数量，请检查返回数组的长度。时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
+      "description": "获取 K 线数据（OHLCV）。period：1m/5m/15m/30m/60m/day/week/month/year；trade_sessions：intraday（默认，仅正常时段）或 all（含盘前盘后）。若账号权限上限低于请求的 count，会返回权限允许范围内尽量多的数据而不报错——如果需要精确数量，请检查返回数组的长度。时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。每根 K 线还带 adjust：`none`（未复权）或 `forward`（按拆股、派息前复权），与 forward_adjust 一致。",
       "properties": {
         "symbol": "证券代码",
         "period": "K 线周期：`1m`、`5m`、`15m`、`30m`、`60m`、`day`、`week`、`month`、`year`",
@@ -555,21 +569,21 @@
     },
     "finance_calendar": {
       "title": "财经日历",
-      "description": "按类别获取财经日历：report（财报）/ dividend（派息）/ split（拆股）/ ipo / macrodata（CPI、非农、利率）/ closed（休市日）。start、end（YYYY-MM-DD）均可选，默认为今天起 7 天。只关心某个市场时请务必传 market（如 US）：不过滤市场的一周全市场财报数据达数百 KB，会被截断。返回 {list: [{date, infos: [{symbol, counter_name, market, content, type, date, datetime, date_type, data_kv: [{type, value, value_raw}], star（macrodata）, currency, …}]}]}，每天一条财报、宏观数据和休市日的 datetime 为所属市场当地时间（带时区偏移）；分红、拆股和 IPO 条目仍为 UTC 日期。",
+      "description": "按类别获取财经日历：report（财报）/ dividend（派息）/ split（拆股）/ ipo / macrodata（CPI、非农、利率）/ closed（休市日）。start、end（YYYY-MM-DD）均可选，默认为今天起 7 天；单次最多查询 31 天（超出时只返回前 31 天并带 partial: true），更长的范围请分段查询。只关心某个市场时请务必传 market（如 US）：不过滤市场的一周全市场财报数据达数百 KB，会被截断。返回 {list: [{date, infos: [{symbol, counter_name, market, content, type, date, datetime, date_type, data_kv: [{type, value, value_raw}], star（macrodata）, currency, …}]}]}，每天一条财报、宏观数据和休市日的 datetime 为所属市场当地时间（带时区偏移）；分红、拆股和 IPO 条目仍为 UTC 日期。",
       "properties": {
         "market": "可选的市场过滤：HK、US、CN、SG、JP、UK、DE、AU，省略则包含所有市场",
         "start": "起始日期（`yyyy-mm-dd`，含当日），可选，默认为今天（UTC）",
-        "end": "结束日期（`yyyy-mm-dd`，含当日），可选，默认为 `start` 之后 7 天",
+        "end": "结束日期（`yyyy-mm-dd`，含当日），可选，默认为 `start` 之后 7 天。单次最多查询 31 天",
         "category": "事件类别：`report`（财报，含财务报表）/ `dividend`（派息公告）/ `split`（拆股与反向拆股/合股）/ `ipo`（即将上市的 IPO）/ `macrodata`（宏观经济数据发布，如 CPI、非农、利率决议等）/ `closed`（市场休市日）"
       }
     },
     "financial_report": {
       "title": "财务报表",
-      "description": "获取财务报告（利润表、资产负债表、现金流量表）。kind：IS/BS/CF/ALL；report_type：af（年报）、saf（半年报）、q1/q2/q3、qf（季报全量）。每个科目默认返回最近 8 期，更多用 periods 指定。返回 {report, list: {i_s|b_s|c_f: {indicators: [{title, currency, has_yoy, accounts: [{name, field, percent, tip, industry_ranking, values: [{year, period, fp_end, value, yoy, ratio}]}]}]}}}。美股账户在不传 kind 的情况下查询 `.US` 标的会路由到美股专属概览接口（is_list/bs_list/cf_list）；显式传入 kind 时始终走通用接口",
+      "description": "获取财务报告（利润表、资产负债表、现金流量表）。kind：IS/BS/CF/ALL；report_type：af（年报）、saf（半年报）、q1/q2/q3、qf（季报全量）。季度数据（q1/q2/q3、qf）均为单季值，不是年初至今累计；saf 为半年，af 为全年；不提供 TTM。每个科目默认返回最近 8 期，更多用 periods 指定。返回 {report, list: {i_s|b_s|c_f: {indicators: [{title, currency, has_yoy, accounts: [{name, field, percent, tip, industry_ranking, values: [{year, period, fp_end, value, yoy, ratio}]}]}]}}}。美股账户在不传 kind 的情况下查询 `.US` 标的会路由到美股专属概览接口（is_list/bs_list/cf_list）；显式传入 kind 时始终走通用接口",
       "properties": {
         "symbol": "证券代码，例如 `\"AAPL.US\"`",
-        "kind": "报表种类：`IS`（利润表）、`BS`（资产负债表）、`CF`（现金流量表）、`ALL`（默认全部）",
-        "report_type": "报告期：`af`（年度）、`saf`（半年度）、`q1` / `q2` / `q3`（季度）、`qf`（季度全量）",
+        "kind": "报表种类，不区分大小写：`IS`（利润表）、`BS`（资产负债表）、`CF`（现金流量表）、`ALL`（默认全部）。其他取值会报错",
+        "report_type": "报告期：`af`（年度）、`saf`（半年度）、`q1` / `q2` / `q3`（每年该季度）、`qf`（所有季度）。季度数据为单季值，不是年初至今累计",
         "periods": "每个科目返回的期数，最新在前。默认 8；上游最多约 46 期，一次放不下"
       }
     },
@@ -641,7 +655,7 @@
     },
     "grid_submit": {
       "title": "提交网格订单",
-      "description": "提交网格交易订单。需提供 symbol、settlement_currency 及网格规则:基准价/上限价/下限价、trigger_price_type(1=价差,2=百分比)及对应的价差/百分比上下沿、trigger_quantity、上下限数量、time_in_force(0=当日,1=GTC,6=GTD)、grid_order_type_up/down(GMO/GLO/GTG)、边界事件(1=忽略,2=按最新价平仓)。价格/数量为字符串。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显请求内容，不会发往交易所。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认之后，才可再次调用并把该确认码传入 execute。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码。网格一旦生效会自行持续交易",
+      "description": "提交网格交易订单。需提供 symbol、settlement_currency 及网格规则:基准价/上限价/下限价、trigger_price_type(1=价差,2=百分比)及对应的价差/百分比上下沿、trigger_quantity、上下限数量、time_in_force(0=当日,1=GTC,6=GTD)、grid_order_type_up/down(GMO/GLO/GTG)、边界事件(1=忽略,2=按最新价平仓)。价格/数量为字符串。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显请求内容，不会发往交易所。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认之后，才可再次调用并把该确认码传入 execute。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码。网格一旦生效会自行持续交易。客户端支持直接询问用户时，会改为向用户弹出确认表单，此时 execute 会被忽略",
       "properties": {
         "symbol": "证券代码,例如 \"700.HK\"",
         "settlement_currency": "结算货币,例如 \"HKD\"",
@@ -672,7 +686,7 @@
     },
     "grid_replace": {
       "title": "修改网格订单",
-      "description": "按 order_id 修改网格订单规则,规则字段同 grid_submit。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显请求内容，不会发往交易所。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认之后，才可再次调用并把该确认码传入 execute。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码。试运行会回显将要替换当前规则的新规则",
+      "description": "按 order_id 修改网格订单规则,规则字段同 grid_submit。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显请求内容，不会发往交易所。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认之后，才可再次调用并把该确认码传入 execute。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码。试运行会回显将要替换当前规则的新规则。客户端支持直接询问用户时，会改为向用户弹出确认表单，此时 execute 会被忽略",
       "properties": {
         "order_id": "网格订单号",
         "submitted_base_price": "基准价(网格锚定价,小数字符串)",
@@ -702,7 +716,7 @@
     },
     "grid_cancel": {
       "title": "取消网格订单",
-      "description": "按 order_id 取消(终止)网格订单。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显请求内容，不会发往交易所。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认之后，才可再次调用并把该确认码传入 execute。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码",
+      "description": "按 order_id 取消(终止)网格订单。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显请求内容，不会发往交易所。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认之后，才可再次调用并把该确认码传入 execute。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码。客户端支持直接询问用户时，会改为向用户弹出确认表单，此时 execute 会被忽略",
       "properties": {
         "order_id": "网格订单号",
         "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会发往交易所。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"
@@ -710,7 +724,7 @@
     },
     "grid_suspend": {
       "title": "暂停网格订单",
-      "description": "按 order_id 暂停运行中的网格订单,可用 grid_restart 恢复。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显请求内容，不会发往交易所。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认之后，才可再次调用并把该确认码传入 execute。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码",
+      "description": "按 order_id 暂停运行中的网格订单,可用 grid_restart 恢复。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显请求内容，不会发往交易所。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认之后，才可再次调用并把该确认码传入 execute。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码。客户端支持直接询问用户时，会改为向用户弹出确认表单，此时 execute 会被忽略",
       "properties": {
         "order_id": "网格订单号",
         "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会发往交易所。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"
@@ -718,7 +732,7 @@
     },
     "grid_restart": {
       "title": "恢复网格订单",
-      "description": "按 order_id 恢复已暂停的网格订单。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显请求内容，不会发往交易所。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认之后，才可再次调用并把该确认码传入 execute。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码。重启后网格会重新自行持续下单",
+      "description": "按 order_id 恢复已暂停的网格订单。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显请求内容，不会发往交易所。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认之后，才可再次调用并把该确认码传入 execute。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码。重启后网格会重新自行持续下单。客户端支持直接询问用户时，会改为向用户弹出确认表单，此时 execute 会被忽略",
       "properties": {
         "order_id": "网格订单号",
         "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会发往交易所。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"
@@ -730,7 +744,7 @@
     },
     "history_candlesticks_by_date": {
       "title": "历史 K 线（按日期）",
-      "description": "按日期区间获取历史 K 线数据。仅 symbol 必填（不传 start/end 时返回最近 100 根 K 线 —— 需要特定区间请传 start/end）；period 默认 day（1m/5m/15m/30m/60m/day/week/month/year），forward_adjust 默认 false，trade_sessions 默认 all。返回顶层数组 {timestamp, open, high, low, close, volume, turnover, trade_session}时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
+      "description": "按日期区间获取历史 K 线数据。仅 symbol 必填（不传 start/end 时返回最近 100 根 K 线 —— 需要特定区间请传 start/end）；period 默认 day（1m/5m/15m/30m/60m/day/week/month/year），forward_adjust 默认 false，trade_sessions 默认 all。返回顶层数组 {timestamp, open, high, low, close, volume, turnover, trade_session, adjust}时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。每根 K 线还带 adjust：`none`（未复权）或 `forward`（按拆股、派息前复权），与 forward_adjust 一致。",
       "properties": {
         "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错",
         "period": "K 线周期：`1m`、`5m`、`15m`、`30m`、`60m`、`day`、`week`、`month`、`year`（默认 `day`）",
@@ -742,7 +756,7 @@
     },
     "history_candlesticks_by_offset": {
       "title": "历史 K 线（按偏移）",
-      "description": "以参考时间为锚点按偏移量获取历史 K 线（OHLCV）数据。仅 symbol 必填，period 默认 day、count 默认 100、forward_adjust 与 forward 默认 false、trade_sessions 默认 all。若账号权限上限低于请求的 count，会返回权限允许范围内尽量多的数据而不报错——如果需要精确数量，请检查返回数组的长度。时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
+      "description": "以参考时间为锚点按偏移量获取历史 K 线（OHLCV）数据。仅 symbol 必填，period 默认 day、count 默认 100、forward_adjust 与 forward 默认 false、trade_sessions 默认 all。若账号权限上限低于请求的 count，会返回权限允许范围内尽量多的数据而不报错——如果需要精确数量，请检查返回数组的长度。时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。每根 K 线还带 adjust：`none`（未复权）或 `forward`（按拆股、派息前复权），与 forward_adjust 一致。",
       "properties": {
         "symbol": "证券代码",
         "period": "K 线周期：`1m`、`5m`、`15m`、`30m`、`60m`、`day`、`week`、`month`、`year`（默认 `day`）",
@@ -1039,7 +1053,7 @@
     },
     "trade_stats": {
       "title": "成交统计",
-      "description": "获取用于价量分布的成交统计（按价格的主动买/主动卖/中性盘分布），返回 {trades[]{price, buy_amount, sell_amount, neutral_amount}, statistics{avgprice, trades_count, total_amount, buy, sell, neutral, preclose, timestamp, trade_date[]}}时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
+      "description": "获取用于价量分布的成交统计（按价格的主动买/主动卖/中性盘分布），返回 {trades[]{price, buy_amount, sell_amount, neutral_amount}, statistics{avgprice, trades_count, total_amount, buy, sell, neutral, preclose, timestamp, trade_date[]}}时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。不支持指数（如 HSI.HK、.DJI.US）。",
       "properties": {
         "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
       }
@@ -1067,14 +1081,14 @@
     },
     "valuation": {
       "title": "估值",
-      "description": "获取 PE 估值概览：历史低位/中位/高位及 PE 序列。返回 {range（年数）, metrics: {pe: {low, median, high, desc, list: [{timestamp, value}]}}}。美股账户查询 `.US` 标的会得到美股专属变体（ai_summary 加上子字段不同的 metrics.pe 对象）。区域由账户自动识别时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
+      "description": "获取 PE 估值概览：合理区间、中位数及 PE 序列。返回 {range（年数）, metrics: {pe: {low, median, high, desc, list: [{timestamp, value}]}}}；low/high 是合理区间的下沿/上沿，不是区间内的最低/最高值（序列可能低于 low 或高于 high），极值请从 list 计算。美股账户查询 `.US` 标的会得到美股专属变体（ai_summary 加上子字段不同的 metrics.pe 对象）。区域由账户自动识别时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
       "properties": {
         "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
       }
     },
     "valuation_history": {
       "title": "估值历史",
-      "description": "获取 PE 估值历史，用于长期分位分析。返回 overview{indicator, metrics.pe{metric, desc, industry_median}, range, date, ccy_symbol}、history{range, metrics.pe{low, median, high, desc, list[]{timestamp, value}}}、peers.pe{industry_median, list[]{symbol, name, value}}，以及 stocks（以 counter id 为键的行业股票，如 \"ST/US/AMD\"，每项 {name, market_cap}）。仅含 PE，不含 PB/PS 或股息率序列时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
+      "description": "获取 PE 估值历史，用于长期分位分析。返回 overview{indicator, metrics.pe{metric, desc, industry_median}, range, date, ccy_symbol}、history{range, metrics.pe{low, median, high, desc, list[]{timestamp, value}}}（low/high 是合理区间的下沿/上沿，不是区间内的最低/最高值，极值请从 list 计算）、peers.pe{industry_median, list[]{symbol, name, value}}，以及 stocks（以 counter id 为键的行业股票，如 \"ST/US/AMD\"，每项 {name, market_cap}）。仅含 PE，不含 PB/PS 或股息率序列时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
       "properties": {
         "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
       }
@@ -1134,11 +1148,12 @@
     },
     "financial_statement": {
       "title": "财务报表",
-      "description": "获取证券财务报表（利润表、资产负债表或现金流量表）。kind：IS/BS/CF/ALL；report：af（年报，默认）、saf（半年报）、qf（季报全量）、q1/q2/q3。返回 {report, currency, empty_fields, list[]}：list[] 为各报告期（最新在前），每期含 fields[] 明细科目；无数据时可能为空。美股账户查询 `.US` 标的时会路由到美股专属报表接口（report 词汇与通用接口相同）：单个 kind 返回相同结构；kind=ALL/默认会拆成 IS+BS+CF 三次请求并返回 {income_statement, balance_sheet, cash_flow}，每项为上述结构，因为后端不支持合并请求；其余证券/账户组合走通用接口",
+      "description": "获取证券财务报表（利润表、资产负债表或现金流量表）。kind（必填）：IS/BS/CF，每次只取一张表，需要多张表请分别调用；report：af（年报，默认）、saf（半年报）、qf（季报全量）、q1/q2/q3；季度数据（q1/q2/q3、qf）均为单季值，不是年初至今累计；saf 为半年，af 为全年；不提供 TTM。periods：返回的报告期数，最新在前（默认 8）。返回 {report, currency, empty_fields, list[]}：list[] 为各报告期（最新在前），每期含 fields[]{name, field, level, value, yoy} 明细科目（yoy 为同比，小数）；无数据时可能为空。美股账户查询 `.US` 标的时会路由到美股专属报表接口（report 词汇与返回结构相同）；其余证券/账户组合走通用接口",
       "properties": {
         "symbol": "证券代码，例如 `\"AAPL.US\"`",
-        "kind": "报表类型：`IS`（利润表）、`BS`（资产负债表）、`CF`（现金流量表）、`ALL`（全部，默认）",
-        "report": "报告期：`af`（年报）、`saf`（半年报）、`qf`（季报）、`q1`/`q2`/`q3`"
+        "kind": "报表类型（必填，每次一张）：`IS`（利润表）、`BS`（资产负债表）、`CF`（现金流量表）",
+        "report": "报告期：`af`（年报）、`saf`（半年报）、`qf`（所有季度）、`q1`/`q2`/`q3`（每年该季度）。季度数据为单季值，不是年初至今累计",
+        "periods": "返回的报告期数，最新在前，默认 8"
       }
     },
     "financial_report_latest": {
@@ -1179,29 +1194,98 @@
     },
     "bank_cards": {
       "title": "绑定银行卡",
-      "description": "列出当前账户绑定的提款银行卡，返回 cards[]{id, bank_name, account_number（脱敏）, currency, status}"
+      "description": "列出当前账户绑定的银行卡及审核状态，返回 cards[]{id, bank, bank_en, bank_code, account（仅后 4 位）, account_type, region, region_name, country, verification（银行卡出金认证：unverified = 尚未认证，含「未认证」与「已审核-待入金」，用这张卡入金任意金额，或完成 eDDA / 银证转账授权即可认证；under_review = 绑卡后人工审核中，期间不能使用；verified = 已认证）, witness（not_required/pending/witnessed：是否已有该卡入金见证）, binding（binding/bound/failed）, review_days（卡片添加至今的天数，仅 under_review 时返回）, bind_tip（展示给用户的审核提示）, remark, created_at, auth_list[]{flow_id（hk_edda/hk_sdda：eDDA，hk_bank_sec：银证转账，hk_fps：FPS）, name, currency, authorization（unauthorized/authorized/authorizing/failed）, failure_reason（失败原因）, max_amount, max_amount_unlimited, daily_max_count, daily_max_count_unlimited, expiry_date, long_term_valid, is_support, doc_reviewing, no_prior_deposit_reviewing}}。没有已知标签的代码改为在原字段返回原始数值（status、witness_state、bind_state、auth_list[].status）。under_review 表示绑卡后正在人工审核；只查 eDDA 改用 edda_authorizations（两者调用同一上游接口，同一轮不要都调）。时间为香港时间（+08:00）。另返回 bind_fail_reason（绑卡失败原因）。"
     },
     "withdrawals": {
       "title": "提款记录",
-      "description": "获取当前账户提款历史，返回 items[]{id, amount, currency, status, created_at, bank_name, account_number（脱敏）}",
+      "description": "获取当前账户提款历史，按时间倒序。返回 {list[]{id, order_id, created_at, currency, amount（申请金额）, fee（手续费，旧记录为空）, settlement_amount（实际出账金额）, state, state_label（submitted/processing/rejected/cancelled/remitted/failed/refunded/approved_awaiting_payout/large_amount_review/awaiting_confirmation/…）, state_description（App 展示的状态文案，有值时优先使用）, bank_account（仅后 4 位，与 bank_cards 的 cards[].account 对应）, display_bank_account, user_bank_swift_code}, total, has_more（返回了满页，可取下一页）}。start/end：yyyy-mm-dd（香港日期）或 RFC3339，按申请时间筛选。不含预计处理时间和后台备注。时间为香港时间（+08:00）。新增 status（Pending / Finished / Failed：已汇出为 Finished，未能出账的状态均为 Failed，其余为 Pending）、account_number（同 bank_account 的脱敏账号）、bank_name（按尾号匹配已绑定银行卡得到的收款银行；无匹配或多张匹配时不返回）。",
       "properties": {
         "page": "页码（默认 1）",
-        "size": "每页条数（默认 20）"
+        "size": "每页条数（默认 20）",
+        "start": "申请时间起（yyyy-mm-dd 或 RFC3339）",
+        "end": "申请时间止（yyyy-mm-dd 或 RFC3339）"
       }
     },
     "deposits": {
       "title": "入款记录",
-      "description": "获取当前账户入款历史，返回 items[]{id, amount, currency, status, created_at, updated_at}。states：逗号分隔的状态（Pending/Finished/Failed）；currencies：逗号分隔的货币代码",
+      "description": "获取当前账户入款历史，按时间倒序。返回 {items[]{id, created_at, updated_at, currency, amount（用户通知/申请的金额）, receivable_amount（长桥银行实际到账金额，0 表示尚未收到）, state（状态文案）, state_code, state_label（processing/credited/failed/cancelled/invalidated/rejected）, sub_state_code, bank_operation_type_name（入金方式，如 eDDA、FPS、银行转账）, reference_no, can_cancel, voucher_count（已上传凭证张数）}, has_more（返回了满页，可取下一页）}。没有可靠的总条数。states：逗号分隔的状态码（0 处理中，1 已入账，2 失败，3 已撤销，4 已失效，5 已驳回）；currencies：逗号分隔的货币代码；start/end：yyyy-mm-dd（香港日期）或 RFC3339，按申请时间筛选。不含后台备注。时间为香港时间（+08:00）。新增 status（Pending / Finished / Failed：已到账为 Finished，未能到账的状态均为 Failed）；states 也可传 Pending / Finished / Failed（Failed 对应代码 2–5）。",
       "properties": {
         "page": "页码（默认 1）",
-        "size": "每页条数（默认 20）",
-        "states": "入款状态过滤（逗号分隔）",
-        "currencies": "货币代码过滤（逗号分隔），例如 `\"USD,HKD\"`"
+        "size": "每页条数（默认 20，最多 20）",
+        "states": "按状态筛选，逗号分隔：状态代码（0 处理中、1 已到账、2 失败、3 已撤销、4 已作废、5 已驳回）或 status 值 Pending / Finished / Failed（Failed 对应代码 2–5）",
+        "currencies": "货币代码过滤（逗号分隔），例如 `\"USD,HKD\"`",
+        "start": "申请时间起（yyyy-mm-dd 或 RFC3339）",
+        "end": "申请时间止（yyyy-mm-dd 或 RFC3339）"
+      }
+    },
+    "edda_authorizations": {
+      "title": "eDDA 授权",
+      "description": "列出当前账户各张绑定银行卡的 eDDA（电子直接扣款）授权，返回 authorizations[]{card_id, bank, bank_en, account（仅后 4 位）, card_binding（binding/bound/failed；没有已知标签的代码改为以 bind_state 返回原始数值）, flow（hk_edda：在银行授权，hk_sdda：在 App 内授权）, name, currency, authorization（unauthorized/authorized/authorizing/failed；没有已知标签的代码改为以 status 返回原始数值）, failure_reason（银行返回信息）, max_amount（入金上限）, max_amount_unlimited, daily_max_count, daily_max_count_unlimited, expiry_date, long_term_valid, is_support（1：银行支持此方式）, doc_reviewing（资料审核中）, no_prior_deposit_reviewing（因该卡无入金记录而审核中）}。列表为空表示没有任何卡做过 eDDA 授权。这里是当前状态；edda_status 只列出某张卡提交过的申请。时间为香港时间（+08:00）"
+    },
+    "edda_status": {
+      "title": "eDDA 授权状态",
+      "description": "列出某张绑定银行卡在某个币种下提交过的 eDDA 授权申请。多数 eDDA 授权（如银行端推送）没有申请单，所以通常为空：回答 eDDA 问题先用 edda_authorizations，只在需要查申请单时用本工具。card_id 取自 bank_cards 的 cards[].id（或 edda_authorizations 的 authorizations[].card_id）。返回 {applications[]{id, flow_id, name, currency, authorization（unauthorized/authorized/authorizing/failed；没有已知标签的代码改为以 status 返回原始数值）, failure_reason, created_at, updated_at}}：该卡提交过的 eDDA 授权申请。列表为空表示没有提交过申请（银行端推送的 eDDA 或从未申请），此时该卡当前的 eDDA 状态看 edda_authorizations。时间为香港时间（+08:00）",
+      "properties": {
+        "card_id": "银行卡 id，取自 bank_cards（cards[].id）",
+        "currency": "授权币种，如 \"HKD\" 或 \"USD\""
+      }
+    },
+    "stock_transfers_in": {
+      "title": "股票转入申请",
+      "description": "列出当前账户的股票转入申请（从其他券商转入本账户），按时间倒序。state 过滤 / state_code：0 已提交，1 已撤销，3 已完成（已入仓），5 处理中，7 部分完成，8 失败。start/end：yyyy-mm-dd（香港日期）或 RFC3339，按创建时间筛选。返回 {records[]{id, order_id, market, broker, broker_en, code（券商代码）, account（用户在对方券商的账号，仅后 4 位）, state（状态文案）, state_code, state_label（submitted/cancelled/completed/processing/partially_completed/failed）, can_modify（1：仍可在 App 内撤销或修改）, app_state, user_notified_broker（用户已在 App 内点击「我已通知」转出券商；是用户自己的确认，不是长桥的操作）, stocks[]{code, name, amount, state, state_label（processing/succeeded/failed）}, created_at, updated_at, process_at, exec_at, days_in_process（自创建到执行的天数；已撤销或失败的算到结束时，未结束的算到今天）, remark, reason}, total}。失败或撤销原因（如有）在 remark/reason 里。时间为香港时间（+08:00）",
+      "properties": {
+        "market": "市场过滤：\"HK\"、\"US\"、\"CN\" 或 \"SG\"（默认全部）",
+        "state": "状态码过滤（默认全部），取值见工具说明",
+        "start": "创建时间起（yyyy-mm-dd 或 RFC3339）",
+        "end": "创建时间止（yyyy-mm-dd 或 RFC3339）",
+        "page": "页码（默认 1）",
+        "size": "每页条数（默认 20，最大 50）"
+      }
+    },
+    "stock_transfers_out": {
+      "title": "股票转出申请",
+      "description": "列出当前账户的股票转出申请（从本账户转到其他券商），按时间倒序。state 过滤 / state_code：0 已提交，1 处理中，2 执行中，3 已完成，4 已撤销，5 部分完成，6 失败，7 已拒绝。start/end：yyyy-mm-dd（香港日期）或 RFC3339，按创建时间筛选。返回 {records[]{id, broker, broker_en, code（券商代码）, account（用户在对方券商的账号，仅后 4 位）, state（状态文案）, state_code（仅 0 仍可撤销）, state_label（submitted/processing/executing/completed/cancelled/partially_completed/failed/rejected）, app_state, user_notified_broker（同股票转入）, stocks[]{code, name, amount, state, state_label（processing/succeeded/failed）}, created_at, updated_at, agree_at, refuse_at, cancel_at, process_at, exec_at, days_in_process（算法同股票转入）, reason}}。拒绝或撤销原因（如有）在 reason 里。时间为香港时间（+08:00）",
+      "properties": {
+        "market": "市场过滤：\"HK\"、\"US\"、\"CN\" 或 \"SG\"（默认全部）",
+        "state": "状态码过滤（默认全部），取值见工具说明",
+        "start": "创建时间起（yyyy-mm-dd 或 RFC3339）",
+        "end": "创建时间止（yyyy-mm-dd 或 RFC3339）",
+        "page": "页码（默认 1）",
+        "size": "每页条数（默认 20，最大 50）"
+      }
+    },
+    "reward_records": {
+      "title": "奖励发放记录",
+      "description": "列出当前账户的活动奖励发放记录（现金、卡券、股票或礼品等奖品），按时间倒序。kind 按类型筛选（cash/gift/coupon/task）。start/end（yyyy-mm-dd 为香港日期，或 RFC3339）按 send_time 筛选，带上后工具会自动翻页（最多 300 条），并以 searched_all 代替 total（false 表示更早的记录未读取，漏掉的奖励可能在其中）。尚未发放（无 send_time）的记录总会包含在内。返回 {rewards[]{reward_type, reward_type_label（cash/gift/coupon/task，与 kind 筛选的取值一致）, record_id, activity_title, title, description, card_type, card_status, prize_type, prize_type_label（physical：寄送的实物，地址与发货类交付状态只适用于它）, amount, currency, status, status_label（upcoming/cancelled/exited_activity/unclaimed/issuing/issued/failed/exchanged/expired/refunded）, deliver_status, deliver_status_label（已发放后的交付状态：not_activated/activated_or_shipping/consumed/address_missing/shipping/…）, send_time, start_time, end_time, effective_time, receive_deadline}, total（该类型全部记录数，仅不带 start/end 时返回）}。一笔奖励由 activity_title 和 send_time 确定。奖励发放的卡券用 coupons 查看。时间为香港时间（+08:00）",
+      "properties": {
+        "page": "页码（默认 1；带 start 或 end 时忽略）",
+        "size": "每页条数（默认 20，最大 50）",
+        "kind": "奖励类型过滤：\"cash\"、\"gift\"、\"coupon\" 或 \"task\"（默认全部）",
+        "start": "发放时间起（yyyy-mm-dd 或 RFC3339）；带 start/end 时工具自动翻页",
+        "end": "发放时间止（yyyy-mm-dd 或 RFC3339）"
+      }
+    },
+    "coupons": {
+      "title": "我的卡券",
+      "description": "列出当前账户的卡券（免佣卡、平台费抵扣卡、股票卡、行情/基本面卡、现金卡、打新卡等）。status：\"valid\"（默认，未过期：未使用、使用中或已使用）或 \"expired\"。默认 description 会截短、不返回 detail，需要使用须知时将 with_terms 设为 true 返回全文。返回 {cards[]{card_id, card_type, title, title_sec, description, detail, card_status, card_status_label（unused/used/expired/redeeming/in_use/processing）, start_time, end_time（有效期；永久有效的卡无此字段，返回 no_expiry: true）, activate_time, amount, currency, available_trade_session, trade_sessions（可用时段）, commission{markets, targets（适用标的：stocks/options/warrants/ETF/LOF）, rebate_rate, bz_types, commission_balance, commission_expired_time}, quote{markets, quote_market, current_end_time}, stock{…}, platform_fee_deduct{…}, …}, total, expired_count}。卡券用在了哪些订单：coupon_orders。时间为香港时间（+08:00）",
+      "properties": {
+        "status": "\"valid\"（未过期，默认）或 \"expired\"",
+        "card_type": "卡券类型过滤，如 \"commission\"、\"platform_fee_deduct\"、\"stock\"、\"quote\"、\"cash\"（默认全部）",
+        "page": "页码（默认 1）",
+        "size": "每页条数（默认 20，最大 50）",
+        "with_terms": "是否返回每张卡券的完整使用须知（description、detail）；默认 false，只返回简短说明"
+      }
+    },
+    "coupon_orders": {
+      "title": "卡券关联订单",
+      "description": "列出某张卡券（如免佣卡、平台费抵扣卡）用在了哪些订单。card_id 取自 coupons 的 cards[].card_id（32 位十六进制；纯数字的是银行卡 id，不是卡券）。返回 {card_id, locked[]（占用该卡、返还未结算的订单）, settled[]（已结算返还）}，每项 {order_id, state, state_val, executed_price, executed_quantity, currency, rebate, rebate_dt, settlement_currency}。时间为香港时间（+08:00）",
+      "properties": {
+        "card_id": "卡券 id，取自 coupons（cards[].card_id）"
       }
     },
     "ipo_subscriptions": {
       "title": "IPO 认购列表",
-      "description": "列出港股和美股当前处于认购/预申请阶段的 IPO，返回 {hk, us}，各为 {list[]{symbol, code, name, issue_price, entrance_fee, min_sub_num, sub_end_date, remaining_day, share_planned, state, …}}"
+      "description": "列出港股和美股当前处于认购/预申请阶段的 IPO，返回 {hk, us}，各为 {list[]{symbol, code, name, issue_price, entrance_fee, min_sub_num, sub_end_date, remaining_day, share_planned, state, …}}。若某个市场的列表获取失败，另一个市场照常返回，失败的市场为 null，并在 unavailable{<市场>: 原因} 中说明；请告诉用户该市场暂时不可用，不要说成需要重新授权"
     },
     "ipo_calendar": {
       "title": "IPO 日历",
@@ -1209,7 +1293,7 @@
     },
     "ipo_listed": {
       "title": "IPO 已上市列表",
-      "description": "列出港股和美股近期已上市的 IPO，返回 {hk, us}，各为 {total, list[]{symbol, code, name, description, ipo_date, listed_day, issue_price, prev_close, last_done, ipo_change, amount, …}}",
+      "description": "列出港股和美股近期已上市的 IPO，返回 {hk, us}，各为 {total, list[]{symbol, code, name, description, ipo_date, listed_day, issue_price, prev_close, last_done, ipo_change, amount, …}}。若某个市场的列表获取失败，另一个市场照常返回，失败的市场为 null，并在 unavailable{<市场>: 原因} 中说明；请告诉用户该市场暂时不可用，不要说成需要重新授权",
       "properties": {
         "page": "页码（默认 1）",
         "size": "每页条数（默认 20）"
@@ -1217,7 +1301,7 @@
     },
     "ipo_detail": {
       "title": "IPO 详情",
-      "description": "查看 IPO 详情，返回 profile（业务简介）、timeline[]{event, date}、认购资格（eligibility）、pricing_range、lot_size、配股规则",
+      "description": "查看 IPO 详情，返回 {symbol, market, profile{name, profile（业务简介）, industry, issue_price, offer_price_min, offer_price_max, issue_currency, trade_unit（每手股数）, ipo_date（上市日期）, mart_begin/mart_end（港股暗盘时段）, sponsor, underwriter, prospectus, …}, timeline{steps[]{event, time, reached}, pay_end_date, tags}}。日期为交易所当地时间（港股 +08:00，美股为美东时区）；reached 表示该步骤已经过去。当前是否可认购请用 ipo_subscriptions 查询",
       "properties": {
         "symbol": "证券代码，例如 `\"6871.HK\"` 或 `\"ARM.US\"`",
         "market": "市场：`HK` 或 `US`（默认根据代码后缀推断）"
@@ -1400,7 +1484,7 @@
       "title": "策略信号",
       "description": "查询策略信号 —— 策略基于催化剂对某只证券给出的判断。支持按股票代码、策略、催化剂和时间范围筛选，用 limit/offset 分页。返回标题、摘要、看法与保守/基准/乐观目标价，以及用于翻页的 total。完整策略分析请用 signal_detail 获取",
       "properties": {
-        "symbol_name": "按证券代码筛选，例如 `AAPL.US` 或 `700.HK`；省略则返回全部股票",
+        "symbol": "按证券代码筛选，例如 `AAPL.US` 或 `700.HK`；省略则返回全部股票",
         "strategy_id": "按策略 id 筛选，例如 buffett-value。优先于已废弃的 strategy_name，两者同时传入时以此为准",
         "strategy_name": "按策略名称筛选；省略则返回全部策略的命中结果",
         "catalyst_name": "按触发信号的因子名称筛选，例如 `EARNINGS_RELEASED`、`macd_12_26_9`——不是返回结果里 `key_catalyst` 的展示文案；省略则不限",
@@ -1652,7 +1736,7 @@
     },
     "fund_submit_order": {
       "title": "提交基金委托",
-      "description": "提交基金买卖委托。【必须两步确认】未传本次试运行返回的 confirmation_code 时为 DRY RUN（试运行）：先不带 execute 调用一次，把预览完整展示给用户，只有在用户明确确认后才可再次调用并把该确认码传入 execute。需认证。counter_id 来自 fund_hot / fund_list；action 为 buy 或 sell；currency 如 HKD/USD；amount（投入现金）与 units（卖出份额）二选一；is_sell_all=true 全部赎回。可先用 fund_validate_order 做安全的下单前校验。",
+      "description": "提交基金买卖委托。【必须两步确认】未传本次试运行返回的 confirmation_code 时为 DRY RUN（试运行）：先不带 execute 调用一次，把预览完整展示给用户，只有在用户明确确认后才可再次调用并把该确认码传入 execute。需认证。counter_id 来自 fund_hot / fund_list；action 为 buy 或 sell；currency 如 HKD/USD；amount（投入现金）与 units（卖出份额）二选一；is_sell_all=true 全部赎回。可先用 fund_validate_order 做安全的下单前校验。客户端支持直接询问用户时，会改为向用户弹出确认表单，此时 execute 会被忽略",
       "properties": {
         "counter_id": "基金 counter_id（如 UT/FD/HK0000384492），来自 fund_hot / fund_list",
         "action": "委托方向：buy（买入）或 sell（卖出）",
@@ -1669,7 +1753,7 @@
     },
     "fund_cancel_order": {
       "title": "撤销基金委托",
-      "description": "按 order_id 撤销基金委托。【必须两步确认】未传本次试运行返回的 confirmation_code 时为 DRY RUN（试运行）：先不带 execute 调用一次，把返回的预览（会回显本次要撤销的委托）完整展示给用户，只有在用户明确确认这笔委托后才可再次调用并把该确认码传入 execute。需认证。order_id 来自 fund_orders。",
+      "description": "按 order_id 撤销基金委托。【必须两步确认】未传本次试运行返回的 confirmation_code 时为 DRY RUN（试运行）：先不带 execute 调用一次，把返回的预览（会回显本次要撤销的委托）完整展示给用户，只有在用户明确确认这笔委托后才可再次调用并把该确认码传入 execute。需认证。order_id 来自 fund_orders。客户端支持直接询问用户时，会改为向用户弹出确认表单，此时 execute 会被忽略",
       "properties": {
         "order_id": "要撤销的基金订单 id（来自 fund_orders）",
         "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会发往基金通道。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由订单本身推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"

@@ -22,9 +22,9 @@ pub struct SymbolParam {
 pub struct FinancialReportParam {
     /// Security symbol, e.g. "AAPL.US"
     pub symbol: String,
-    /// Statement kind: "IS" (income statement), "BS" (balance sheet), "CF" (cash flow), "ALL" (default)
+    /// Statement kind, case-insensitive: "IS" (income statement), "BS" (balance sheet), "CF" (cash flow), "ALL" (default). Any other value is rejected
     pub kind: Option<String>,
-    /// Report period: "af" (annual), "saf" (semi-annual), "q1"/"q2"/"q3" (quarterly), "qf" (quarterly full)
+    /// Report period: "af" (annual), "saf" (semi-annual), "q1"/"q2"/"q3" (that quarter of each year), "qf" (every quarter). Quarterly values are single-quarter, not year-to-date
     pub report_type: Option<String>,
     /// Number of periods per line item, newest first. Defaults to 8; the
     /// upstream returns up to ~46, too many to fit one tool result.
@@ -92,7 +92,10 @@ pub async fn financial_report(
         return crate::tools::tool_json(&result);
     }
     let client = mctx.create_http_client();
-    let kind = p.kind.unwrap_or_else(|| "ALL".to_string());
+    // The upstream only knows IS/BS/CF/ALL and answers any other value
+    // (including lowercase "cf") with an empty list the model reads as "no
+    // data". Normalise the case and reject the rest, as financial_statement does.
+    let kind = normalize_report_kind(p.kind.as_deref())?;
     let mut params: Vec<(&str, &str)> =
         vec![("symbol", p.symbol.as_str()), ("kind", kind.as_str())];
     let report_type = p.report_type.unwrap_or_default();
@@ -712,10 +715,67 @@ pub async fn operating(
 pub struct FinancialStatementParam {
     /// Security symbol, e.g. "AAPL.US"
     pub symbol: String,
-    /// Statement kind: "IS" (income statement), "BS" (balance sheet), "CF" (cash flow), "ALL" (default)
-    pub kind: Option<String>,
-    /// Report period: "af" (annual), "saf" (semi-annual), "qf" (quarterly full), "q1"/"q2"/"q3"
+    /// Statement kind (required, one per call): "IS" (income statement), "BS" (balance sheet), "CF" (cash flow)
+    pub kind: String,
+    /// Report period: "af" (annual), "saf" (semi-annual), "qf" (every quarter), "q1"/"q2"/"q3" (that quarter of each year). Quarterly values are single-quarter, not year-to-date
     pub report: Option<String>,
+    /// Number of reporting periods to return, newest first. Defaults to 8;
+    /// the upstream returns up to ~32, too many to fit one tool result.
+    #[serde(default, deserialize_with = "tolerant_option_usize")]
+    #[schemars(extend("default" = 8))]
+    pub periods: Option<usize>,
+}
+
+/// Periods `financial_statement` returns when `periods` is omitted.
+const DEFAULT_STATEMENT_PERIODS: usize = 8;
+
+/// Sort key for one statement period: its fiscal period end (`fp_end`,
+/// `YYYY-MM-DD`), falling back to `ff_year`/`ff_period`.
+fn statement_period_key(period: &serde_json::Value) -> String {
+    if let Some(end) = period.get("fp_end").and_then(serde_json::Value::as_str) {
+        return end.to_string();
+    }
+    let year = period
+        .get("ff_year")
+        .map(|y| y.to_string().trim_matches('"').to_string())
+        .unwrap_or_default();
+    let part = period
+        .get("ff_period")
+        .map(|p| p.to_string().trim_matches('"').to_string())
+        .unwrap_or_default();
+    format!("{year:0>4}-{part}")
+}
+
+/// Fit a generic-path `financial_statement` response into one tool result.
+///
+/// `StatementDetailV3` returns every period since ~2018, oldest first
+/// (87–198 KB per statement), and the gateway does not forward `count`. Order
+/// the periods newest first and keep `periods` of them, then drop each line's
+/// `id` (a backend display id; `field` is the stable key) and round `value`
+/// to 2 dp (amounts arrive with ~6 sub-unit decimals).
+fn limit_statement_periods(value: &mut serde_json::Value, periods: usize) {
+    let Some(list) = value
+        .get_mut("list")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    list.sort_by_key(|period| std::cmp::Reverse(statement_period_key(period)));
+    list.truncate(periods.max(1));
+    for period in list.iter_mut() {
+        let rows = period
+            .get_mut("fields")
+            .and_then(serde_json::Value::as_array_mut);
+        for row in rows.into_iter().flatten() {
+            let Some(row) = row.as_object_mut() else {
+                continue;
+            };
+            row.remove("id");
+            if let Some(amount) = row.get_mut("value") {
+                crate::serialize::round_decimals(amount, 2);
+            }
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -738,63 +798,50 @@ pub struct InstitutionRatingIndustryRankParam {
     pub size: Option<u32>,
 }
 
+/// Uppercases and validates the `kind` of the financial-reports endpoint
+/// (IS / BS / CF / ALL); absent means ALL.
+fn normalize_report_kind(kind: Option<&str>) -> Result<String, McpError> {
+    let kind = kind.map(|k| k.trim().to_uppercase()).unwrap_or_default();
+    match kind.as_str() {
+        "" => Ok("ALL".to_string()),
+        "IS" | "BS" | "CF" | "ALL" => Ok(kind),
+        other => Err(McpError::invalid_params(
+            format!("invalid kind `{other}`: expected IS, BS, CF or ALL"),
+            None,
+        )),
+    }
+}
+
 /// Get financial statements (income statement, balance sheet, or cash flow).
 pub async fn financial_statement(
     mctx: &crate::tools::McpContext,
     p: FinancialStatementParam,
 ) -> Result<CallToolResult, McpError> {
+    // Neither statement endpoint has a combined mode: `kind=ALL` (or any value
+    // other than IS/BS/CF) comes back as an empty list or a 500, so reject it
+    // instead of returning an empty result the model reads as "no data".
+    let kind = p.kind.trim().to_uppercase();
+    let kind_enum = match kind.as_str() {
+        "IS" => FinancialStatementKind::IncomeStatement,
+        "BS" => FinancialStatementKind::BalanceSheet,
+        "CF" => FinancialStatementKind::CashFlow,
+        other => {
+            return Err(McpError::invalid_params(
+                format!(
+                    "invalid kind `{other}`: expected IS, BS or CF (one statement per call; \
+                     call again for each statement you need)"
+                ),
+                None,
+            ));
+        }
+    };
     if crate::tools::support::us_market::is_us_fundamental(mctx, &p.symbol).await {
         let ctx = longbridge::fundamental::FundamentalContext::new(mctx.create_config());
-        let kind = p.kind.unwrap_or_else(|| "ALL".to_string()).to_uppercase();
-        // The SDK types `kind` as an enum; "ALL" has no variant and is fanned
-        // out below instead.
-        let kind_enum = match kind.as_str() {
-            "IS" => Some(FinancialStatementKind::IncomeStatement),
-            "BS" => Some(FinancialStatementKind::BalanceSheet),
-            "CF" => Some(FinancialStatementKind::CashFlow),
-            "ALL" => None,
-            other => {
-                return Err(McpError::invalid_params(
-                    format!("invalid kind `{other}`: expected IS, BS, CF, or ALL"),
-                    None,
-                ));
-            }
-        };
         // Despite the SDK's own doc comment claiming "annual"/"quarterly",
         // live staging testing confirmed the US endpoint actually uses the
         // same af/saf/qf/q1-q3 vocabulary as the generic path — "annual"
         // silently returns an empty list.
         let report = p.report.unwrap_or_else(|| "af".to_string()).to_lowercase();
-        // The backend does not support kind=ALL directly (confirmed via live
-        // staging testing: it returns an empty list, while IS/BS/CF each
-        // return full data individually) — fan out and merge so ALL still
-        // behaves as advertised instead of silently returning nothing.
-        let Some(kind_enum) = kind_enum else {
-            let (is, bs, cf) = tokio::try_join!(
-                ctx.us_financial_statement(
-                    p.symbol.clone(),
-                    FinancialStatementKind::IncomeStatement,
-                    report.clone()
-                ),
-                ctx.us_financial_statement(
-                    p.symbol.clone(),
-                    FinancialStatementKind::BalanceSheet,
-                    report.clone()
-                ),
-                ctx.us_financial_statement(
-                    p.symbol.clone(),
-                    FinancialStatementKind::CashFlow,
-                    report
-                ),
-            )
-            .map_err(crate::error::Error::longbridge)?;
-            let combined = serde_json::json!({
-                "income_statement": is,
-                "balance_sheet": bs,
-                "cash_flow": cf,
-            });
-            return crate::tools::tool_json(&combined);
-        };
         let result = ctx
             .us_financial_statement(p.symbol, kind_enum, report)
             .await
@@ -802,7 +849,6 @@ pub async fn financial_statement(
         return crate::tools::tool_json(&result);
     }
     let client = mctx.create_http_client();
-    let kind = p.kind.unwrap_or_else(|| "ALL".to_string()).to_uppercase();
     let report = p.report.unwrap_or_else(|| "af".to_string()).to_lowercase();
     let raw = http_get_tool(
         &client,
@@ -831,6 +877,7 @@ pub async fn financial_statement(
     // Section-header rows (收入/成本/费用 …) and lines with no prior-year base
     // carry empty value/yoy/field strings; drop them.
     crate::serialize::strip_empty_strings(&mut value);
+    limit_statement_periods(&mut value, p.periods.unwrap_or(DEFAULT_STATEMENT_PERIODS));
     crate::tools::tool_json(&value)
 }
 
@@ -1222,7 +1269,7 @@ pub async fn industry_peers(
     let structured = serde_json::from_str::<serde_json::Value>(&out)
         .ok()
         .filter(serde_json::Value::is_object);
-    let mut res = rmcp::model::CallToolResult::success(vec![rmcp::model::Content::text(out)]);
+    let mut res = rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(out)]);
     res.structured_content = structured;
     Ok(res)
 }
@@ -1432,8 +1479,8 @@ pub async fn valuation_comparison(
 #[cfg(test)]
 mod tests {
     use super::{
-        ShareholderDetailParam, limit_report_periods, limit_shareholder_periods, rating_part,
-        valuation_rank_range,
+        ShareholderDetailParam, limit_report_periods, limit_shareholder_periods,
+        limit_statement_periods, rating_part, valuation_rank_range,
     };
 
     #[test]
@@ -1451,6 +1498,55 @@ mod tests {
         assert!(
             valuation_rank_range(Some("last week"), None).is_err(),
             "free text is rejected"
+        );
+    }
+
+    #[test]
+    fn limit_statement_periods_keeps_the_newest_periods_first() {
+        let row = |value: &str| {
+            serde_json::json!({"name": "营收", "id": "7", "level": 2, "field": "total_rev",
+                               "value": value, "yoy": "0.117219"})
+        };
+        let mut v = serde_json::json!({"report": "qf", "list": [
+            {"ff_year": 2025, "ff_period": "4", "fp_end": "2025-12-31", "fields": [row("1.123456")]},
+            {"ff_year": 2026, "ff_period": "1", "fp_end": "2026-03-31", "fields": [row("2.5")]},
+            {"ff_year": 2026, "ff_period": "2", "fp_end": "2026-06-30", "fields": [row("3")]},
+        ]});
+        limit_statement_periods(&mut v, 2);
+        let list = v["list"].as_array().expect("list stays an array");
+        assert_eq!(
+            list.len(),
+            2,
+            "only the requested number of periods is kept"
+        );
+        assert_eq!(
+            list[0]["fp_end"], "2026-06-30",
+            "the newest period comes first"
+        );
+        assert_eq!(
+            list[1]["fp_end"], "2026-03-31",
+            "the oldest period is the one dropped"
+        );
+        let first = &list[0]["fields"][0];
+        assert!(first.get("id").is_none(), "the backend row id is dropped");
+        assert_eq!(first["field"], "total_rev", "the stable field key is kept");
+        assert_eq!(first["yoy"], "0.117219", "yoy keeps its precision");
+
+        let mut v = serde_json::json!({"list": [
+            {"ff_year": 2025, "ff_period": "4", "fields": [row("1.123456")]},
+            {"ff_year": 2026, "ff_period": "1", "fields": [row("1")]},
+        ]});
+        limit_statement_periods(&mut v, 1);
+        assert_eq!(
+            v["list"][0]["ff_year"], 2026,
+            "ff_year/ff_period order periods without fp_end"
+        );
+
+        let mut v = serde_json::json!({"list": [{"fields": [row("1234.567891")]}]});
+        limit_statement_periods(&mut v, 8);
+        assert_eq!(
+            v["list"][0]["fields"][0]["value"], "1234.57",
+            "amounts round to 2 dp"
         );
     }
 
@@ -1492,7 +1588,7 @@ mod tests {
         );
     }
     use rmcp::ErrorData as McpError;
-    use rmcp::model::Content;
+    use rmcp::model::ContentBlock;
 
     #[test]
     fn shareholder_detail_accepts_the_string_object_id_from_shareholder_top() {
@@ -1693,7 +1789,7 @@ mod tests {
 
     #[test]
     fn rating_part_returns_the_payload_and_no_warning_on_success() {
-        let ok = rmcp::model::CallToolResult::success(vec![Content::text(r#"{"a":1}"#)]);
+        let ok = rmcp::model::CallToolResult::success(vec![ContentBlock::text(r#"{"a":1}"#)]);
         let (text, warning) = rating_part("analyst", Ok(ok));
         assert_eq!(text, r#"{"a":1}"#);
         assert!(warning.is_none());
@@ -1718,5 +1814,24 @@ mod tests {
         assert_eq!(text, "null");
         // An empty-but-successful response is not a failure.
         assert!(warning.is_none());
+    }
+}
+
+#[cfg(test)]
+mod report_kind_tests {
+    use super::normalize_report_kind;
+
+    #[test]
+    fn uppercases_and_defaults() {
+        assert_eq!(normalize_report_kind(Some("cf")).unwrap(), "CF");
+        assert_eq!(normalize_report_kind(Some(" is ")).unwrap(), "IS");
+        assert_eq!(normalize_report_kind(None).unwrap(), "ALL");
+        assert_eq!(normalize_report_kind(Some("")).unwrap(), "ALL");
+    }
+
+    #[test]
+    fn rejects_unknown() {
+        assert!(normalize_report_kind(Some("___")).is_err());
+        assert!(normalize_report_kind(Some("cash")).is_err());
     }
 }

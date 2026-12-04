@@ -145,10 +145,13 @@ static TOOL_JQ_ERRORS_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
     let counter = IntCounterVec::new(
         Opts::new(
             "mcp_tool_jq_errors_total",
-            "Tool calls whose `_jq` response filter failed (stage=compile|runtime). \
-             Returned to the client as isError:true but NOT counted in \
-             mcp_tool_call_errors_total, because the filter runs outside the \
-             measured tool body.",
+            "Tool calls whose `_jq` response filter failed (stage=compile|runtime|\
+             timeout|sandbox|busy; timeout = the filter held the worker until its \
+             deadline, sandbox = the worker process crashed or could not start, \
+             busy = no worker slot was free). Returned to the client as isError:true (a write tool \
+             instead returns its unfiltered result with a `jq_warning`), but NOT \
+             counted in mcp_tool_call_errors_total, because the filter runs \
+             outside the measured tool body.",
         ),
         &["tool_name", "stage", "client"],
     )
@@ -166,6 +169,34 @@ static TOOL_BACKOFF_RETRIES_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
              counted in mcp_tool_call_errors_total.",
         ),
         &["tool_name", "client"],
+    )
+    .unwrap();
+    REGISTRY.register(Box::new(counter.clone())).unwrap();
+    counter
+});
+
+static SKILL_REQUESTS_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
+    let counter = IntCounterVec::new(
+        Opts::new(
+            "mcp_skill_requests_total",
+            "Skills-over-MCP requests: `kind` is list / get / read, `skill` the skill \
+             asked for (`*` for list)",
+        ),
+        &["kind", "skill", "client"],
+    )
+    .unwrap();
+    REGISTRY.register(Box::new(counter.clone())).unwrap();
+    counter
+});
+
+static TASK_REQUESTS_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
+    let counter = IntCounterVec::new(
+        Opts::new(
+            "mcp_task_requests_total",
+            "MCP Tasks requests on order tasks: `method` is get / cancel, `result` \
+             the task status returned, `refused` or `error`",
+        ),
+        &["method", "result"],
     )
     .unwrap();
     REGISTRY.register(Box::new(counter.clone())).unwrap();
@@ -272,6 +303,21 @@ pub fn record_backoff_retry(tool_name: &str) {
     let client = CURRENT_CLIENT.try_with(|c| *c).unwrap_or("unknown");
     TOOL_BACKOFF_RETRIES_TOTAL
         .with_label_values(&[tool_name, client])
+        .inc();
+}
+
+/// Record one skills-over-MCP request.
+pub fn record_skill_request(kind: &str, skill: &str) {
+    let client = CURRENT_CLIENT.try_with(|c| *c).unwrap_or("unknown");
+    SKILL_REQUESTS_TOTAL
+        .with_label_values(&[kind, skill, client])
+        .inc();
+}
+
+/// Record one `tasks/get` or `tasks/cancel` on an order task.
+pub fn record_task_request(method: &str, result: &str) {
+    TASK_REQUESTS_TOTAL
+        .with_label_values(&[method, result])
         .inc();
 }
 

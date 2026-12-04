@@ -9,7 +9,7 @@ use longbridge::trade::{
     AccountBalance, CancelOrderOptions, Execution, GetHistoryExecutionsOptions,
     GetOrderDetailOptions, GetTodayExecutionsOptions, GetTodayOrdersOptions, GetUSHistoryOrders,
     GetUSTransactionHistoryOptions, Order, OrderDetail, OrderSide, QueryUSOrdersResponse,
-    StockPositionsResponse, TradeContext,
+    RiskAssessment, StockPositionsResponse, TradeContext,
 };
 use reqwest::Method;
 use rmcp::ErrorData as McpError;
@@ -19,8 +19,9 @@ use rmcp::serde::Deserialize;
 
 use crate::error::Error;
 use crate::serialize::{strip_nulls, strip_trailing_zeros};
+use crate::tools::support::confirm::{Confirmer, Decision};
 use crate::tools::support::dry_run;
-use crate::tools::support::http_client::http_get_tool;
+use crate::tools::support::http_client::{http_get_tool, http_post_value};
 use crate::tools::support::parse;
 use crate::tools::support::tolerant::{
     tolerant_id_string, tolerant_option_id_string, tolerant_option_string, tolerant_string,
@@ -173,9 +174,10 @@ pub struct SubmitOrderParam {
     ///
     /// Required protocol: call once without `execute`, show the returned
     /// preview to the user, and call again quoting the code only after the user
-    /// has explicitly confirmed that exact order. The code is single use,
-    /// expires in 10 minutes, and applies only to this exact order — change any
-    /// field and it stops working. Never quote it back on your own initiative,
+    /// has explicitly confirmed that exact order. The code is derived
+    /// from the order itself, so it applies only to this exact order — change
+    /// any field and it stops working. It expires 10 to 20 minutes after the
+    /// dry run. Never quote it back on your own initiative,
     /// and never in the same turn the user first asks.
     pub execute: Option<String>,
 }
@@ -215,6 +217,17 @@ pub struct SubmitMultiLegOrderParam {
     /// Idempotency key, unique per intended order. See the field of the same
     /// name on `submit_order`.
     pub client_request_id: Option<String>,
+    /// The `confirmation_code` from this order's dry run. WITHOUT IT NOTHING IS
+    /// SENT.
+    ///
+    /// Omitted (the default) makes this a DRY RUN: the request is validated and
+    /// echoed back with a three-digit `confirmation_code`, and nothing reaches
+    /// the exchange. Call once without `execute`, show the returned preview to
+    /// the user, and call again quoting the code only after the user has
+    /// explicitly confirmed that exact order. The code expires 10 to 20 minutes
+    /// after the dry run. Never quote it back on your own initiative, and never
+    /// in the same turn the user first asks.
+    pub execute: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -293,9 +306,10 @@ pub struct ReplaceOrderParam {
     ///
     /// Required protocol: call once without `execute`, show the returned
     /// preview to the user, and call again quoting the code only after the user
-    /// has explicitly confirmed that exact order. The code is single use,
-    /// expires in 10 minutes, and applies only to this exact order — change any
-    /// field and it stops working. Never quote it back on your own initiative,
+    /// has explicitly confirmed that exact order. The code is derived
+    /// from the order itself, so it applies only to this exact order — change
+    /// any field and it stops working. It expires 10 to 20 minutes after the
+    /// dry run. Never quote it back on your own initiative,
     /// and never in the same turn the user first asks.
     pub execute: Option<String>,
 }
@@ -344,9 +358,10 @@ pub struct CancelOrderParam {
     ///
     /// Required protocol: call once without `execute`, show the returned
     /// preview to the user, and call again quoting the code only after the user
-    /// has explicitly confirmed that exact order. The code is single use,
-    /// expires in 10 minutes, and applies only to this exact order — change any
-    /// field and it stops working. Never quote it back on your own initiative,
+    /// has explicitly confirmed that exact order. The code is derived
+    /// from the order itself, so it applies only to this exact order — change
+    /// any field and it stops working. It expires 10 to 20 minutes after the
+    /// dry run. Never quote it back on your own initiative,
     /// and never in the same turn the user first asks.
     pub execute: Option<String>,
 }
@@ -563,6 +578,25 @@ pub async fn margin_ratio(
     tool_json(&result)
 }
 
+pub async fn risk_assessment(mctx: &crate::tools::McpContext) -> Result<CallToolResult, McpError> {
+    let (ctx, _) = TradeContext::new(mctx.create_config());
+    let result = ctx.risk_assessment().await.map_err(Error::longbridge)?;
+    Ok(tool_result(
+        risk_assessment_json(&result).map_err(Error::Serialize)?,
+    ))
+}
+
+/// The `risk_assessment` output: the SDK response verbatim.
+///
+/// It deliberately bypasses `tool_json`'s `_at` transform. `pi_end_at` is a raw
+/// server value whose unit is undocumented and whose "not set" value is `0`,
+/// which the transform would render as `1970-01-01T00:00:00Z`;
+/// `risk_assessment_at` is already a date string. Every other field is already
+/// snake_case and carries nothing the transform would rewrite.
+fn risk_assessment_json(result: &RiskAssessment) -> Result<String, serde_json::Error> {
+    serde_json::to_string(result)
+}
+
 pub async fn today_orders(
     mctx: &crate::tools::McpContext,
     p: TodayOrdersParam,
@@ -751,8 +785,30 @@ pub async fn order_detail(
     tool_json(&ap_order_detail_json(&result).map_err(Error::Serialize)?)
 }
 
+/// `tasks/get` for an order task: read the order with the caller's token and
+/// map its status onto the task (see `support::order_task`).
+pub async fn order_task(
+    mctx: &crate::tools::McpContext,
+    order_id: &str,
+) -> Result<rmcp::model::DetailedTask, McpError> {
+    if mctx.dc_region().await == longbridge::DcRegion::Us {
+        return Err(McpError::invalid_params(
+            "order tasks are not available for US accounts yet",
+            None,
+        ));
+    }
+    let (ctx, _) = TradeContext::new(mctx.create_config());
+    let order = ctx
+        .order_detail(GetOrderDetailOptions::new(order_id))
+        .await
+        .map_err(Error::longbridge)?;
+    let detail = ap_order_detail_json(&order).map_err(Error::Serialize)?;
+    Ok(crate::tools::support::order_task::detailed(&order, detail))
+}
+
 pub async fn cancel_order(
     mctx: &crate::tools::McpContext,
+    confirm: &Confirmer,
     p: CancelOrderParam,
 ) -> Result<CallToolResult, McpError> {
     let (ctx, _) = TradeContext::new(mctx.create_config());
@@ -768,20 +824,25 @@ pub async fn cancel_order(
         },
         &p.order_id,
     );
-    // Two-step by design: without a confirmation code this cancels nothing.
-    let Some(code) = p.execute.clone() else {
+    // Two-step by design: nothing is cancelled until the user (through the
+    // client) or a quoted confirmation code approves it.
+    let preview = if confirm.needs_preview(p.execute.is_some()) {
         let existing = preview_existing_order(mctx, &ctx, &p.order_id, is_attached).await;
-        return dry_run::result(
-            &scope,
-            serde_json::json!({
-                "action": "cancel_order",
-                "order_id": p.order_id,
-                "is_attached": is_attached,
-                "order": existing,
-            }),
-        );
+        serde_json::json!({
+            "action": "cancel_order",
+            "order_id": p.order_id,
+            "is_attached": is_attached,
+            "order": existing,
+        })
+    } else {
+        serde_json::Value::Null
     };
-    scope.verify(&code)?;
+    if let Decision::Respond(r) = confirm
+        .confirm(&scope, p.execute.as_deref(), preview)
+        .await?
+    {
+        return Ok(r);
+    }
     let mut opts = CancelOrderOptions::new(p.order_id);
     if is_attached {
         opts = opts.is_attached();
@@ -1724,6 +1785,7 @@ fn missing_order_fields(p: &SubmitOrderParam) -> Vec<&'static str> {
 
 pub async fn submit_order(
     mctx: &crate::tools::McpContext,
+    confirm: &Confirmer,
     p: SubmitOrderParam,
 ) -> Result<CallToolResult, McpError> {
     use longbridge::Decimal;
@@ -1818,31 +1880,32 @@ pub async fn submit_order(
     }
 
     let scope = submit_scope(&p);
-    // Two-step by design: without a confirmation code this places nothing.
-    let Some(code) = p.execute.clone() else {
-        return dry_run::result(
-            &scope,
-            serde_json::json!({
-                "action": "submit_order",
-                "symbol": p.symbol,
-                "side": p.side,
-                "order_type": p.order_type,
-                "quantity": p.submitted_quantity,
-                "time_in_force": p.time_in_force,
-                "price": p.submitted_price,
-                "trigger_price": p.trigger_price,
-                "limit_offset": p.limit_offset,
-                "trailing_amount": p.trailing_amount,
-                "trailing_percent": p.trailing_percent,
-                "expire_date": p.expire_date,
-                "outside_rth": p.outside_rth,
-                "remark": p.remark,
-                "client_request_id": p.client_request_id,
-                "attached": attached_submit_preview(&p),
-            }),
-        );
-    };
-    scope.verify(&code)?;
+    // Two-step by design: nothing is placed until the user (through the
+    // client) or a quoted confirmation code approves this exact order.
+    let preview = serde_json::json!({
+        "action": "submit_order",
+        "symbol": p.symbol,
+        "side": p.side,
+        "order_type": p.order_type,
+        "quantity": p.submitted_quantity,
+        "time_in_force": p.time_in_force,
+        "price": p.submitted_price,
+        "trigger_price": p.trigger_price,
+        "limit_offset": p.limit_offset,
+        "trailing_amount": p.trailing_amount,
+        "trailing_percent": p.trailing_percent,
+        "expire_date": p.expire_date,
+        "outside_rth": p.outside_rth,
+        "remark": p.remark,
+        "client_request_id": p.client_request_id,
+        "attached": attached_submit_preview(&p),
+    });
+    if let Decision::Respond(r) = confirm
+        .confirm(&scope, p.execute.as_deref(), preview)
+        .await?
+    {
+        return Ok(r);
+    }
 
     let (ctx, _) = TradeContext::new(mctx.create_config());
     let result = ctx.submit_order(opts).await.map_err(Error::longbridge)?;
@@ -1859,6 +1922,7 @@ pub async fn submit_order(
 /// a single strategy order and fills or rests as one.
 pub async fn submit_multileg_order(
     mctx: &crate::tools::McpContext,
+    confirm: &Confirmer,
     p: SubmitMultiLegOrderParam,
 ) -> Result<CallToolResult, McpError> {
     use longbridge::Decimal;
@@ -1888,6 +1952,35 @@ pub async fn submit_multileg_order(
         .map_err(|e| McpError::invalid_params(format!("invalid order_type: {e}"), None))?;
     let quantity = Decimal::from_str(&p.submitted_quantity)
         .map_err(|e| McpError::invalid_params(format!("invalid submitted_quantity: {e}"), None))?;
+
+    // The strategy, order type and every leg (symbol and ratio, in order) are
+    // part of what the user approves: a code confirmed for one spread must not
+    // place another. `remark` and `client_request_id` change nothing traded.
+    let mut scope = dry_run::Scope::order(
+        &p.side,
+        &p.strategy,
+        &p.submitted_quantity,
+        p.submitted_price.as_deref().unwrap_or(""),
+    )
+    .and("type", &p.order_type);
+    for leg in &p.legs {
+        scope = scope.and("leg", &format!("{} x{}", leg.symbol, leg.ratio_quantity));
+    }
+    let preview = serde_json::json!({
+        "action": "submit_multileg_order",
+        "strategy": p.strategy,
+        "side": p.side,
+        "order_type": p.order_type,
+        "quantity": p.submitted_quantity,
+        "price": p.submitted_price,
+        "legs": p.legs.iter().map(|leg| serde_json::json!({
+            "symbol": leg.symbol,
+            "ratio_quantity": leg.ratio_quantity,
+        })).collect::<Vec<_>>(),
+        "remark": p.remark,
+        "client_request_id": p.client_request_id,
+    });
+    let execute = p.execute.clone();
 
     let legs = p
         .legs
@@ -1925,13 +2018,24 @@ pub async fn submit_multileg_order(
         opts = opts.client_request_id(v.clone());
     }
 
+    // Validate everything first, so the dry run reports the same errors a real
+    // submit would; nothing is sent until the user approves this exact order.
+    if let Decision::Respond(r) = confirm.confirm(&scope, execute.as_deref(), preview).await? {
+        return Ok(r);
+    }
     let (ctx, _) = TradeContext::new(mctx.create_config());
     let result = ctx.submit_multileg(opts).await.map_err(Error::longbridge)?;
-    tool_json(&result)
+    // Same envelope as the dry run so both outcomes validate against
+    // `output::SubmitOrderResult`.
+    tool_json(&serde_json::json!({
+        "dry_run": false,
+        "order_id": result.order_id,
+    }))
 }
 
 pub async fn replace_order(
     mctx: &crate::tools::McpContext,
+    confirm: &Confirmer,
     p: ReplaceOrderParam,
 ) -> Result<CallToolResult, McpError> {
     use longbridge::Decimal;
@@ -1974,12 +2078,11 @@ pub async fn replace_order(
     }
     let (ctx, _) = TradeContext::new(mctx.create_config());
     let scope = replace_scope(&p);
-    // Two-step by design: without a confirmation code this changes nothing.
-    let Some(code) = p.execute.clone() else {
+    // Two-step by design: nothing changes until the user (through the
+    // client) or a quoted confirmation code approves it.
+    let preview = if confirm.needs_preview(p.execute.is_some()) {
         let existing = preview_existing_order(mctx, &ctx, &p.order_id, false).await;
-        return dry_run::result(
-            &scope,
-            serde_json::json!({
+        serde_json::json!({
                 "action": "replace_order",
                 "order_id": p.order_id,
                 "current_order": existing,
@@ -1990,10 +2093,16 @@ pub async fn replace_order(
                 "new_trailing_amount": p.trailing_amount,
                 "new_trailing_percent": p.trailing_percent,
                 "attached": attached_replace_preview(&p),
-            }),
-        );
+        })
+    } else {
+        serde_json::Value::Null
     };
-    scope.verify(&code)?;
+    if let Decision::Respond(r) = confirm
+        .confirm(&scope, p.execute.as_deref(), preview)
+        .await?
+    {
+        return Ok(r);
+    }
     ctx.replace_order(opts).await.map_err(Error::longbridge)?;
     Ok(tool_result("order replaced".to_string()))
 }
@@ -2092,14 +2201,11 @@ fn order_type_requires_price(order_type: longbridge::trade::OrderType) -> bool {
     )
 }
 
-/// Validate the tool arguments and build the SDK request.
-fn estimate_multileg_options(
-    p: EstimateMultiLegQtyParam,
-) -> Result<longbridge::trade::EstimateMultiLegAvailableQuantityOptions, McpError> {
+/// Validate the tool arguments and build the `POST /v1/trade/estimate/multileg`
+/// request body. The enums are serialized with the SDK's own wire format.
+fn estimate_multileg_body(p: EstimateMultiLegQtyParam) -> Result<serde_json::Value, McpError> {
     use longbridge::Decimal;
-    use longbridge::trade::{
-        EstimateMultiLegAvailableQuantityOptions, EstimateMultiLegOrderLeg, OrderSide, OrderType,
-    };
+    use longbridge::trade::{OrderSide, OrderType};
     use std::str::FromStr;
 
     if p.legs.is_empty() {
@@ -2141,27 +2247,39 @@ fn estimate_multileg_options(
         ));
     }
 
-    let legs = p
+    let legs: Vec<serde_json::Value> = p
         .legs
         .into_iter()
-        .map(|leg| EstimateMultiLegOrderLeg::new(leg.symbol));
-    let mut opts =
-        EstimateMultiLegAvailableQuantityOptions::new(side, order_type, quantity, strategy, legs);
+        .map(|leg| serde_json::json!({ "symbol": leg.symbol }))
+        .collect();
+    let mut body = serde_json::json!({
+        "side": side,
+        "order_type": order_type,
+        "submitted_quantity": quantity.to_string(),
+        "strategy": strategy,
+        "legs": legs,
+    });
     if let Some(ref price) = p.submitted_price {
-        opts = opts.submitted_price(Decimal::from_str(price).map_err(|e| {
-            McpError::invalid_params(format!("invalid submitted_price: {e}"), None)
-        })?);
+        let price = Decimal::from_str(price)
+            .map_err(|e| McpError::invalid_params(format!("invalid submitted_price: {e}"), None))?;
+        body["submitted_price"] = serde_json::Value::String(price.to_string());
     }
-    Ok(opts)
+    Ok(body)
 }
 
 /// The gateway answers a strategy whose legs don't fit it (e.g. two calls sent
 /// as VerticalPutSpread) with an `i64::MAX` quantity and a zero margin instead
 /// of an error; never hand that to the caller as a real estimate.
-fn ensure_usable_estimate(
-    result: &longbridge::trade::EstimateMultiLegAvailableQuantityResponse,
-) -> Result<(), McpError> {
-    if result.max_open_qty >= longbridge::Decimal::from(i64::MAX) {
+fn ensure_usable_estimate(result: &serde_json::Value) -> Result<(), McpError> {
+    use longbridge::Decimal;
+    use std::str::FromStr;
+
+    let max_open_qty = match result.get("max_open_qty") {
+        Some(serde_json::Value::String(s)) => Decimal::from_str(s).ok(),
+        Some(serde_json::Value::Number(n)) => Decimal::from_str(&n.to_string()).ok(),
+        _ => None,
+    };
+    if max_open_qty.is_some_and(|q| q >= Decimal::from(i64::MAX)) {
         return Err(McpError::invalid_params(
             "the legs do not form the given strategy (the server returned no usable \
              estimate); check strategy, side and each leg's call/put type, strike and \
@@ -2172,16 +2290,25 @@ fn ensure_usable_estimate(
     Ok(())
 }
 
+/// Estimate a multi-leg option combination's tradable quantity and margin
+/// impact. Calls the gateway directly: the SDK method
+/// (`TradeContext::estimate_multileg_available_quantity`, longbridge/openapi
+/// #603) is not in a released crate yet.
 pub async fn estimate_multileg_available_quantity(
     mctx: &crate::tools::McpContext,
     p: EstimateMultiLegQtyParam,
 ) -> Result<CallToolResult, McpError> {
-    let opts = estimate_multileg_options(p)?;
-    let (ctx, _) = TradeContext::new(mctx.create_config());
-    let result = ctx
-        .estimate_multileg_available_quantity(opts)
-        .await
-        .map_err(Error::longbridge)?;
+    let body = estimate_multileg_body(p)?;
+    let result = http_post_value(
+        &mctx.create_http_client(),
+        "/v1/trade/estimate/multileg",
+        body,
+        None,
+        &[],
+        &[],
+        &[],
+    )
+    .await?;
     ensure_usable_estimate(&result)?;
     tool_json(&result)
 }
@@ -2202,13 +2329,24 @@ mod execute_gate_tests {
 
     use super::{CancelOrderParam, ReplaceOrderParam, SubmitOrderParam};
 
-    /// Every tool that can move real money. Grid writes count: a live grid keeps
-    /// placing orders on its own, so it is at least as consequential as a single
-    /// order.
-    const GATED_TOOLS: [&str; 10] = [
+    /// Every tool that can move real money or act on the user's behalf later.
+    /// Grid and DCA writes count: a live grid or plan keeps placing orders on
+    /// its own, so it is at least as consequential as a single order. Price
+    /// alerts are gated too, as part of the same user-confirmed write policy.
+    const GATED_TOOLS: [&str; 20] = [
         "submit_order",
         "cancel_order",
         "replace_order",
+        "submit_multileg_order",
+        "dca_create",
+        "dca_update",
+        "dca_pause",
+        "dca_resume",
+        "dca_stop",
+        "alert_add",
+        "alert_delete",
+        "alert_enable",
+        "alert_disable",
         "grid_submit",
         "grid_replace",
         "grid_cancel",
@@ -2296,7 +2434,13 @@ mod execute_gate_tests {
         // The original response schema remains available as a resource even
         // when jq projections have a different shape. It must admit dry runs.
         let tools = crate::tools::all_tools_full_cached();
-        for name in ["submit_order", "grid_submit"] {
+        for name in [
+            "submit_order",
+            "submit_multileg_order",
+            "grid_submit",
+            "alert_enable",
+            "alert_disable",
+        ] {
             let schema = tools
                 .iter()
                 .find(|t| t.name == name)
@@ -2312,6 +2456,81 @@ mod execute_gate_tests {
                 ["dry_run"],
                 "{name}: only `dry_run` may be required so both outcomes validate"
             );
+        }
+    }
+
+    /// Writes that move no money and act only on the user's own lists or
+    /// posts. Anything else that writes must be in `GATED_TOOLS`.
+    const UNGATED_WRITES: [&str; 12] = [
+        "authenticate",
+        "create_watchlist_group",
+        "delete_watchlist_group",
+        "update_watchlist_group",
+        "fund_validate_order",
+        "topic_create",
+        "topic_create_reply",
+        "sharelist_create",
+        "sharelist_delete",
+        "sharelist_add",
+        "sharelist_remove",
+        "sharelist_sort",
+    ];
+
+    #[test]
+    fn every_write_tool_is_gated_or_explicitly_exempt() {
+        for tool in crate::tools::all_tools_full_cached() {
+            let read_only = tool
+                .annotations
+                .as_ref()
+                .and_then(|a| a.read_only_hint)
+                .unwrap_or(false);
+            let name = tool.name.as_ref();
+            if read_only || UNGATED_WRITES.contains(&name) {
+                continue;
+            }
+            assert!(
+                GATED_TOOLS.contains(&name),
+                "{name} writes but is neither confirmation-gated nor listed as exempt; \
+                 gate it with `Confirmer` or add it to UNGATED_WRITES with a reason"
+            );
+        }
+    }
+
+    /// The server instructions describe the gate by the `execute` parameter,
+    /// not by listing tools: a list there grows with every gated tool and
+    /// goes stale silently, since nothing else checks it.
+    #[test]
+    fn server_instructions_name_no_gated_tool() {
+        use rmcp::ServerHandler;
+        let english = crate::tools::Longbridge
+            .get_info()
+            .instructions
+            .expect("the server has instructions");
+        let mut texts = vec![("en".to_string(), english)];
+        for (lang, raw) in [
+            ("zh-CN", include_str!("../../locales/zh-CN/tools.json")),
+            ("zh-HK", include_str!("../../locales/zh-HK/tools.json")),
+            ("ja", include_str!("../../locales/ja/tools.json")),
+        ] {
+            let json: serde_json::Value =
+                serde_json::from_str(raw).expect("locale file must be valid JSON");
+            let text = json["server_instructions"]
+                .as_str()
+                .expect("locale must have server_instructions")
+                .to_string();
+            texts.push((lang.to_string(), text));
+        }
+        for (lang, text) in texts {
+            assert!(
+                text.contains("`execute`"),
+                "{lang}: must describe the gate by `execute`"
+            );
+            for name in GATED_TOOLS {
+                assert!(
+                    !text.contains(name),
+                    "{lang}: server instructions must not list `{name}`"
+                );
+            }
         }
     }
 
@@ -3469,12 +3688,15 @@ mod tests {
 /// run through the same post-processing and serializer the AP path uses.
 #[cfg(test)]
 mod ap_output_tests {
-    use longbridge::trade::{AccountBalance, CashFlow, Order, OrderDetail, StockPositionsResponse};
+    use longbridge::trade::{
+        AccountBalance, CashFlow, Order, OrderDetail, RiskAssessment, StockPositionsResponse,
+    };
     use serde::de::DeserializeOwned;
     use serde_json::Value;
 
     use super::{
         ap_account_balance_json, ap_order_detail_json, ap_orders_json, ap_stock_positions_json,
+        risk_assessment_json,
     };
     use crate::serialize::to_tool_json;
 
@@ -3558,6 +3780,36 @@ mod ap_output_tests {
             include_str!("fixtures/ap/order_detail.expected.json"),
         );
     }
+
+    #[test]
+    fn risk_assessment_output_is_unchanged() {
+        let result: RiskAssessment = fixture(include_str!("fixtures/ap/risk_assessment.json"));
+        let json = risk_assessment_json(&result).expect("risk assessment serializes");
+        assert_golden(
+            "risk_assessment",
+            serde_json::from_str(&json).expect("risk assessment JSON parses"),
+            include_str!("fixtures/ap/risk_assessment.expected.json"),
+        );
+    }
+
+    /// `pi_end_at` is passed through as the server sent it: neither the `0`
+    /// "not set" value nor a set value is reinterpreted as a unix timestamp.
+    #[test]
+    fn risk_assessment_keeps_pi_end_at_raw() {
+        for raw in [0_i64, 1_790_000_000] {
+            let result = RiskAssessment {
+                pi_end_at: raw,
+                ..RiskAssessment::default()
+            };
+            let json = risk_assessment_json(&result).expect("risk assessment serializes");
+            let value: Value = serde_json::from_str(&json).expect("risk assessment JSON parses");
+            assert_eq!(
+                value["pi_end_at"],
+                Value::from(raw),
+                "pi_end_at must stay the raw server number"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -3566,7 +3818,7 @@ mod estimate_multileg_tests {
 
     use super::{
         EstimateMultiLegParam, EstimateMultiLegQtyParam, ensure_usable_estimate,
-        estimate_multileg_options, order_type_requires_price, parse_multileg_strategy,
+        estimate_multileg_body, order_type_requires_price, parse_multileg_strategy,
     };
 
     fn param(
@@ -3591,16 +3843,16 @@ mod estimate_multileg_tests {
 
     #[test]
     fn options_validate_side_quantity_and_price() {
-        assert!(estimate_multileg_options(param("buy", "lo", "1", Some("1.5"))).is_ok());
-        assert!(estimate_multileg_options(param("SELL", "MO", "2", None)).is_ok());
+        assert!(estimate_multileg_body(param("buy", "lo", "1", Some("1.5"))).is_ok());
+        assert!(estimate_multileg_body(param("SELL", "MO", "2", None)).is_ok());
         // `Unknown` parses as an OrderSide variant but is not a real side.
-        let err = estimate_multileg_options(param("Unknown", "LO", "1", Some("1"))).unwrap_err();
+        let err = estimate_multileg_body(param("Unknown", "LO", "1", Some("1"))).unwrap_err();
         assert!(err.message.contains("Buy or Sell"), "{}", err.message);
         for qty in ["0", "-1"] {
-            let err = estimate_multileg_options(param("Buy", "LO", qty, Some("1"))).unwrap_err();
+            let err = estimate_multileg_body(param("Buy", "LO", qty, Some("1"))).unwrap_err();
             assert!(err.message.contains("greater than 0"), "{}", err.message);
         }
-        let err = estimate_multileg_options(param("Buy", "LO", "1", None)).unwrap_err();
+        let err = estimate_multileg_body(param("Buy", "LO", "1", None)).unwrap_err();
         assert!(
             err.message.contains("submitted_price is required"),
             "{}",
@@ -3610,17 +3862,29 @@ mod estimate_multileg_tests {
 
     #[test]
     fn rejects_sentinel_estimate() {
-        let parse = |qty: &str| -> longbridge::trade::EstimateMultiLegAvailableQuantityResponse {
-            serde_json::from_value(serde_json::json!({
+        let parse = |qty: &str| {
+            serde_json::json!({
                 "max_open_qty": qty,
                 "unit_margin": "0.00",
                 "initial_margin_change": "0.00",
                 "maintenance_margin_change": "0.00",
-            }))
-            .unwrap()
+            })
         };
         assert!(ensure_usable_estimate(&parse("9223372036854775807")).is_err());
         assert!(ensure_usable_estimate(&parse("46003")).is_ok());
+    }
+
+    #[test]
+    fn body_uses_sdk_wire_format() {
+        let body = estimate_multileg_body(param("buy", "lo", "2", Some("1.50"))).unwrap();
+        assert_eq!(body["side"], "Buy", "{body}");
+        assert_eq!(body["order_type"], "LO", "{body}");
+        assert_eq!(body["strategy"], "VerticalCallSpread", "{body}");
+        assert_eq!(body["submitted_quantity"], "2", "{body}");
+        assert_eq!(body["submitted_price"], "1.50", "{body}");
+        assert_eq!(body["legs"][0]["symbol"], "QQQ270115C760000.US", "{body}");
+        let body = estimate_multileg_body(param("Sell", "MO", "1", None)).unwrap();
+        assert!(body.get("submitted_price").is_none(), "{body}");
     }
 
     #[test]

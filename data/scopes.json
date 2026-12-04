@@ -97,6 +97,7 @@
         "quote",
         "rank_categories",
         "rank_list",
+        "risk_assessment",
         "screener_indicators",
         "screener_recommend_strategies",
         "screener_search",
@@ -136,7 +137,9 @@
         "valuation_rank",
         "warrant_issuers",
         "warrant_list",
-        "warrant_quote"
+        "warrant_quote",
+        "macrodata",
+        "macrodata_indicators"
       ]
     },
     {
@@ -161,7 +164,11 @@
         "account_balance",
         "bank_cards",
         "cash_flow",
+        "coupon_orders",
+        "coupons",
         "deposits",
+        "edda_authorizations",
+        "edda_status",
         "fund_position",
         "fund_position_dividends",
         "fund_position_nav",
@@ -176,10 +183,13 @@
         "profit_analysis",
         "profit_analysis_detail",
         "profit_analysis_realized",
+        "reward_records",
         "short_margin",
         "statement_export",
         "statement_list",
         "stock_positions",
+        "stock_transfers_in",
+        "stock_transfers_out",
         "withdrawals"
       ]
     },

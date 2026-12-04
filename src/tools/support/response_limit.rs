@@ -8,7 +8,7 @@
 //! oversized results are trimmed here instead, keeping valid JSON and telling
 //! the model what was cut and how to ask for less.
 
-use rmcp::model::{CallToolResult, Content};
+use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::Value;
 
 /// Largest result text, in UTF-8 bytes, returned as-is. Sized for the
@@ -28,9 +28,32 @@ struct Cut {
     kept_latest: bool,
 }
 
+/// How the truncation note tells the model to get the rest of a cut array.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestHint {
+    /// The result is the tool's own response: suggest a `_jq` slice of it.
+    Response,
+    /// The result is the output of the caller's `_jq` filter: a slice path
+    /// is relative to that output, so suggest appending it to the filter.
+    /// Used as a standalone `_jq` on the original response, it would select
+    /// unrelated data.
+    AppendToFilter,
+    /// The tool is not read-only and has already run: suggest nothing that
+    /// means calling it again.
+    None,
+}
+
+/// [`limit_with`] for a tool's own response ([`RestHint::Response`]); tests
+/// use it, callers pick the hint explicitly.
+#[cfg(test)]
+pub fn limit(result: CallToolResult) -> (CallToolResult, bool) {
+    limit_with(result, RestHint::Response)
+}
+
 /// Trim `result` to [`MAX_RESPONSE_BYTES`] when it is a successful JSON result
-/// over the limit. Returns the result and whether it was trimmed.
-pub fn limit(mut result: CallToolResult) -> (CallToolResult, bool) {
+/// over the limit, pointing at the rest of a cut array as `hint` says.
+/// Returns the result and whether it was trimmed.
+pub fn limit_with(mut result: CallToolResult, hint: RestHint) -> (CallToolResult, bool) {
     if result.is_error == Some(true) || result.content.len() != 1 {
         return (result, false);
     }
@@ -53,12 +76,12 @@ pub fn limit(mut result: CallToolResult) -> (CallToolResult, bool) {
         // The note goes first: some clients surface only the first block, and
         // a model must not read a partial result as complete.
         result.content = vec![
-            Content::text(format!(
+            ContentBlock::text(format!(
                 "[TRUNCATED — partial result: the result was {} bytes, over the \
                  {MAX_RESPONSE_BYTES}-byte limit; narrow the request]",
                 text.len()
             )),
-            Content::text(clipped),
+            ContentBlock::text(clipped),
         ];
         return (result, true);
     };
@@ -124,22 +147,36 @@ pub fn limit(mut result: CallToolResult) -> (CallToolResult, bool) {
     }
     // Most tools that overflow take no range or count argument, so name the
     // concrete _jq slice that returns the rest of the first cut array.
-    let rest = cuts.first().map_or_else(String::new, |c| {
+    let slice = cuts.first().map(|c| {
         let slice = if c.kept_latest {
             format!("[:{}]", c.total - c.kept)
         } else {
             format!("[{}:]", c.kept)
         };
-        format!(
-            " (e.g. _jq `{}{slice}` returns the rest of {})",
-            jq_path(&c.pointer),
-            c.path
-        )
+        (format!("{}{slice}", jq_path(&c.pointer)), c.path.clone())
     });
+    let advice = match (hint, slice) {
+        (RestHint::Response, Some((slice, path))) => format!(
+            "If the tool takes a date range or count, narrow it; otherwise select fields or a \
+             slice with _jq (e.g. _jq `{slice}` returns the rest of {path})"
+        ),
+        (RestHint::Response, None) => "If the tool takes a date range or count, narrow it; \
+             otherwise select fields or a slice with _jq"
+            .to_string(),
+        (RestHint::AppendToFilter, Some((slice, path))) => format!(
+            "This is the output of your _jq filter: narrow the filter, or append a slice to it \
+             (e.g. append `| {slice}` to your _jq to get the rest of {path})"
+        ),
+        (RestHint::AppendToFilter, None) => {
+            "This is the output of your _jq filter: narrow the filter".to_string()
+        }
+        (RestHint::None, _) => "The tool is not read-only and has already run: do not call it \
+             again just to get the rest"
+            .to_string(),
+    };
     let note = format!(
         "[TRUNCATED — partial result, do not treat it as complete: {}. The full result was {} \
-         bytes, over the client's tool-result size limit. If the tool takes a date range or \
-         count, narrow it; otherwise select fields or a slice with _jq{rest}.]",
+         bytes, over the client's tool-result size limit. {advice}.]",
         summary.join("; "),
         text.len()
     );
@@ -152,7 +189,10 @@ pub fn limit(mut result: CallToolResult) -> (CallToolResult, bool) {
         );
     }
     // The note goes first: some clients surface only the first block.
-    result.content = vec![Content::text(note), Content::text(value.to_string())];
+    result.content = vec![
+        ContentBlock::text(note),
+        ContentBlock::text(value.to_string()),
+    ];
     result.structured_content = None;
     (result, true)
 }
@@ -329,7 +369,7 @@ mod tests {
         let rows: Vec<_> = (0..2000)
             .map(|i| json!({ "id": i, "name": "x".repeat(20) }))
             .collect();
-        let (result, trimmed) = limit(CallToolResult::success(vec![Content::text(
+        let (result, trimmed) = limit(CallToolResult::success(vec![ContentBlock::text(
             json!({ "items": rows }).to_string(),
         )]));
         assert!(trimmed, "an oversized result must be trimmed");
@@ -351,7 +391,7 @@ mod tests {
 
     #[test]
     fn small_results_pass_through() {
-        let result = CallToolResult::success(vec![Content::text(r#"{"a":1}"#)]);
+        let result = CallToolResult::success(vec![ContentBlock::text(r#"{"a":1}"#)]);
         let (out, trimmed) = limit(result.clone());
         assert!(!trimmed, "a small result must not be trimmed");
         assert_eq!(out, result);
@@ -365,7 +405,7 @@ mod tests {
         let candles: Vec<Value> = (0..2000)
             .map(|i| json!({"timestamp": format!("{}", first + i * 86_400), "close": "123.456789", "volume": "123456789"}))
             .collect();
-        let result = CallToolResult::success(vec![Content::text(json!(candles).to_string())]);
+        let result = CallToolResult::success(vec![ContentBlock::text(json!(candles).to_string())]);
         let (out, trimmed) = limit(result);
         assert!(trimmed, "an oversized result must be trimmed");
         let body = text_of(&out, 1);
@@ -397,7 +437,7 @@ mod tests {
                 json!({"timestamp": ts, "close": "123.456789", "volume": "123456789", "turnover": "98765432.1"})
             })
             .collect();
-        let result = CallToolResult::success(vec![Content::text(json!(bars).to_string())]);
+        let result = CallToolResult::success(vec![ContentBlock::text(json!(bars).to_string())]);
         let (out, trimmed) = limit(result);
         assert!(trimmed, "960 minute bars exceed the limit");
         let kept: Vec<Value> = serde_json::from_str(&text_of(&out, 1)).expect("still valid JSON");
@@ -424,7 +464,7 @@ mod tests {
             })
             .collect();
         let doc = json!({"list": {"b_s": {"indicators": indicators}}});
-        let result = CallToolResult::success(vec![Content::text(doc.to_string())]);
+        let result = CallToolResult::success(vec![ContentBlock::text(doc.to_string())]);
         let (out, trimmed) = limit(result);
         assert!(trimmed, "the report exceeds the limit");
         let body: Value = serde_json::from_str(&text_of(&out, 1)).expect("still valid JSON");
@@ -449,7 +489,7 @@ mod tests {
             })
             .collect();
         let result =
-            CallToolResult::success(vec![Content::text(json!({"list": days}).to_string())]);
+            CallToolResult::success(vec![ContentBlock::text(json!({"list": days}).to_string())]);
         let (out, trimmed) = limit(result);
         assert!(trimmed, "an oversized result must be trimmed");
         let body: Value = serde_json::from_str(&text_of(&out, 1)).unwrap();
@@ -472,7 +512,7 @@ mod tests {
             )
             .collect();
         let doc = json!({"list": [{"date": "2026-10-16", "infos": infos}], "partial": false});
-        let result = CallToolResult::success(vec![Content::text(doc.to_string())]);
+        let result = CallToolResult::success(vec![ContentBlock::text(doc.to_string())]);
         let (out, trimmed) = limit(result);
         assert!(trimmed, "an oversized result must be trimmed");
         let body: Value = serde_json::from_str(&text_of(&out, 1)).unwrap();
@@ -496,7 +536,7 @@ mod tests {
     #[test]
     fn errors_are_never_trimmed() {
         let big = "x".repeat(MAX_RESPONSE_BYTES * 2);
-        let result = CallToolResult::error(vec![Content::text(big)]);
+        let result = CallToolResult::error(vec![ContentBlock::text(big)]);
         let (_, trimmed) = limit(result);
         assert!(!trimmed, "an error result must never be trimmed");
     }
