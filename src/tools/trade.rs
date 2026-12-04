@@ -21,7 +21,7 @@ use crate::error::Error;
 use crate::serialize::{strip_nulls, strip_trailing_zeros};
 use crate::tools::support::confirm::{Confirmer, Decision};
 use crate::tools::support::dry_run;
-use crate::tools::support::http_client::{http_get_tool, http_post_value};
+use crate::tools::support::http_client::http_get_tool;
 use crate::tools::support::parse;
 use crate::tools::support::tolerant::{
     tolerant_id_string, tolerant_option_id_string, tolerant_option_string, tolerant_string,
@@ -2201,11 +2201,14 @@ fn order_type_requires_price(order_type: longbridge::trade::OrderType) -> bool {
     )
 }
 
-/// Validate the tool arguments and build the `POST /v1/trade/estimate/multileg`
-/// request body. The enums are serialized with the SDK's own wire format.
-fn estimate_multileg_body(p: EstimateMultiLegQtyParam) -> Result<serde_json::Value, McpError> {
+/// Validate the tool arguments and build the SDK request.
+fn estimate_multileg_options(
+    p: EstimateMultiLegQtyParam,
+) -> Result<longbridge::trade::EstimateMultiLegAvailableQuantityOptions, McpError> {
     use longbridge::Decimal;
-    use longbridge::trade::{OrderSide, OrderType};
+    use longbridge::trade::{
+        EstimateMultiLegAvailableQuantityOptions, EstimateMultiLegOrderLeg, OrderSide, OrderType,
+    };
     use std::str::FromStr;
 
     if p.legs.is_empty() {
@@ -2247,39 +2250,27 @@ fn estimate_multileg_body(p: EstimateMultiLegQtyParam) -> Result<serde_json::Val
         ));
     }
 
-    let legs: Vec<serde_json::Value> = p
+    let legs = p
         .legs
         .into_iter()
-        .map(|leg| serde_json::json!({ "symbol": leg.symbol }))
-        .collect();
-    let mut body = serde_json::json!({
-        "side": side,
-        "order_type": order_type,
-        "submitted_quantity": quantity.to_string(),
-        "strategy": strategy,
-        "legs": legs,
-    });
+        .map(|leg| EstimateMultiLegOrderLeg::new(leg.symbol));
+    let mut opts =
+        EstimateMultiLegAvailableQuantityOptions::new(side, order_type, quantity, strategy, legs);
     if let Some(ref price) = p.submitted_price {
-        let price = Decimal::from_str(price)
-            .map_err(|e| McpError::invalid_params(format!("invalid submitted_price: {e}"), None))?;
-        body["submitted_price"] = serde_json::Value::String(price.to_string());
+        opts = opts.submitted_price(Decimal::from_str(price).map_err(|e| {
+            McpError::invalid_params(format!("invalid submitted_price: {e}"), None)
+        })?);
     }
-    Ok(body)
+    Ok(opts)
 }
 
 /// The gateway answers a strategy whose legs don't fit it (e.g. two calls sent
 /// as VerticalPutSpread) with an `i64::MAX` quantity and a zero margin instead
 /// of an error; never hand that to the caller as a real estimate.
-fn ensure_usable_estimate(result: &serde_json::Value) -> Result<(), McpError> {
-    use longbridge::Decimal;
-    use std::str::FromStr;
-
-    let max_open_qty = match result.get("max_open_qty") {
-        Some(serde_json::Value::String(s)) => Decimal::from_str(s).ok(),
-        Some(serde_json::Value::Number(n)) => Decimal::from_str(&n.to_string()).ok(),
-        _ => None,
-    };
-    if max_open_qty.is_some_and(|q| q >= Decimal::from(i64::MAX)) {
+fn ensure_usable_estimate(
+    result: &longbridge::trade::EstimateMultiLegAvailableQuantityResponse,
+) -> Result<(), McpError> {
+    if result.max_open_qty >= longbridge::Decimal::from(i64::MAX) {
         return Err(McpError::invalid_params(
             "the legs do not form the given strategy (the server returned no usable \
              estimate); check strategy, side and each leg's call/put type, strike and \
@@ -2290,25 +2281,16 @@ fn ensure_usable_estimate(result: &serde_json::Value) -> Result<(), McpError> {
     Ok(())
 }
 
-/// Estimate a multi-leg option combination's tradable quantity and margin
-/// impact. Calls the gateway directly: the SDK method
-/// (`TradeContext::estimate_multileg_available_quantity`, longbridge/openapi
-/// #603) is not in a released crate yet.
 pub async fn estimate_multileg_available_quantity(
     mctx: &crate::tools::McpContext,
     p: EstimateMultiLegQtyParam,
 ) -> Result<CallToolResult, McpError> {
-    let body = estimate_multileg_body(p)?;
-    let result = http_post_value(
-        &mctx.create_http_client(),
-        "/v1/trade/estimate/multileg",
-        body,
-        None,
-        &[],
-        &[],
-        &[],
-    )
-    .await?;
+    let opts = estimate_multileg_options(p)?;
+    let (ctx, _) = TradeContext::new(mctx.create_config());
+    let result = ctx
+        .estimate_multileg_available_quantity(opts)
+        .await
+        .map_err(Error::longbridge)?;
     ensure_usable_estimate(&result)?;
     tool_json(&result)
 }
@@ -3818,7 +3800,7 @@ mod estimate_multileg_tests {
 
     use super::{
         EstimateMultiLegParam, EstimateMultiLegQtyParam, ensure_usable_estimate,
-        estimate_multileg_body, order_type_requires_price, parse_multileg_strategy,
+        estimate_multileg_options, order_type_requires_price, parse_multileg_strategy,
     };
 
     fn param(
@@ -3843,16 +3825,16 @@ mod estimate_multileg_tests {
 
     #[test]
     fn options_validate_side_quantity_and_price() {
-        assert!(estimate_multileg_body(param("buy", "lo", "1", Some("1.5"))).is_ok());
-        assert!(estimate_multileg_body(param("SELL", "MO", "2", None)).is_ok());
+        assert!(estimate_multileg_options(param("buy", "lo", "1", Some("1.5"))).is_ok());
+        assert!(estimate_multileg_options(param("SELL", "MO", "2", None)).is_ok());
         // `Unknown` parses as an OrderSide variant but is not a real side.
-        let err = estimate_multileg_body(param("Unknown", "LO", "1", Some("1"))).unwrap_err();
+        let err = estimate_multileg_options(param("Unknown", "LO", "1", Some("1"))).unwrap_err();
         assert!(err.message.contains("Buy or Sell"), "{}", err.message);
         for qty in ["0", "-1"] {
-            let err = estimate_multileg_body(param("Buy", "LO", qty, Some("1"))).unwrap_err();
+            let err = estimate_multileg_options(param("Buy", "LO", qty, Some("1"))).unwrap_err();
             assert!(err.message.contains("greater than 0"), "{}", err.message);
         }
-        let err = estimate_multileg_body(param("Buy", "LO", "1", None)).unwrap_err();
+        let err = estimate_multileg_options(param("Buy", "LO", "1", None)).unwrap_err();
         assert!(
             err.message.contains("submitted_price is required"),
             "{}",
@@ -3862,29 +3844,17 @@ mod estimate_multileg_tests {
 
     #[test]
     fn rejects_sentinel_estimate() {
-        let parse = |qty: &str| {
-            serde_json::json!({
+        let parse = |qty: &str| -> longbridge::trade::EstimateMultiLegAvailableQuantityResponse {
+            serde_json::from_value(serde_json::json!({
                 "max_open_qty": qty,
                 "unit_margin": "0.00",
                 "initial_margin_change": "0.00",
                 "maintenance_margin_change": "0.00",
-            })
+            }))
+            .unwrap()
         };
         assert!(ensure_usable_estimate(&parse("9223372036854775807")).is_err());
         assert!(ensure_usable_estimate(&parse("46003")).is_ok());
-    }
-
-    #[test]
-    fn body_uses_sdk_wire_format() {
-        let body = estimate_multileg_body(param("buy", "lo", "2", Some("1.50"))).unwrap();
-        assert_eq!(body["side"], "Buy", "{body}");
-        assert_eq!(body["order_type"], "LO", "{body}");
-        assert_eq!(body["strategy"], "VerticalCallSpread", "{body}");
-        assert_eq!(body["submitted_quantity"], "2", "{body}");
-        assert_eq!(body["submitted_price"], "1.50", "{body}");
-        assert_eq!(body["legs"][0]["symbol"], "QQQ270115C760000.US", "{body}");
-        let body = estimate_multileg_body(param("Sell", "MO", "1", None)).unwrap();
-        assert!(body.get("submitted_price").is_none(), "{body}");
     }
 
     #[test]
