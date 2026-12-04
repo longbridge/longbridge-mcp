@@ -2,7 +2,7 @@ use rmcp::model::ErrorData as McpError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("longbridge: {}", sanitize_longbridge_error(.0))]
+    #[error("{}", sanitize_longbridge_error(.0))]
     Longbridge(Box<longbridge::Error>),
     #[error("serialize: {0}")]
     Serialize(#[from] serde_json::Error),

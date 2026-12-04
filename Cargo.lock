@@ -1651,9 +1651,8 @@ checksum = "0ceec5bc11778974d1bcb055b18002eba7f4b3518b6a0081b3af5f21666da9ad"
 
 [[package]]
 name = "longbridge"
-version = "5.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ce763adf7f1c01851167b35243e81d00b19e4f625271a943e2d8b3283534b5e1"
+version = "5.6.1"
+source = "git+https://github.com/longbridge/openapi?branch=fix%2Foauth-skip-empty-api-key#8a508959a73846e49215768dc67c23e9874059a2"
 dependencies = [
  "anyhow",
  "bitflags 2.13.1",
@@ -1688,9 +1687,8 @@ dependencies = [
 
 [[package]]
 name = "longbridge-candlesticks"
-version = "5.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae65906ed448aad53b2d6fa897550b5a37c01d51dbfcc815004d71a20877ebba"
+version = "5.6.1"
+source = "git+https://github.com/longbridge/openapi?branch=fix%2Foauth-skip-empty-api-key#8a508959a73846e49215768dc67c23e9874059a2"
 dependencies = [
  "bitflags 2.13.1",
  "num-traits",
@@ -1701,18 +1699,16 @@ dependencies = [
 
 [[package]]
 name = "longbridge-geo"
-version = "5.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cfea4c2faeee922be3b21bce9890670f8edf50215a8dc16d7576f778734ea14b"
+version = "5.6.1"
+source = "git+https://github.com/longbridge/openapi?branch=fix%2Foauth-skip-empty-api-key#8a508959a73846e49215768dc67c23e9874059a2"
 dependencies = [
  "reqwest",
 ]
 
 [[package]]
 name = "longbridge-httpcli"
-version = "5.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f1b0fdb53209400dc6557fe162b168613378b53bac636db8616e0eb87467e0f"
+version = "5.6.1"
+source = "git+https://github.com/longbridge/openapi?branch=fix%2Foauth-skip-empty-api-key#8a508959a73846e49215768dc67c23e9874059a2"
 dependencies = [
  "dotenv",
  "eventsource-stream",
@@ -1774,9 +1770,8 @@ dependencies = [
 
 [[package]]
 name = "longbridge-oauth"
-version = "5.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00551f12802e25d9c2b265f35849cb55f647f3cbbaf1377b14342cae3e428e73"
+version = "5.6.1"
+source = "git+https://github.com/longbridge/openapi?branch=fix%2Foauth-skip-empty-api-key#8a508959a73846e49215768dc67c23e9874059a2"
 dependencies = [
  "dirs",
  "futures-util",
@@ -1792,9 +1787,8 @@ dependencies = [
 
 [[package]]
 name = "longbridge-proto"
-version = "5.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fca32cfd4a5301dec5f1fb7bd69bb10bd9154bf8556d3312b1a0f6fbf497e629"
+version = "5.6.1"
+source = "git+https://github.com/longbridge/openapi?branch=fix%2Foauth-skip-empty-api-key#8a508959a73846e49215768dc67c23e9874059a2"
 dependencies = [
  "prost",
  "serde",
@@ -1802,9 +1796,8 @@ dependencies = [
 
 [[package]]
 name = "longbridge-wscli"
-version = "5.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b03ed3bfb06f03646439de7e8dc2a0dde6b4f6145409eb057ca8344b79ad044"
+version = "5.6.1"
+source = "git+https://github.com/longbridge/openapi?branch=fix%2Foauth-skip-empty-api-key#8a508959a73846e49215768dc67c23e9874059a2"
 dependencies = [
  "byteorder",
  "flate2",

@@ -4,8 +4,8 @@ version = "0.18.2"
 edition = "2024"
 
 [dependencies]
-longbridge = "5.5"
-longbridge-proto = "5.5"
+longbridge = "5.6"
+longbridge-proto = "5.6"
 rust_decimal = "1"
 rmcp = { version = "3.11", features = [
     "skills-fs",
@@ -63,3 +63,15 @@ jaq-json = { version = "2.0", features = ["serde"] }
 # crate keeps `#![forbid(unsafe_code)]`).
 [target.'cfg(unix)'.dependencies]
 rlimit = "0.11"
+
+# TEMPORARY: the SDK fix from longbridge/openapi#643 (no empty X-Api-Key, which
+# the gateway rejects for partner tokens). Replace with the released SDK
+# version before merging.
+[patch.crates-io]
+longbridge = { git = "https://github.com/longbridge/openapi", branch = "fix/oauth-skip-empty-api-key" }
+longbridge-httpcli = { git = "https://github.com/longbridge/openapi", branch = "fix/oauth-skip-empty-api-key" }
+longbridge-wscli = { git = "https://github.com/longbridge/openapi", branch = "fix/oauth-skip-empty-api-key" }
+longbridge-proto = { git = "https://github.com/longbridge/openapi", branch = "fix/oauth-skip-empty-api-key" }
+longbridge-oauth = { git = "https://github.com/longbridge/openapi", branch = "fix/oauth-skip-empty-api-key" }
+longbridge-geo = { git = "https://github.com/longbridge/openapi", branch = "fix/oauth-skip-empty-api-key" }
+longbridge-candlesticks = { git = "https://github.com/longbridge/openapi", branch = "fix/oauth-skip-empty-api-key" }
