@@ -12,14 +12,16 @@
         "available_cash": "95000",
         "frozen_cash": "5000",
         "settling_cash": "0",
-        "currency": "HKD"
+        "currency": "HKD",
+        "redemption_cash": "0"
       },
       {
         "withdraw_cash": "100.5",
         "available_cash": "100.5",
         "frozen_cash": "0",
         "settling_cash": "0",
-        "currency": "USD"
+        "currency": "USD",
+        "redemption_cash": "0"
       }
     ],
     "net_assets": "130000",
