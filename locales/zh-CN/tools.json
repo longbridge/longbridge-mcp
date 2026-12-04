@@ -1041,7 +1041,7 @@
     },
     "trade_stats": {
       "title": "成交统计",
-      "description": "获取用于价量分布的成交统计（按价格的主动买/主动卖/中性盘分布），返回 {trades[]{price, buy_amount, sell_amount, neutral_amount}, statistics{avgprice, trades_count, total_amount, buy, sell, neutral, preclose, timestamp, trade_date[]}}时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
+      "description": "获取用于价量分布的成交统计（按价格的主动买/主动卖/中性盘分布），返回 {trades[]{price, buy_amount, sell_amount, neutral_amount}, statistics{avgprice, trades_count, total_amount, buy, sell, neutral, preclose, timestamp, trade_date[]}}时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。不支持指数（如 HSI.HK、.DJI.US）。",
       "properties": {
         "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
       }

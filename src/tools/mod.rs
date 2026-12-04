@@ -492,6 +492,13 @@ fn error_hint(err: &McpError) -> Option<&'static str> {
             "Hint: check the argument values against this tool's input schema, then retry.",
         );
     }
+    if is_index_unsupported(err) {
+        return Some(
+            "Hint: this data is not available for an index (e.g. HSI.HK, .DJI.US); the symbol \
+             itself is correct. Do not retry with another spelling: use a stock or ETF instead, \
+             or tell the user this data isn't available for indices.",
+        );
+    }
 
     let code = openapi_error_code_of(err);
     let msg = err.message.to_lowercase();
@@ -696,6 +703,9 @@ fn recoverable_of(err: &McpError) -> &'static str {
     if history_quota_exhausted(err).is_some() {
         return "none";
     }
+    if is_index_unsupported(err) {
+        return "none";
+    }
     let code = openapi_error_code_of(err);
     let msg = err.message.to_lowercase();
 
@@ -755,6 +765,17 @@ fn recoverable_of(err: &McpError) -> &'static str {
         return "fix_params";
     }
     "none"
+}
+
+/// Whether upstream refused `err`'s request because the symbol is an index:
+/// it answers with `invalid counter id: IX/…` (the index counter-id prefix),
+/// although the symbol is well-formed. Some endpoints, e.g. trade statistics,
+/// have no data for indices; reading this as "fix the arguments" made models
+/// retry the same index in other spellings.
+fn is_index_unsupported(err: &McpError) -> bool {
+    err.message
+        .to_lowercase()
+        .contains("invalid counter id: ix/")
 }
 
 /// The wait before retrying `err`, a rate-limited call (see [`is_backoff`]).
@@ -4050,7 +4071,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get trade statistics (buy/sell/neutral distribution by price) for a price-volume profile. Returns {trades[]{price, buy_amount, sell_amount, neutral_amount}, statistics{avgprice, trades_count, total_amount, buy, sell, neutral, preclose, timestamp, trade_date[]}}. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
+        description = "Get trade statistics (buy/sell/neutral distribution by price) for a price-volume profile. Not available for indices (e.g. HSI.HK, .DJI.US). Returns {trades[]{price, buy_amount, sell_amount, neutral_amount}, statistics{avgprice, trades_count, total_amount, buy, sell, neutral, preclose, timestamp, trade_date[]}}. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
     )]
     async fn trade_stats(
         &self,
@@ -10053,6 +10074,29 @@ mod tool_error_tests {
 
         // Different calls get different ids.
         assert_ne!(call_id_of(failed), call_id_of(rejected));
+    }
+
+    /// An index the endpoint has no data for is not an argument error: the
+    /// envelope says so and tells the model not to retry other spellings.
+    #[test]
+    fn index_unsupported_is_terminal_with_a_hint() {
+        let err = McpError::internal_error(
+            "openapi error: code=400 message=invalid counter id: IX/HK/HSI".to_string(),
+            Some(serde_json::json!({ "openapi_error_code": 400 })),
+        );
+        assert_eq!(super::recoverable_of(&err), "none", "not fix_params");
+        let hint = super::error_hint(&err).expect("an index hint");
+        assert!(hint.contains("not available for an index"), "{hint}");
+        // A stock's invalid counter id stays an argument error.
+        let stock = McpError::internal_error(
+            "openapi error: code=400 message=invalid counter id: ST/HK/99999".to_string(),
+            Some(serde_json::json!({ "openapi_error_code": 400 })),
+        );
+        assert_eq!(
+            super::recoverable_of(&stock),
+            "fix_params",
+            "stock stays fix_params"
+        );
     }
 
     #[test]

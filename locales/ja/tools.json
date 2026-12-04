@@ -1041,7 +1041,7 @@
     },
     "trade_stats": {
       "title": "約定統計",
-      "description": "価格帯別出来高のための約定統計（価格ごとの能動的買い/能動的売り/中立の分布）を取得します。{trades[]{price, buy_amount, sell_amount, neutral_amount}, statistics{avgprice, trades_count, total_amount, buy, sell, neutral, preclose, timestamp, trade_date[]}} を返します",
+      "description": "価格帯別出来高のための約定統計（価格ごとの能動的買い/能動的売り/中立の分布）を取得します。{trades[]{price, buy_amount, sell_amount, neutral_amount}, statistics{avgprice, trades_count, total_amount, buy, sell, neutral, preclose, timestamp, trade_date[]}} を返します。指数（例：HSI.HK、.DJI.US）には対応していません。",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
       }

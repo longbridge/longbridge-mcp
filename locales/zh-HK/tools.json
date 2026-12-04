@@ -1041,7 +1041,7 @@
     },
     "trade_stats": {
       "title": "成交統計",
-      "description": "獲取成交統計（按價格的主動買 / 主動賣 / 中性盤分佈），即價量分佈。返回 {trades[]{price, buy_amount, sell_amount, neutral_amount}, statistics{avgprice, trades_count, total_amount, buy, sell, neutral, preclose, timestamp, trade_date[]}}時間戳為交易所當地時間（港股/A 股/新加坡 +08:00，美股為美東時區）。",
+      "description": "獲取成交統計（按價格的主動買 / 主動賣 / 中性盤分佈），即價量分佈。返回 {trades[]{price, buy_amount, sell_amount, neutral_amount}, statistics{avgprice, trades_count, total_amount, buy, sell, neutral, preclose, timestamp, trade_date[]}}時間戳為交易所當地時間（港股/A 股/新加坡 +08:00，美股為美東時區）。不支援指數（如 HSI.HK、.DJI.US）。",
       "properties": {
         "symbol": "證券代碼，例如 `\"700.HK\"`。請用規範代碼，補零的代碼（如 \"00700.HK\"）會返回空記錄而非報錯"
       }
