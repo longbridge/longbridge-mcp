@@ -1652,8 +1652,7 @@ checksum = "0ceec5bc11778974d1bcb055b18002eba7f4b3518b6a0081b3af5f21666da9ad"
 [[package]]
 name = "longbridge"
 version = "5.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf066d61225da298c20feb5429205986b2d74ab9914b6c63c1ea7b17a4f40698"
+source = "git+https://github.com/longbridge/openapi?rev=a0436fd41d7cf29781df51bcf5eceeb23535390b#a0436fd41d7cf29781df51bcf5eceeb23535390b"
 dependencies = [
  "anyhow",
  "bitflags 2.13.1",
@@ -1689,8 +1688,7 @@ dependencies = [
 [[package]]
 name = "longbridge-candlesticks"
 version = "5.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ee1e7ae6e66eb7a3f514898d84deee88925e0af9157fdbda31ccca102fa79da"
+source = "git+https://github.com/longbridge/openapi?rev=a0436fd41d7cf29781df51bcf5eceeb23535390b#a0436fd41d7cf29781df51bcf5eceeb23535390b"
 dependencies = [
  "bitflags 2.13.1",
  "num-traits",
@@ -1702,8 +1700,7 @@ dependencies = [
 [[package]]
 name = "longbridge-geo"
 version = "5.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "07c2a2ddf9e87e28ba957b3c78e7a610d165024e4aece6b414d4a08da02c6886"
+source = "git+https://github.com/longbridge/openapi?rev=a0436fd41d7cf29781df51bcf5eceeb23535390b#a0436fd41d7cf29781df51bcf5eceeb23535390b"
 dependencies = [
  "reqwest",
 ]
@@ -1711,8 +1708,7 @@ dependencies = [
 [[package]]
 name = "longbridge-httpcli"
 version = "5.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2517a03170e1739bc9bfd33a58c7a78570e6dee7621a170e7fc8a51cfe4bc5d"
+source = "git+https://github.com/longbridge/openapi?rev=a0436fd41d7cf29781df51bcf5eceeb23535390b#a0436fd41d7cf29781df51bcf5eceeb23535390b"
 dependencies = [
  "dotenv",
  "eventsource-stream",
@@ -1734,7 +1730,7 @@ dependencies = [
 
 [[package]]
 name = "longbridge-mcp"
-version = "0.18.0"
+version = "0.18.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -1775,8 +1771,7 @@ dependencies = [
 [[package]]
 name = "longbridge-oauth"
 version = "5.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b9ac3a8506ea89bce99853b9c2b62ae57802597cd048a24f56874c07fb54319"
+source = "git+https://github.com/longbridge/openapi?rev=a0436fd41d7cf29781df51bcf5eceeb23535390b#a0436fd41d7cf29781df51bcf5eceeb23535390b"
 dependencies = [
  "dirs",
  "futures-util",
@@ -1793,8 +1788,7 @@ dependencies = [
 [[package]]
 name = "longbridge-proto"
 version = "5.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63fe244cf5e47e63a8322e0366973f8d37c24c7dd2eb8f6bf48ca366f9928be2"
+source = "git+https://github.com/longbridge/openapi?rev=a0436fd41d7cf29781df51bcf5eceeb23535390b#a0436fd41d7cf29781df51bcf5eceeb23535390b"
 dependencies = [
  "prost",
  "serde",
@@ -1803,8 +1797,7 @@ dependencies = [
 [[package]]
 name = "longbridge-wscli"
 version = "5.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e498de0787770d9d644f72085238388f2729aa7eaccca580de165a218703699"
+source = "git+https://github.com/longbridge/openapi?rev=a0436fd41d7cf29781df51bcf5eceeb23535390b#a0436fd41d7cf29781df51bcf5eceeb23535390b"
 dependencies = [
  "byteorder",
  "flate2",
