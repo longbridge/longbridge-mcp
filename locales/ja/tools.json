@@ -771,13 +771,6 @@
         "symbol": "銘柄コード（例：`\"700.HK\"`）。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
       }
     },
-    "industry_valuation_dist": {
-      "title": "業種バリュエーション分布",
-      "description": "業種の PE/PB/PS バリュエーション分布を取得し、個別銘柄の所属業種内での位置を確認します。{pe, pb, ps} を返し、各項目は {low, median, high, value（個別銘柄の現在値）, ranking（業種内のパーセンタイル、0-1）, rank_index, rank_total} です",
-      "properties": {
-        "symbol": "銘柄コード（例：`\"700.HK\"`）。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
-      }
-    },
     "institution_rating": {
       "title": "機関投資家レーティング",
       "description": "機関投資家レーティングのサマリーを取得します。analyst{evaluate{buy, over, hold, under, sell, no_opinion, total}, target{highest_price, lowest_price, prev_close}, industry_name, industry_rank, industry_total} および instratings{recommend（コンセンサスレーティング）, target（コンセンサス平均目標株価）, change（目標株価の現在値に対する上昇余地、%）, updated_at} を返します。2つの上流呼び出しのうち一方が失敗した場合でも、もう一方のデータは返され、欠落部分は warnings[] で示されます",

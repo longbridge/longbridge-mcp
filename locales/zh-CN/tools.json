@@ -771,13 +771,6 @@
         "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
       }
     },
-    "industry_valuation_dist": {
-      "title": "行业估值分布",
-      "description": "获取行业 PE/PB/PS 估值分布，查看个股在所属行业中的位置。返回 {pe, pb, ps}，每项为 {low, median, high, value（个股当前值）, ranking（在行业内的百分位，0-1）, rank_index, rank_total}",
-      "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
-      }
-    },
     "institution_rating": {
       "title": "机构评级",
       "description": "获取机构评级汇总，返回 analyst{evaluate{buy, over, hold, under, sell, no_opinion, total}, target{highest_price, lowest_price, prev_close}, industry_name, industry_rank, industry_total} 及 instratings{recommend（一致评级）, target（一致平均目标价）, change（目标价相对现价的上涨空间，%）, updated_at}。若两个上游调用之一失败，仍会返回另一半数据，并通过 warnings[] 说明缺失的部分",
