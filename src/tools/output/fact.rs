@@ -250,8 +250,7 @@ impl From<longbridge::signal::AnomalyDetection> for AnomalyDetection {
 /// One factor that contributed to a fact.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct FactFactor {
-    /// Factor name, e.g. "rsi_14". This is what the `catalyst_name` filter on
-    /// `signals` matches.
+    /// Factor name, e.g. "rsi_14", also used as the catalyst name.
     pub name: String,
     /// Groups the factor belongs to, e.g. "MOMENTUM".
     pub factor_groups: Vec<String>,

@@ -1492,7 +1492,7 @@
     },
     "security_facts": {
       "title": "证券事实（催化剂）",
-      "description": "查询指定证券的事实（催化剂）事件 —— 异动检测、因子读数、数据来源及自然语言摘要，可按时间范围和数量筛选。事实是策略响应的对象：信号在 key_fact_id 中指明其触发事实。返回 {facts: [{fact_id, fact_type, direction, occur_time, symbols_info: [{symbol, security_name}], factors: [{name, factor_groups, long_short_direction, trigger_condition, anomaly_detection}], data_source: [{source_name, type, url, icon}], nl_info: {title, sub_title, summary, invest_anal, eli_explain}}]}",
+      "description": "查询指定证券的事实（催化剂）事件 —— 异动检测、因子读数、数据来源及自然语言摘要，可按时间范围和数量筛选。事实是策略响应的对象。返回 {facts: [{fact_id, fact_type, direction, occur_time, symbols_info: [{symbol, security_name}], factors: [{name, factor_groups, long_short_direction, trigger_condition, anomaly_detection}], data_source: [{source_name, type, url, icon}], nl_info: {title, sub_title, summary, invest_anal, eli_explain}}]}",
       "properties": {
         "symbol": "要查询的证券代码，例如 `AAPL.US` 或 `700.HK`",
         "begin_time": "查询起始时间，UTC 时区，格式为 2006-01-02T15:04:05Z；留空则从最早可用数据开始",
