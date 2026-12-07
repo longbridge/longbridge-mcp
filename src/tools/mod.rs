@@ -11398,6 +11398,13 @@ mod tool_data_tests {
         );
         let server: serde_json::Value = serde_json::from_str(include_str!("../../server.json"))
             .expect("server.json must be valid JSON");
+        let description = server["description"]
+            .as_str()
+            .expect("server.json must carry a description");
+        assert!(
+            description.chars().count() <= 100,
+            "server.json description must be at most 100 characters (MCP registry limit)"
+        );
         let meta = server
             .pointer("/_meta")
             .and_then(|m| m.as_object())
