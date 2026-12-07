@@ -158,7 +158,7 @@
       "description": "マルチレッグオプションの組み合わせ注文を発注する前に、最大取引可能数量と証拠金への影響を試算し、{max_open_qty, unit_margin, initial_margin_change, maintenance_margin_change}（いずれも10進数文字列）を返します。max_open_qty は口座で新規に建てられる組み合わせの最大数、unit_margin は1組あたりの必要資金（プレミアム支払いの組み合わせは時価ベースの純プレミアム、売り/クレジットの組み合わせは必要証拠金）、*_margin_change は submitted_quantity 組分の口座証拠金の変化（プレミアム支払いの組み合わせは現金を使うため 0）です。結果は現在の市場価格で計算され、submitted_price は使われません。米国市場のみ対応",
       "properties": {
         "side": "組み合わせ全体の売買区分：`Buy`（買い）または `Sell`（売り）",
-        "order_type": "注文種別：`LO`（指値）または `MO`（成行）。`ELO` / `ALO` / `AO` も指定可能。指値系（LO / ELO / ALO）は submitted_price が必須、MO / AO は不要。試算は現在すべて市場価格で計算されるため、目標価格がない場合は `MO` を使用",
+        "order_type": "注文種別：`LO`（指値）または `MO`（成行）のみ。その他の種別は拒否されます。`LO` は submitted_price が必須、`MO` は不要。試算は現在すべて市場価格で計算されるため、目標価格がない場合は `MO` を使用",
         "submitted_quantity": "組み合わせの数量（組数）。0 より大きい値",
         "strategy": "戦略：CoveredCall / CoveredPut / VerticalCallSpread / VerticalPutSpread / Collar / Straddle / Strangle / CalendarCallSpread / CalendarPutSpread（大文字小文字を区別しない）",
         "legs": "組み合わせの各レッグ：オプション銘柄コード。カバード系戦略は原株の銘柄コードも必要。レッグの順序は結果に影響せず、各レッグの役割は strategy と side で決まる（例：VerticalCallSpread の買い＝低い権利行使価格を買い、高い権利行使価格を売り）",

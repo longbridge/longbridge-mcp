@@ -437,10 +437,10 @@ pub struct EstimateMultiLegParam {
 pub struct EstimateMultiLegQtyParam {
     /// Buy or Sell — the direction of the strategy as a whole
     pub side: String,
-    /// Order type: LO (Limit) or MO (Market); ELO / ALO / AO are also
-    /// accepted. Limit types (LO / ELO / ALO) require submitted_price, MO / AO
-    /// don't. The estimate is currently computed from market prices either
-    /// way, so use MO when you have no price in mind.
+    /// Order type: LO (Limit) or MO (Market) only; any other type is
+    /// rejected. LO requires submitted_price, MO doesn't. The estimate is
+    /// currently computed from market prices either way, so use MO when you
+    /// have no price in mind.
     pub order_type: String,
     /// Number of strategy units (combinations) to estimate; must be > 0
     pub submitted_quantity: String,
@@ -2201,18 +2201,23 @@ fn parse_multileg_strategy(s: &str) -> Result<longbridge::trade::MultiLegStrateg
         })
 }
 
-/// Whether an order type is priced by `submitted_price` (limit-style orders).
-fn order_type_requires_price(order_type: longbridge::trade::OrderType) -> bool {
+/// Parse the multi-leg estimate's `order_type`. The endpoint only takes LO and
+/// MO (upstream answers anything else with 602001 "value must be in list"), so
+/// other order types are rejected here with the accepted values.
+fn parse_multileg_order_type(s: &str) -> Result<longbridge::trade::OrderType, McpError> {
     use longbridge::trade::OrderType;
-    matches!(
-        order_type,
-        OrderType::LO
-            | OrderType::ELO
-            | OrderType::ALO
-            | OrderType::ODD
-            | OrderType::SLO
-            | OrderType::LIT
-    )
+
+    match s.trim().to_ascii_uppercase().as_str() {
+        "LO" => Ok(OrderType::LO),
+        "MO" => Ok(OrderType::MO),
+        _ => Err(McpError::invalid_params(
+            format!(
+                "invalid order_type '{}': multi-leg estimates accept only LO (limit) or MO (market)",
+                s.trim()
+            ),
+            None,
+        )),
+    }
 }
 
 /// Validate the tool arguments and build the SDK request.
@@ -2242,14 +2247,9 @@ fn estimate_multileg_options(
             ));
         }
     };
-    let order_type = p
-        .order_type
-        .trim()
-        .to_ascii_uppercase()
-        .parse::<OrderType>()
-        .map_err(|e| McpError::invalid_params(format!("invalid order_type: {e}"), None))?;
+    let order_type = parse_multileg_order_type(&p.order_type)?;
     let strategy = parse_multileg_strategy(&p.strategy)?;
-    if order_type_requires_price(order_type) && p.submitted_price.is_none() {
+    if order_type == OrderType::LO && p.submitted_price.is_none() {
         return Err(McpError::invalid_params(
             format!("submitted_price is required for order_type {order_type}"),
             None,
@@ -3814,7 +3814,7 @@ mod estimate_multileg_tests {
 
     use super::{
         EstimateMultiLegParam, EstimateMultiLegQtyParam, ensure_usable_estimate,
-        estimate_multileg_options, order_type_requires_price, parse_multileg_strategy,
+        estimate_multileg_options, parse_multileg_order_type, parse_multileg_strategy,
     };
 
     fn param(
@@ -3903,10 +3903,13 @@ mod estimate_multileg_tests {
     }
 
     #[test]
-    fn limit_order_types_require_price() {
-        assert!(order_type_requires_price(OrderType::LO));
-        assert!(order_type_requires_price(OrderType::ELO));
-        assert!(!order_type_requires_price(OrderType::MO));
-        assert!(!order_type_requires_price(OrderType::AO));
+    fn only_lo_and_mo_are_accepted() {
+        assert_eq!(parse_multileg_order_type(" lo ").unwrap(), OrderType::LO);
+        assert_eq!(parse_multileg_order_type("MO").unwrap(), OrderType::MO);
+        for other in ["ELO", "ALO", "AO", "ODD", "SLO", "LIT", "MIT", ""] {
+            let err = parse_multileg_order_type(other).unwrap_err();
+            assert!(err.message.contains("only LO"), "{other}: {}", err.message);
+        }
+        assert!(estimate_multileg_options(param("Buy", "ELO", "1", Some("1"))).is_err());
     }
 }
