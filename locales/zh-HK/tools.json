@@ -40,13 +40,13 @@
     },
     "watchlist": {
       "title": "自選列表",
-      "description": "獲取自選分組及其證券。返回 {groups[]{id, name, securities[]{symbol, name, watched_price, watched_at, is_pinned}}, total, offset, returned, has_more, next_offset, note}。\"all\" 分組包含全部自選證券且每隻只出現一次；其他分組（us / hk 等市場分組、持倉、用戶自建分組）重複了其中的證券，所以只需要證券列表時傳 group=\"all\"；group=<名稱> 只看一個分組，market=US|HK|CN|SG 只保留一個市場，fields=\"symbol\" 只返回代碼和名稱。不傳 limit 時結果在約 30 KB 處截斷：has_more 為 true 時用 offset=next_offset（篩選條件不變）繼續取；提前停下時請基於已取到的部分作答。total 為篩選後、所返回分組內的證券條數。",
+      "description": "獲取自選股。返回 {groups[]{id, name}, securities[]{symbol, name, watched_price, watched_at, is_pinned, groups[]}, total, offset, returned, has_more, next_offset}：每隻自選證券只出現一次，groups 為它所在分組的 id（不含包含全部證券的 \"all\" 分組；[] 表示不在其他分組）。group=<id 或名稱> 只看一個分組的證券，market=US|HK|CN|SG 只保留一個市場，fields=\"symbol\" 只返回代碼、名稱和 groups。每次最多 200 隻：has_more 為 true 時用 offset=next_offset 並保持相同篩選條件繼續取。total 為篩選後的證券數。",
       "properties": {
-        "group": "只返回這個分組：分組 id 或名稱（不區分大小寫）。\"all\" 分組包含全部自選證券且每隻只出現一次；其他分組（市場、持倉、自建分組）重複了其中的證券，只需要證券列表時傳 \"all\"。",
+        "group": "只返回這個分組的證券：分組 id 或名稱（不區分大小寫），取自 groups。",
         "market": "只保留該市場的證券：US、HK、CN（.SH / .SZ）或 SG。",
-        "fields": "\"full\"（預設）或 \"symbol\"（每隻證券只返回代碼和名稱，大小約為三分之一）。",
-        "offset": "跳過的證券條數，按返回分組的順序累計（預設 0）。取下一頁時傳上一次的 next_offset。",
-        "limit": "最多返回的證券條數。不傳時結果在約 30 KB 處截斷，並返回 has_more 和 next_offset 用於繼續取。"
+        "fields": "\"full\"（預設）或 \"symbol\"（每隻證券只返回代碼、名稱和 groups）。",
+        "offset": "跳過的證券數（預設 0）。取下一頁時傳上一次的 next_offset。",
+        "limit": "每次返回的證券數（預設且最多 200）。"
       }
     },
     "account_balance": {

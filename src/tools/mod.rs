@@ -3253,7 +3253,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get watchlist groups and their securities. Returns {groups[]{id, name, securities[]{symbol, name, watched_price, watched_at, is_pinned}}, total, offset, returned, has_more, next_offset, note}. The \"all\" group holds every watched security once; the other groups (markets such as us / hk, holdings, the user's own groups) repeat securities from it, so pass group=\"all\" when you need the list of securities, group=<name> for one group, market=US|HK|CN|SG to keep one market, and fields=\"symbol\" for just symbol and name. Without limit the result is cut at about 30 KB: when has_more is true, call again with offset=next_offset (same filters) and answer from what you have if you stop early. total counts the securities after the filters, across the returned groups."
+        description = "Get the watchlist. Returns {groups[]{id, name}, securities[]{symbol, name, watched_price, watched_at, is_pinned, groups[]}, total, offset, returned, has_more, next_offset}: every watched security once, with the ids of the groups it is in (besides \"all\", which holds every security; [] means it is in no other group). group=<id or name> keeps one group's securities, market=US|HK|CN|SG one market, fields=\"symbol\" only symbol, name and groups. At most 200 securities per call: when has_more is true, call again with offset=next_offset and the same filters. total counts the securities after the filters."
     )]
     async fn watchlist(
         &self,

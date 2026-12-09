@@ -1420,24 +1420,40 @@ pub async fn history_market_temperature(
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct WatchlistParam {
-    /// Only this group: its id or name (case-insensitive). The "all" group holds every watched security once; the other groups (markets, holdings, your own groups) repeat its securities, so ask for "all" when you only need the list of securities.
+    /// Only securities in this group: its id or name (case-insensitive), from `groups`.
     pub group: Option<String>,
     /// Only securities of this market: US, HK, CN (.SH / .SZ) or SG.
     pub market: Option<String>,
-    /// "full" (default) or "symbol" (only symbol and name per security, about a third of the size).
+    /// "full" (default) or "symbol" (only symbol, name and groups per security).
     pub fields: Option<String>,
-    /// Securities to skip, counted across the returned groups in order (default 0). Use `next_offset` from the previous call.
+    /// Securities to skip (default 0). Use `next_offset` from the previous call.
     #[serde(default, deserialize_with = "tolerant_option_usize")]
     pub offset: Option<usize>,
-    /// Most securities to return. Without it the result is cut at about 30 KB, with `has_more` and `next_offset` to continue.
+    /// Securities per call (default and max 200).
     #[serde(default, deserialize_with = "tolerant_option_usize")]
     pub limit: Option<usize>,
 }
 
-/// Size budget for a watchlist result without `limit`. Tool clients cut
-/// results at roughly 36 KB, and a cut-off JSON is unreadable, so stop short of
-/// it and say how to continue instead.
-const WATCHLIST_MAX_BYTES: usize = 30_000;
+/// Most securities one `watchlist` call returns.
+const WATCHLIST_MAX_LIMIT: usize = 200;
+
+/// The group that holds every watched security; listing it on each security
+/// would say nothing.
+fn is_all_group(group: &Value) -> bool {
+    group
+        .get("name")
+        .and_then(Value::as_str)
+        .is_some_and(|n| n.eq_ignore_ascii_case("all"))
+}
+
+/// A group id as a string (upstream sends strings; tolerate numbers).
+fn group_id(group: &Value) -> String {
+    match group.get("id") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Null) | None => String::new(),
+        Some(other) => other.to_string(),
+    }
+}
 
 /// The market of a watchlist symbol, from its suffix.
 fn symbol_market(symbol: &str) -> Option<&'static str> {
@@ -1450,7 +1466,10 @@ fn symbol_market(symbol: &str) -> Option<&'static str> {
     }
 }
 
-/// Filter, trim and page the watchlist groups (`[{id, name, securities[]}]`).
+/// Turn the watchlist groups (`[{id, name, securities[]}]`) into
+/// `{groups[]{id, name}, securities[]{..., groups[]}}`: each security once, in
+/// the order first seen (the "all" group comes first), with the ids of the
+/// groups it is in besides "all"; then filter and page it.
 fn shape_watchlist(groups: Vec<Value>, p: &WatchlistParam) -> Result<Value, McpError> {
     let symbol_only = match p
         .fields
@@ -1480,97 +1499,111 @@ fn shape_watchlist(groups: Vec<Value>, p: &WatchlistParam) -> Result<Value, McpE
             }
         },
     };
-    let mut groups = groups;
-    if let Some(want) = p.group.as_deref().map(str::trim).filter(|g| !g.is_empty()) {
-        let matches = |g: &Value| {
-            g.get("id").is_some_and(|id| match id {
-                Value::String(s) => s == want,
-                other => other.as_i64().is_some() && other.as_i64() == want.parse::<i64>().ok(),
-            }) || g
-                .get("name")
-                .and_then(Value::as_str)
-                .is_some_and(|n| n.eq_ignore_ascii_case(want))
-        };
-        let names: Vec<String> = groups
-            .iter()
-            .filter_map(|g| g.get("name").and_then(Value::as_str).map(str::to_owned))
-            .collect();
-        groups.retain(matches);
-        if groups.is_empty() {
-            return Err(McpError::invalid_params(
-                format!("no watchlist group '{want}'; groups: {}", names.join(", ")),
-                None,
-            ));
-        }
-    }
 
-    let offset = p.offset.unwrap_or(0);
-    let limit = p.limit.filter(|l| *l > 0);
-    let mut total = 0usize;
-    let mut returned = 0usize;
-    let mut bytes = 0usize;
-    let mut next_offset: Option<usize> = None;
-    let mut out = Vec::new();
+    let mut group_list = Vec::with_capacity(groups.len());
+    let mut order: Vec<String> = Vec::new();
+    let mut securities: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
+    let mut members: std::collections::HashMap<String, Vec<String>> =
+        std::collections::HashMap::new();
     for mut group in groups {
-        let securities = match group.get_mut("securities").map(Value::take) {
+        let id = group_id(&group);
+        let all = is_all_group(&group);
+        let list = match group.get_mut("securities").map(Value::take) {
             Some(Value::Array(list)) => list,
             _ => Vec::new(),
         };
-        let mut kept = Vec::new();
-        for mut sec in securities {
-            let symbol = sec
-                .get("symbol")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            if let Some(m) = &market
-                && symbol_market(symbol) != Some(m.as_str())
-            {
+        for sec in list {
+            let Some(symbol) = sec.get("symbol").and_then(Value::as_str).map(str::to_owned) else {
                 continue;
+            };
+            let ids = members.entry(symbol.clone()).or_default();
+            if !all && !ids.contains(&id) {
+                ids.push(id.clone());
             }
-            let index = total;
-            total += 1;
-            if index < offset || next_offset.is_some() {
-                continue;
+            if let std::collections::hash_map::Entry::Vacant(slot) = securities.entry(symbol) {
+                order.push(slot.key().clone());
+                slot.insert(sec);
             }
-            if symbol_only && let Value::Object(map) = &mut sec {
-                map.retain(|k, _| k == "symbol" || k == "name");
-            }
-            let size = serde_json::to_string(&sec)
-                .map(|s| s.len() + 1)
-                .unwrap_or(0);
-            let over_limit = limit.is_some_and(|l| returned >= l);
-            let over_budget = limit.is_none() && returned > 0 && bytes + size > WATCHLIST_MAX_BYTES;
-            if over_limit || over_budget {
-                next_offset = Some(index);
-                continue;
-            }
-            bytes += size;
-            returned += 1;
-            kept.push(sec);
         }
-        if kept.is_empty() && !(offset == 0 && next_offset.is_none()) {
-            continue;
-        }
-        if let Value::Object(map) = &mut group {
-            map.insert("securities".into(), Value::Array(kept));
-        }
-        out.push(group);
+        group_list.push(serde_json::json!({
+            "id": id,
+            "name": group.get("name").cloned().unwrap_or(Value::Null),
+        }));
     }
+
+    let wanted_group = match p.group.as_deref().map(str::trim).filter(|g| !g.is_empty()) {
+        None => None,
+        Some(want) => {
+            let found = group_list.iter().find(|g| {
+                g["id"].as_str() == Some(want)
+                    || g["name"]
+                        .as_str()
+                        .is_some_and(|n| n.eq_ignore_ascii_case(want))
+            });
+            match found {
+                Some(g) => Some((
+                    g["id"].as_str().unwrap_or_default().to_owned(),
+                    g["name"]
+                        .as_str()
+                        .is_some_and(|n| n.eq_ignore_ascii_case("all")),
+                )),
+                None => {
+                    let names: Vec<&str> = group_list
+                        .iter()
+                        .filter_map(|g| g["name"].as_str())
+                        .collect();
+                    return Err(McpError::invalid_params(
+                        format!("no watchlist group '{want}'; groups: {}", names.join(", ")),
+                        None,
+                    ));
+                }
+            }
+        }
+    };
+
+    let filtered: Vec<String> = order
+        .into_iter()
+        .filter(|symbol| {
+            market
+                .as_ref()
+                .is_none_or(|m| symbol_market(symbol) == Some(m.as_str()))
+                && wanted_group.as_ref().is_none_or(|(id, all)| {
+                    *all || members.get(symbol).is_some_and(|ids| ids.contains(id))
+                })
+        })
+        .collect();
+    let total = filtered.len();
+    let offset = p.offset.unwrap_or(0).min(total);
+    let limit = p
+        .limit
+        .filter(|l| *l > 0)
+        .unwrap_or(WATCHLIST_MAX_LIMIT)
+        .min(WATCHLIST_MAX_LIMIT);
+    let end = offset.saturating_add(limit).min(total);
+    let page: Vec<Value> = filtered[offset..end]
+        .iter()
+        .filter_map(|symbol| {
+            let mut sec = securities.remove(symbol)?;
+            if let Value::Object(map) = &mut sec {
+                if symbol_only {
+                    map.retain(|k, _| k == "symbol" || k == "name");
+                }
+                let ids = members.remove(symbol).unwrap_or_default();
+                map.insert("groups".into(), ids.into());
+            }
+            Some(sec)
+        })
+        .collect();
     let mut result = serde_json::json!({
-        "groups": out,
+        "groups": group_list,
+        "securities": page,
         "total": total,
         "offset": offset,
-        "returned": returned,
-        "has_more": next_offset.is_some(),
+        "returned": end - offset,
+        "has_more": end < total,
     });
-    if let Some(next) = next_offset {
-        result["next_offset"] = next.into();
-        if limit.is_none() {
-            result["note"] = format!(
-                "Cut at {returned} of {total} securities to stay under the result size limit. Call again with offset={next} for the rest, or narrow it with group (e.g. \"all\"), market or fields=\"symbol\"."
-            )
-            .into();
-        }
+    if end < total {
+        result["next_offset"] = end.into();
     }
     Ok(result)
 }
@@ -2516,7 +2549,7 @@ mod tests {
 mod watchlist_tests {
     use serde_json::{Value, json};
 
-    use super::{WATCHLIST_MAX_BYTES, WatchlistParam, shape_watchlist};
+    use super::{WATCHLIST_MAX_LIMIT, WatchlistParam, shape_watchlist};
 
     fn sec(symbol: &str) -> Value {
         json!({"symbol": symbol, "name": format!("Name of {symbol}"), "watched_price": "1.23",
@@ -2532,52 +2565,70 @@ mod watchlist_tests {
         ]
     }
 
-    fn symbols(v: &Value) -> Vec<String> {
-        v["groups"]
+    fn symbols(v: &Value) -> Vec<&str> {
+        v["securities"]
             .as_array()
-            .expect("groups array")
+            .expect("securities array")
             .iter()
-            .flat_map(|g| {
-                g["securities"]
-                    .as_array()
-                    .expect("securities array")
-                    .clone()
-            })
-            .map(|s| s["symbol"].as_str().expect("symbol").to_owned())
+            .map(|s| s["symbol"].as_str().expect("symbol"))
             .collect()
     }
 
     #[test]
-    fn no_params_keeps_every_group_and_counts_all_entries() {
+    fn each_security_once_with_its_group_ids() {
         let v = shape_watchlist(groups(), &WatchlistParam::default()).expect("shaped");
+        assert_eq!(
+            symbols(&v),
+            ["AAPL.US", "700.HK", "600519.SH", "D05.SG"],
+            "deduplicated, all-group order"
+        );
+        assert_eq!(
+            v["securities"][0]["groups"],
+            json!(["2", "3"]),
+            "ids besides all"
+        );
+        assert_eq!(v["securities"][3]["groups"], json!([]), "only in all");
         assert_eq!(
             v["groups"].as_array().expect("groups").len(),
             4,
-            "every group, empty ones too"
+            "every group listed"
         );
-        assert_eq!(v["total"], 7, "entries counted across groups");
-        assert_eq!(v["has_more"], false, "small list fits");
+        assert_eq!(
+            v["groups"][2],
+            json!({"id": "-6", "name": "holdings"}),
+            "id and name only"
+        );
+        assert_eq!(v["total"], 4, "unique securities");
+        assert_eq!(v["has_more"], false, "fits in one page");
         assert!(v.get("next_offset").is_none(), "no continuation");
     }
 
     #[test]
     fn group_by_name_or_id() {
         let p = WatchlistParam {
+            group: Some("tech".into()),
+            ..Default::default()
+        };
+        let v = shape_watchlist(groups(), &p).expect("shaped");
+        assert_eq!(symbols(&v), ["AAPL.US", "700.HK"], "members of Tech");
+        let p = WatchlistParam {
+            group: Some("2".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            symbols(&shape_watchlist(groups(), &p).expect("shaped")),
+            ["AAPL.US"],
+            "by id"
+        );
+        let p = WatchlistParam {
             group: Some("ALL".into()),
             ..Default::default()
         };
-        let v = shape_watchlist(groups(), &p).expect("shaped");
         assert_eq!(
-            symbols(&v),
-            ["AAPL.US", "700.HK", "600519.SH", "D05.SG"],
-            "all group once"
+            shape_watchlist(groups(), &p).expect("shaped")["total"],
+            4,
+            "all keeps everything"
         );
-        let p = WatchlistParam {
-            group: Some("3".into()),
-            ..Default::default()
-        };
-        let v = shape_watchlist(groups(), &p).expect("shaped");
-        assert_eq!(v["groups"][0]["name"], "Tech", "matched by id");
         let p = WatchlistParam {
             group: Some("nope".into()),
             ..Default::default()
@@ -2593,18 +2644,22 @@ mod watchlist_tests {
     #[test]
     fn market_filter_and_symbol_fields() {
         let p = WatchlistParam {
-            group: Some("all".into()),
             market: Some("cn".into()),
             fields: Some("symbol".into()),
             ..Default::default()
         };
         let v = shape_watchlist(groups(), &p).expect("shaped");
         assert_eq!(symbols(&v), ["600519.SH"], "only .SH / .SZ for CN");
-        let only = &v["groups"][0]["securities"][0];
+        let mut keys: Vec<&String> = v["securities"][0]
+            .as_object()
+            .expect("object")
+            .keys()
+            .collect();
+        keys.sort();
         assert_eq!(
-            only.as_object().expect("object").len(),
-            2,
-            "symbol and name only"
+            keys,
+            ["groups", "name", "symbol"],
+            "symbol, name and groups only"
         );
         let p = WatchlistParam {
             market: Some("JP".into()),
@@ -2625,7 +2680,7 @@ mod watchlist_tests {
     }
 
     #[test]
-    fn limit_and_offset_page_across_groups() {
+    fn limit_and_offset_page_unique_securities() {
         let p = WatchlistParam {
             limit: Some(3),
             ..Default::default()
@@ -2636,54 +2691,31 @@ mod watchlist_tests {
             ["AAPL.US", "700.HK", "600519.SH"],
             "first page"
         );
-        assert_eq!(v["next_offset"], 3, "continue at the 4th entry");
-        assert!(v.get("note").is_none(), "an explicit limit needs no note");
+        assert_eq!(v["next_offset"], 3, "continue at the 4th");
         let p = WatchlistParam {
             limit: Some(3),
             offset: Some(3),
             ..Default::default()
         };
         let v = shape_watchlist(groups(), &p).expect("shaped");
-        assert_eq!(
-            symbols(&v),
-            ["D05.SG", "AAPL.US", "AAPL.US"],
-            "second page spans groups"
-        );
-        assert_eq!(v["next_offset"], 6, "one entry left");
-        let names: Vec<&str> = v["groups"]
-            .as_array()
-            .expect("groups")
-            .iter()
-            .map(|g| g["name"].as_str().expect("name"))
-            .collect();
-        assert_eq!(
-            names,
-            ["all", "us", "Tech"],
-            "empty groups only on the first page"
-        );
+        assert_eq!(symbols(&v), ["D05.SG"], "last page");
+        assert_eq!(v["has_more"], false, "done");
     }
 
     #[test]
-    fn large_list_is_cut_under_the_budget_with_a_note() {
-        let many: Vec<Value> = (0..1000).map(|i| sec(&format!("S{i}.US"))).collect();
+    fn at_most_200_per_call() {
+        let many: Vec<Value> = (0..450).map(|i| sec(&format!("S{i}.US"))).collect();
         let big = vec![json!({"id": "1", "name": "all", "securities": many})];
-        let v = shape_watchlist(big, &WatchlistParam::default()).expect("shaped");
-        let len = serde_json::to_string(&v).expect("json").len();
-        assert!(
-            len < WATCHLIST_MAX_BYTES + 2_000,
-            "kept under the budget: {len}"
-        );
-        assert_eq!(v["has_more"], true, "more to fetch");
-        assert_eq!(v["total"], 1000, "total reported");
-        let next = v["next_offset"].as_u64().expect("next_offset");
-        assert_eq!(
-            v["returned"].as_u64(),
-            Some(next),
-            "next starts after the returned entries"
-        );
-        assert!(
-            v["note"].as_str().expect("note").contains("offset="),
-            "says how to continue"
-        );
+        let v = shape_watchlist(big.clone(), &WatchlistParam::default()).expect("shaped");
+        assert_eq!(v["returned"], WATCHLIST_MAX_LIMIT, "default page is 200");
+        assert_eq!(v["next_offset"], 200, "continue at 200");
+        let p = WatchlistParam {
+            limit: Some(1000),
+            offset: Some(400),
+            ..Default::default()
+        };
+        let v = shape_watchlist(big, &p).expect("shaped");
+        assert_eq!(v["returned"], 50, "the rest");
+        assert_eq!(v["total"], 450, "total unique");
     }
 }

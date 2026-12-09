@@ -40,13 +40,13 @@
     },
     "watchlist": {
       "title": "ウォッチリスト",
-      "description": "ウォッチリストのグループと銘柄を取得します。{groups[]{id, name, securities[]{symbol, name, watched_price, watched_at, is_pinned}}, total, offset, returned, has_more, next_offset, note} を返します。\"all\" グループには全銘柄が 1 回ずつ含まれ、その他のグループ（us / hk などの市場、保有、ユーザー作成グループ）は同じ銘柄を重複して含むため、銘柄一覧だけが必要なときは group=\"all\" を指定してください。group=<名前> で 1 グループ、market=US|HK|CN|SG で 1 市場、fields=\"symbol\" でコードと名前のみ。limit を指定しない場合は約 30 KB で打ち切られます。has_more が true なら同じ条件で offset=next_offset を指定して続きを取得し、途中でやめる場合は取得済みの分で回答してください。total はフィルタ後、返されたグループ内の銘柄件数です。",
+      "description": "ウォッチリストを取得します。{groups[]{id, name}, securities[]{symbol, name, watched_price, watched_at, is_pinned, groups[]}, total, offset, returned, has_more, next_offset} を返します。各銘柄は 1 回だけ含まれ、groups は所属グループの id です（全銘柄を含む \"all\" は除く。[] は他のグループに属さないことを示す）。group=<id または名前> で 1 グループ、market=US|HK|CN|SG で 1 市場、fields=\"symbol\" でコード・名前・groups のみ。1 回最大 200 銘柄：has_more が true なら同じ条件で offset=next_offset を指定して続きを取得してください。total はフィルタ後の銘柄数です。",
       "properties": {
-        "group": "このグループのみ：グループ id または名前（大文字小文字を区別しない）。\"all\" には全銘柄が 1 回ずつ含まれ、その他のグループは重複するため、銘柄一覧だけなら \"all\"。",
+        "group": "このグループの銘柄のみ：groups にある id または名前（大文字小文字を区別しない）。",
         "market": "この市場の銘柄のみ：US、HK、CN（.SH / .SZ）または SG。",
-        "fields": "\"full\"（デフォルト）または \"symbol\"（銘柄ごとにコードと名前のみ、サイズは約 3 分の 1）。",
-        "offset": "スキップする銘柄数（返されたグループの順に通算、デフォルト 0）。次ページは前回の next_offset を指定。",
-        "limit": "返す銘柄数の上限。指定しない場合は約 30 KB で打ち切られ、has_more と next_offset で続きを取得できます。"
+        "fields": "\"full\"（デフォルト）または \"symbol\"（銘柄ごとにコード・名前・groups のみ）。",
+        "offset": "スキップする銘柄数（デフォルト 0）。次ページは前回の next_offset を指定。",
+        "limit": "1 回に返す銘柄数（デフォルト・最大 200）。"
       }
     },
     "account_balance": {
