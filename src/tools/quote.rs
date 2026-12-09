@@ -18,6 +18,7 @@ use crate::tools::support::tolerant::{
     tolerant_option_vec_string, tolerant_usize, tolerant_vec_string,
 };
 use crate::tools::tool_json;
+use serde_json::Value;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SymbolsParam {
@@ -1417,7 +1418,167 @@ pub async fn history_market_temperature(
     tool_json(&value)
 }
 
-pub async fn watchlist(mctx: &crate::tools::McpContext) -> Result<CallToolResult, McpError> {
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct WatchlistParam {
+    /// Only this group: its id or name (case-insensitive). The "all" group holds every watched security once; the other groups (markets, holdings, your own groups) repeat its securities, so ask for "all" when you only need the list of securities.
+    pub group: Option<String>,
+    /// Only securities of this market: US, HK, CN (.SH / .SZ) or SG.
+    pub market: Option<String>,
+    /// "full" (default) or "symbol" (only symbol and name per security, about a third of the size).
+    pub fields: Option<String>,
+    /// Securities to skip, counted across the returned groups in order (default 0). Use `next_offset` from the previous call.
+    #[serde(default, deserialize_with = "tolerant_option_usize")]
+    pub offset: Option<usize>,
+    /// Most securities to return. Without it the result is cut at about 30 KB, with `has_more` and `next_offset` to continue.
+    #[serde(default, deserialize_with = "tolerant_option_usize")]
+    pub limit: Option<usize>,
+}
+
+/// Size budget for a watchlist result without `limit`. Tool clients cut
+/// results at roughly 36 KB, and a cut-off JSON is unreadable, so stop short of
+/// it and say how to continue instead.
+const WATCHLIST_MAX_BYTES: usize = 30_000;
+
+/// The market of a watchlist symbol, from its suffix.
+fn symbol_market(symbol: &str) -> Option<&'static str> {
+    match symbol.rsplit_once('.')?.1.to_ascii_uppercase().as_str() {
+        "US" => Some("US"),
+        "HK" => Some("HK"),
+        "SH" | "SZ" => Some("CN"),
+        "SG" => Some("SG"),
+        _ => None,
+    }
+}
+
+/// Filter, trim and page the watchlist groups (`[{id, name, securities[]}]`).
+fn shape_watchlist(groups: Vec<Value>, p: &WatchlistParam) -> Result<Value, McpError> {
+    let symbol_only = match p
+        .fields
+        .as_deref()
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+    {
+        None => false,
+        Some(f) if f.is_empty() || f == "full" => false,
+        Some(f) if f == "symbol" => true,
+        Some(f) => {
+            return Err(McpError::invalid_params(
+                format!("invalid fields '{f}': expected full or symbol"),
+                None,
+            ));
+        }
+    };
+    let market = match p.market.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(m) => match m.to_ascii_uppercase().as_str() {
+            "US" | "HK" | "CN" | "SG" => Some(m.to_ascii_uppercase()),
+            _ => {
+                return Err(McpError::invalid_params(
+                    format!("invalid market '{m}': expected US, HK, CN or SG"),
+                    None,
+                ));
+            }
+        },
+    };
+    let mut groups = groups;
+    if let Some(want) = p.group.as_deref().map(str::trim).filter(|g| !g.is_empty()) {
+        let matches = |g: &Value| {
+            g.get("id").is_some_and(|id| match id {
+                Value::String(s) => s == want,
+                other => other.as_i64().is_some() && other.as_i64() == want.parse::<i64>().ok(),
+            }) || g
+                .get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|n| n.eq_ignore_ascii_case(want))
+        };
+        let names: Vec<String> = groups
+            .iter()
+            .filter_map(|g| g.get("name").and_then(Value::as_str).map(str::to_owned))
+            .collect();
+        groups.retain(matches);
+        if groups.is_empty() {
+            return Err(McpError::invalid_params(
+                format!("no watchlist group '{want}'; groups: {}", names.join(", ")),
+                None,
+            ));
+        }
+    }
+
+    let offset = p.offset.unwrap_or(0);
+    let limit = p.limit.filter(|l| *l > 0);
+    let mut total = 0usize;
+    let mut returned = 0usize;
+    let mut bytes = 0usize;
+    let mut next_offset: Option<usize> = None;
+    let mut out = Vec::new();
+    for mut group in groups {
+        let securities = match group.get_mut("securities").map(Value::take) {
+            Some(Value::Array(list)) => list,
+            _ => Vec::new(),
+        };
+        let mut kept = Vec::new();
+        for mut sec in securities {
+            let symbol = sec
+                .get("symbol")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if let Some(m) = &market
+                && symbol_market(symbol) != Some(m.as_str())
+            {
+                continue;
+            }
+            let index = total;
+            total += 1;
+            if index < offset || next_offset.is_some() {
+                continue;
+            }
+            if symbol_only && let Value::Object(map) = &mut sec {
+                map.retain(|k, _| k == "symbol" || k == "name");
+            }
+            let size = serde_json::to_string(&sec)
+                .map(|s| s.len() + 1)
+                .unwrap_or(0);
+            let over_limit = limit.is_some_and(|l| returned >= l);
+            let over_budget = limit.is_none() && returned > 0 && bytes + size > WATCHLIST_MAX_BYTES;
+            if over_limit || over_budget {
+                next_offset = Some(index);
+                continue;
+            }
+            bytes += size;
+            returned += 1;
+            kept.push(sec);
+        }
+        if kept.is_empty() && !(offset == 0 && next_offset.is_none()) {
+            continue;
+        }
+        if let Value::Object(map) = &mut group {
+            map.insert("securities".into(), Value::Array(kept));
+        }
+        out.push(group);
+    }
+    let mut result = serde_json::json!({
+        "groups": out,
+        "total": total,
+        "offset": offset,
+        "returned": returned,
+        "has_more": next_offset.is_some(),
+    });
+    if let Some(next) = next_offset {
+        result["next_offset"] = next.into();
+        if limit.is_none() {
+            result["note"] = format!(
+                "Cut at {returned} of {total} securities to stay under the result size limit. Call again with offset={next} for the rest, or narrow it with group (e.g. \"all\"), market or fields=\"symbol\"."
+            )
+            .into();
+        }
+    }
+    Ok(result)
+}
+
+pub async fn watchlist(
+    mctx: &crate::tools::McpContext,
+    p: WatchlistParam,
+) -> Result<CallToolResult, McpError> {
     let ctx = mctx.get_quote_context().await;
     let result = ctx.watchlist().await.map_err(|e| {
         mctx.evict_quote_context();
@@ -1427,7 +1588,11 @@ pub async fn watchlist(mctx: &crate::tools::McpContext) -> Result<CallToolResult
     // "Unknown" for crypto).
     let mut value = serde_json::to_value(&result).map_err(Error::Serialize)?;
     crate::serialize::drop_keys(&mut value, &["market"]);
-    tool_json(&value)
+    let groups = match value {
+        Value::Array(groups) => groups,
+        other => vec![other],
+    };
+    tool_json(&shape_watchlist(groups, &p)?)
 }
 
 pub async fn filings(
@@ -2343,6 +2508,182 @@ mod tests {
         assert!(
             result.is_err(),
             "an unrelated error code (301600, not 301607) must not trigger a retry"
+        );
+    }
+}
+
+#[cfg(test)]
+mod watchlist_tests {
+    use serde_json::{Value, json};
+
+    use super::{WATCHLIST_MAX_BYTES, WatchlistParam, shape_watchlist};
+
+    fn sec(symbol: &str) -> Value {
+        json!({"symbol": symbol, "name": format!("Name of {symbol}"), "watched_price": "1.23",
+               "watched_at": "2026-06-17T09:02:09Z", "is_pinned": false})
+    }
+
+    fn groups() -> Vec<Value> {
+        vec![
+            json!({"id": "1", "name": "all", "securities": [sec("AAPL.US"), sec("700.HK"), sec("600519.SH"), sec("D05.SG")]}),
+            json!({"id": "2", "name": "us", "securities": [sec("AAPL.US")]}),
+            json!({"id": "-6", "name": "holdings", "securities": []}),
+            json!({"id": "3", "name": "Tech", "securities": [sec("AAPL.US"), sec("700.HK")]}),
+        ]
+    }
+
+    fn symbols(v: &Value) -> Vec<String> {
+        v["groups"]
+            .as_array()
+            .expect("groups array")
+            .iter()
+            .flat_map(|g| {
+                g["securities"]
+                    .as_array()
+                    .expect("securities array")
+                    .clone()
+            })
+            .map(|s| s["symbol"].as_str().expect("symbol").to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn no_params_keeps_every_group_and_counts_all_entries() {
+        let v = shape_watchlist(groups(), &WatchlistParam::default()).expect("shaped");
+        assert_eq!(
+            v["groups"].as_array().expect("groups").len(),
+            4,
+            "every group, empty ones too"
+        );
+        assert_eq!(v["total"], 7, "entries counted across groups");
+        assert_eq!(v["has_more"], false, "small list fits");
+        assert!(v.get("next_offset").is_none(), "no continuation");
+    }
+
+    #[test]
+    fn group_by_name_or_id() {
+        let p = WatchlistParam {
+            group: Some("ALL".into()),
+            ..Default::default()
+        };
+        let v = shape_watchlist(groups(), &p).expect("shaped");
+        assert_eq!(
+            symbols(&v),
+            ["AAPL.US", "700.HK", "600519.SH", "D05.SG"],
+            "all group once"
+        );
+        let p = WatchlistParam {
+            group: Some("3".into()),
+            ..Default::default()
+        };
+        let v = shape_watchlist(groups(), &p).expect("shaped");
+        assert_eq!(v["groups"][0]["name"], "Tech", "matched by id");
+        let p = WatchlistParam {
+            group: Some("nope".into()),
+            ..Default::default()
+        };
+        let err = shape_watchlist(groups(), &p).expect_err("unknown group");
+        assert!(
+            err.message.contains("all, us, holdings, Tech"),
+            "lists the groups: {}",
+            err.message
+        );
+    }
+
+    #[test]
+    fn market_filter_and_symbol_fields() {
+        let p = WatchlistParam {
+            group: Some("all".into()),
+            market: Some("cn".into()),
+            fields: Some("symbol".into()),
+            ..Default::default()
+        };
+        let v = shape_watchlist(groups(), &p).expect("shaped");
+        assert_eq!(symbols(&v), ["600519.SH"], "only .SH / .SZ for CN");
+        let only = &v["groups"][0]["securities"][0];
+        assert_eq!(
+            only.as_object().expect("object").len(),
+            2,
+            "symbol and name only"
+        );
+        let p = WatchlistParam {
+            market: Some("JP".into()),
+            ..Default::default()
+        };
+        assert!(
+            shape_watchlist(groups(), &p).is_err(),
+            "unknown market rejected"
+        );
+        let p = WatchlistParam {
+            fields: Some("all".into()),
+            ..Default::default()
+        };
+        assert!(
+            shape_watchlist(groups(), &p).is_err(),
+            "unknown fields rejected"
+        );
+    }
+
+    #[test]
+    fn limit_and_offset_page_across_groups() {
+        let p = WatchlistParam {
+            limit: Some(3),
+            ..Default::default()
+        };
+        let v = shape_watchlist(groups(), &p).expect("shaped");
+        assert_eq!(
+            symbols(&v),
+            ["AAPL.US", "700.HK", "600519.SH"],
+            "first page"
+        );
+        assert_eq!(v["next_offset"], 3, "continue at the 4th entry");
+        assert!(v.get("note").is_none(), "an explicit limit needs no note");
+        let p = WatchlistParam {
+            limit: Some(3),
+            offset: Some(3),
+            ..Default::default()
+        };
+        let v = shape_watchlist(groups(), &p).expect("shaped");
+        assert_eq!(
+            symbols(&v),
+            ["D05.SG", "AAPL.US", "AAPL.US"],
+            "second page spans groups"
+        );
+        assert_eq!(v["next_offset"], 6, "one entry left");
+        let names: Vec<&str> = v["groups"]
+            .as_array()
+            .expect("groups")
+            .iter()
+            .map(|g| g["name"].as_str().expect("name"))
+            .collect();
+        assert_eq!(
+            names,
+            ["all", "us", "Tech"],
+            "empty groups only on the first page"
+        );
+    }
+
+    #[test]
+    fn large_list_is_cut_under_the_budget_with_a_note() {
+        let many: Vec<Value> = (0..1000).map(|i| sec(&format!("S{i}.US"))).collect();
+        let big = vec![json!({"id": "1", "name": "all", "securities": many})];
+        let v = shape_watchlist(big, &WatchlistParam::default()).expect("shaped");
+        let len = serde_json::to_string(&v).expect("json").len();
+        assert!(
+            len < WATCHLIST_MAX_BYTES + 2_000,
+            "kept under the budget: {len}"
+        );
+        assert_eq!(v["has_more"], true, "more to fetch");
+        assert_eq!(v["total"], 1000, "total reported");
+        let next = v["next_offset"].as_u64().expect("next_offset");
+        assert_eq!(
+            v["returned"].as_u64(),
+            Some(next),
+            "next starts after the returned entries"
+        );
+        assert!(
+            v["note"].as_str().expect("note").contains("offset="),
+            "says how to continue"
         );
     }
 }

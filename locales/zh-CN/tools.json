@@ -40,7 +40,14 @@
     },
     "watchlist": {
       "title": "自选列表",
-      "description": "获取所有自选分组及其包含的证券，返回顶层分组数组 {id, name, securities[]{symbol, name, watched_price, watched_at, is_pinned}}"
+      "description": "获取自选分组及其证券。返回 {groups[]{id, name, securities[]{symbol, name, watched_price, watched_at, is_pinned}}, total, offset, returned, has_more, next_offset, note}。\"all\" 分组包含全部自选证券且每只只出现一次；其他分组（us / hk 等市场分组、持仓、用户自建分组）重复了其中的证券，所以只需要证券列表时传 group=\"all\"；group=<名称> 只看一个分组，market=US|HK|CN|SG 只保留一个市场，fields=\"symbol\" 只返回代码和名称。不传 limit 时结果在约 30 KB 处截断：has_more 为 true 时用 offset=next_offset（筛选条件不变）继续取；提前停下时请基于已取到的部分作答。total 为筛选后、所返回分组内的证券条数。",
+      "properties": {
+        "group": "只返回这个分组：分组 id 或名称（不区分大小写）。\"all\" 分组包含全部自选证券且每只只出现一次；其他分组（市场、持仓、自建分组）重复了其中的证券，只需要证券列表时传 \"all\"。",
+        "market": "只保留该市场的证券：US、HK、CN（.SH / .SZ）或 SG。",
+        "fields": "\"full\"（默认）或 \"symbol\"（每只证券只返回代码和名称，大小约为三分之一）。",
+        "offset": "跳过的证券条数，按返回分组的顺序累计（默认 0）。取下一页时传上一次的 next_offset。",
+        "limit": "最多返回的证券条数。不传时结果在约 30 KB 处截断，并返回 has_more 和 next_offset 用于继续取。"
+      }
     },
     "account_balance": {
       "title": "账户余额",
@@ -1189,10 +1196,10 @@
     },
     "deposits": {
       "title": "入款记录",
-      "description": "获取当前账户入款历史，按时间倒序。返回 {items[]{id, created_at, updated_at, currency, amount（用户通知/申请的金额）, receivable_amount（长桥银行实际到账金额，0 表示尚未收到）, state（状态文案）, state_code, state_label（processing/credited/failed/cancelled/invalidated/rejected）, sub_state_code, bank_operation_type_name（入金方式，如 eDDA、FPS、银行转账）, reference_no, can_cancel, voucher_count（已上传凭证张数）}, has_more（返回了满页，可取下一页）}。没有可靠的总条数。states：逗号分隔的状态码（0 处理中，1 已入账，2 失败，3 已撤销，4 已失效，5 已驳回）；currencies：逗号分隔的货币代码；start/end：yyyy-mm-dd（香港日期）或 RFC3339，按申请时间筛选。不含后台备注。时间为香港时间（+08:00）。新增 status（Pending / Finished / Failed：已到账为 Finished，未能到账的状态均为 Failed）；states 也可传 Pending / Finished / Failed（Failed 对应代码 2–5）。",
+      "description": "获取当前账户入款历史，按时间倒序。返回 {items[]{id, created_at, updated_at, currency, amount（用户通知/申请的金额）, receivable_amount（长桥银行实际到账金额，0 表示尚未收到）, state（状态文案）, state_code, state_label（processing/credited/failed/cancelled/invalidated/rejected）, sub_state_code, bank_operation_type_name（入金方式，如 eDDA、FPS、银行转账）, reference_no, can_cancel, voucher_count（已上传凭证张数）}, has_more（返回了满页）}。每页最多 20 条（超过按 20 处理），没有总条数：要列出或汇总全部入款，has_more 为 true 时用 page + 1 继续取。states：逗号分隔的状态码（0 处理中，1 已入账，2 失败，3 已撤销，4 已失效，5 已驳回）；currencies：逗号分隔的货币代码；start/end：yyyy-mm-dd（香港日期）或 RFC3339，按申请时间筛选。不含后台备注。时间为香港时间（+08:00）。新增 status（Pending / Finished / Failed：已到账为 Finished，未能到账的状态均为 Failed）；states 也可传 Pending / Finished / Failed（Failed 对应代码 2–5）。",
       "properties": {
         "page": "页码（默认 1）",
-        "size": "每页条数（默认 20，最多 20）",
+        "size": "每页条数（默认 20，最多 20；超过 20 按 20 处理）",
         "states": "按状态筛选，逗号分隔：状态代码（0 处理中、1 已到账、2 失败、3 已撤销、4 已作废、5 已驳回）或 status 值 Pending / Finished / Failed（Failed 对应代码 2–5）",
         "currencies": "货币代码过滤（逗号分隔），例如 `\"USD,HKD\"`",
         "start": "申请时间起（yyyy-mm-dd 或 RFC3339）",

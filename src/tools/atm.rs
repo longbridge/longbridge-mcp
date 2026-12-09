@@ -250,7 +250,7 @@ pub struct WithdrawalParam {
 pub struct DepositParam {
     /// Page number (default: 1)
     pub page: Option<u32>,
-    /// Page size (default: 20, max 20)
+    /// Page size (default: 20, max 20; a larger value is treated as 20)
     pub size: Option<u32>,
     /// Filter by state, comma-separated: state codes (e.g. "0,2": 0 processing, 1 credited, 2 failed, 3 cancelled, 4 invalidated, 5 rejected) or the `status` values Pending / Finished / Failed (Failed covers codes 2–5)
     pub states: Option<String>,
