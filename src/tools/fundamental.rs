@@ -12,7 +12,7 @@ use crate::tools::support::http_client::{
     http_get_tool, http_get_tool_dropping, http_get_tool_unix, http_get_tool_unix_dropping,
     http_get_tool_unix_rounding,
 };
-use crate::tools::support::tolerant::{tolerant_i64, tolerant_option_usize};
+use crate::tools::support::tolerant::{tolerant_i64, tolerant_option_bool, tolerant_option_usize};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SymbolParam {
@@ -1409,9 +1409,13 @@ pub struct ValuationComparisonParam {
     pub symbol: String,
     /// Currency: "USD" | "HKD" | "CNY"
     pub currency: String,
-    /// Peers to compare with, comma-separated, up to 30, e.g. "MSFT.US,GOOGL.US".
+    /// Peers to compare with, comma-separated, up to 15, e.g. "MSFT.US,GOOGL.US".
     /// Omit to let the server pick industry peers.
     pub comparison_symbols: Option<String>,
+    /// Include each stock's PE/PB/PS history (about 5 KB per stock). Defaults
+    /// to true for up to 5 peers and false for more, so the result fits.
+    #[serde(default, deserialize_with = "tolerant_option_bool")]
+    pub history: Option<bool>,
 }
 
 /// Peers one upstream request accepts alongside the primary symbol: the
@@ -1421,7 +1425,14 @@ const MAX_COMPARISON_SYMBOLS: usize = 5;
 
 /// Peers one `valuation_comparison` call accepts; they are sent upstream in
 /// batches of [`MAX_COMPARISON_SYMBOLS`], one request after another.
-const MAX_TOTAL_COMPARISON_SYMBOLS: usize = 30;
+const MAX_TOTAL_COMPARISON_SYMBOLS: usize = 15;
+
+/// Pause between upstream requests: the gateway rejects calls made too close
+/// together (429003, minimum interval 0.02 s).
+const BATCH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// Upstream's "called too soon after the previous call" code.
+const RATE_LIMITED: i64 = 429_003;
 
 /// The requested peers in upstream-sized batches: trimmed, without blanks,
 /// repeats or the primary symbol itself (case-insensitive). `None` when no
@@ -1471,6 +1482,45 @@ fn merge_comparison(list: &mut Vec<ValuationComparisonItem>, batch: Vec<Valuatio
     }
 }
 
+/// One upstream comparison request, retried once when it was rejected for
+/// following the previous call too closely.
+// Returns the un-boxed `longbridge::Error` so the caller can keep the first
+// failure and report it when every request failed.
+#[allow(clippy::result_large_err)]
+async fn compare_once(
+    ctx: &longbridge::fundamental::FundamentalContext,
+    symbol: String,
+    currency: String,
+    peers: Option<Vec<String>>,
+) -> Result<ValuationComparisonResponse, longbridge::Error> {
+    match ctx
+        .valuation_comparison(symbol.clone(), currency.clone(), peers.clone())
+        .await
+    {
+        Err(e) if e.openapi_error_code() == Some(RATE_LIMITED) => {
+            tokio::time::sleep(BATCH_INTERVAL * 4).await;
+            ctx.valuation_comparison(symbol, currency, peers).await
+        }
+        other => other,
+    }
+}
+
+/// Requested peers that came back in no result and did not fail outright:
+/// upstream has no comparison data for them.
+fn missing_symbols(
+    requested: &[String],
+    failed: &[String],
+    list: &[ValuationComparisonItem],
+) -> Vec<String> {
+    requested
+        .iter()
+        .filter(|s| {
+            !failed.contains(s) && !list.iter().any(|item| item.symbol.eq_ignore_ascii_case(s))
+        })
+        .cloned()
+        .collect()
+}
+
 pub async fn valuation_comparison(
     mctx: &crate::tools::McpContext,
     p: ValuationComparisonParam,
@@ -1481,20 +1531,75 @@ pub async fn valuation_comparison(
     // A lower-case code ("usd") silently returns an empty comparison.
     let currency = p.currency.trim().to_uppercase();
     let batches = comparison_batches(&p.symbol, p.comparison_symbols.as_deref())?;
-    let mut result = ValuationComparisonResponse { list: Vec::new() };
-    // One request per batch, in turn: the gateway rate-limits calls made too
-    // close together (429003).
+    let requested: Vec<String> = batches.iter().flatten().flatten().cloned().collect();
+    let with_history = p
+        .history
+        .unwrap_or(requested.len() <= MAX_COMPARISON_SYMBOLS);
+    let fetch = |peers: Option<Vec<String>>| {
+        let (ctx, symbol, currency) = (&ctx, p.symbol.clone(), currency.clone());
+        async move { compare_once(ctx, symbol, currency, peers).await }
+    };
+    let mut list = Vec::new();
+    let mut failed: Vec<String> = Vec::new();
+    let mut first_error = None;
+    let mut calls = 0usize;
     for peers in batches.map_or(vec![None], |b| b.into_iter().map(Some).collect()) {
-        let batch = ctx
-            .valuation_comparison(p.symbol.clone(), currency.clone(), peers)
-            .await
-            .map_err(crate::error::Error::longbridge)?;
-        merge_comparison(&mut result.list, batch.list);
+        if calls > 0 {
+            tokio::time::sleep(BATCH_INTERVAL).await;
+        }
+        calls += 1;
+        match fetch(peers.clone()).await {
+            Ok(batch) => merge_comparison(&mut list, batch.list),
+            // Upstream fails a whole request on one unknown symbol without
+            // naming it: try each of the batch's peers alone to find it.
+            Err(err) => match peers {
+                Some(peers) if peers.len() > 1 => {
+                    for peer in peers {
+                        tokio::time::sleep(BATCH_INTERVAL).await;
+                        calls += 1;
+                        match fetch(Some(vec![peer.clone()])).await {
+                            Ok(one) => merge_comparison(&mut list, one.list),
+                            Err(e) => {
+                                failed.push(peer);
+                                first_error.get_or_insert(e);
+                            }
+                        }
+                    }
+                }
+                Some(peers) => {
+                    failed.extend(peers);
+                    first_error.get_or_insert(err);
+                }
+                None => return Err(crate::error::Error::longbridge(err).into()),
+            },
+        }
     }
+    // Nothing came back at all: the primary symbol (or the service) is the
+    // problem, so report the upstream error rather than an empty comparison.
+    if list.is_empty()
+        && let Some(err) = first_error
+    {
+        return Err(crate::error::Error::longbridge(err).into());
+    }
+    let missing = missing_symbols(&requested, &failed, &list);
+    let result = ValuationComparisonResponse { list };
     // Valuation ratios arrive with ~16-19 fractional digits of bogus precision
     // (e.g. pe "41.0867665494152307"), on both the top-level metrics and every
     // `history` row; cap at 6 dp.
     let mut value = serde_json::to_value(&result).map_err(crate::error::Error::Serialize)?;
+    if !with_history && let Some(items) = value["list"].as_array_mut() {
+        for item in items {
+            if let Some(item) = item.as_object_mut() {
+                item.remove("history");
+            }
+        }
+    }
+    if !failed.is_empty() {
+        value["failed_symbols"] = failed.into();
+    }
+    if !missing.is_empty() {
+        value["missing_symbols"] = missing.into();
+    }
     crate::serialize::round_decimals(&mut value, 6);
     localize_tool_output("valuation_comparison", &mut value, None);
     crate::tools::tool_json(&value)
@@ -1504,7 +1609,7 @@ pub async fn valuation_comparison(
 mod comparison_batch_tests {
     use longbridge::fundamental::types::ValuationComparisonItem;
 
-    use super::{comparison_batches, merge_comparison};
+    use super::{comparison_batches, merge_comparison, missing_symbols};
 
     fn item(symbol: &str) -> ValuationComparisonItem {
         serde_json::from_value(serde_json::json!({
@@ -1554,8 +1659,8 @@ mod comparison_batch_tests {
     }
 
     #[test]
-    fn more_than_thirty_peers_is_an_argument_error() {
-        let syms = (1..=31)
+    fn more_than_fifteen_peers_is_an_argument_error() {
+        let syms = (1..=16)
             .map(|i| format!("S{i}.US"))
             .collect::<Vec<_>>()
             .join(",");
@@ -1566,9 +1671,21 @@ mod comparison_batch_tests {
             "fix_params"
         );
         assert!(
-            err.message.contains("30"),
+            err.message.contains("15"),
             "names the limit: {}",
             err.message
+        );
+    }
+
+    #[test]
+    fn peers_that_came_back_or_failed_are_not_missing() {
+        let requested = ["MSFT.US", "NOPE.US", "GOOGL.US", "BAD.US"].map(String::from);
+        let failed = vec!["BAD.US".to_owned()];
+        let list = vec![item("AAPL.US"), item("msft.us"), item("GOOGL.US")];
+        assert_eq!(
+            missing_symbols(&requested, &failed, &list),
+            ["NOPE.US"],
+            "only the peer with no data and no failure"
         );
     }
 

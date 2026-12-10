@@ -1388,11 +1388,12 @@
     },
     "valuation_comparison": {
       "title": "複数銘柄比較",
-      "description": "銘柄のバリュエーション比較。モード A（単一銘柄）：symbol のみを渡すと、サーバー側がその銘柄と同業界の推奨比較銘柄を自動で返します。モード B（複数銘柄）：symbol を主銘柄として渡し、comparison_symbols（カンマ区切り、例：'MSFT.US,GOOGL.US'、1 回最大 30 銘柄）を指定して比較します。currency: USD/HKD/CNY。list[]{symbol, name, market_value, price_close, pe, pb, ps, history[]{date, pe, pb, ps}} を返します。",
+      "description": "銘柄のバリュエーション比較。モード A（単一銘柄）：symbol のみを渡すと、サーバー側がその銘柄と同業界の推奨比較銘柄を自動で返します。モード B（複数銘柄）：symbol を主銘柄として渡し、comparison_symbols（カンマ区切り、例：'MSFT.US,GOOGL.US'、1 回最大 15 銘柄）を指定して比較します。5 銘柄を超えると既定で history を省略します（history=true で含める）。失敗またはデータなしの銘柄は failed_symbols / missing_symbols に入ります。currency: USD/HKD/CNY。list[]{symbol, name, market_value, price_close, pe, pb, ps, history[]{date, pe, pb, ps}} を返します。",
       "properties": {
         "symbol": "比較する銘柄コード。例：AAPL.US",
         "currency": "通貨単位：USD/HKD/CNY",
-        "comparison_symbols": "比較対象銘柄。カンマ区切り、最大 30 銘柄。例：MSFT.US,GOOGL.US。省略するとサーバーが同業銘柄を選びます"
+        "comparison_symbols": "比較対象銘柄。カンマ区切り、最大 15 銘柄。例：MSFT.US,GOOGL.US。省略するとサーバーが同業銘柄を選びます",
+        "history": "各銘柄の PE/PB/PS 履歴を含めるか（1 銘柄約 5 KB）。比較銘柄が 5 以下なら既定 true、超えると既定 false"
       }
     },
     "screener_strategy": {
