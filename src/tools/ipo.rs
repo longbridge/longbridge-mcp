@@ -46,8 +46,10 @@ pub struct IpoListedParam {
     /// Page number (default: 1)
     pub page: Option<u32>,
     /// Page size (default: 20)
+    // Published as `size` before the parameter dictionary.
+    #[serde(alias = "size")]
     #[schemars(range(min = 1, max = 1000))]
-    pub size: Option<u32>,
+    pub page_size: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -72,7 +74,8 @@ pub struct IpoOrdersParam {
     pub page: Option<u32>,
     /// Page size (default: 20)
     #[schemars(range(min = 1, max = 1000))]
-    pub size: Option<u32>,
+    #[serde(alias = "size")]
+    pub page_size: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -90,7 +93,8 @@ pub struct IpoProfitLossParam {
     pub page: Option<u32>,
     /// Page size (default: 20)
     #[schemars(range(min = 1, max = 1000))]
-    pub size: Option<u32>,
+    #[serde(alias = "size")]
+    pub page_size: Option<u32>,
 }
 
 /// One market's half of a combined HK + US IPO list.
@@ -206,7 +210,7 @@ pub async fn ipo_listed(
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
     let page_str = p.page.unwrap_or(1).to_string();
-    let size_str = p.size.unwrap_or(20).to_string();
+    let size_str = p.page_size.unwrap_or(20).to_string();
     let params = [("page", page_str.as_str()), ("size", size_str.as_str())];
     let (hk, us) = tokio::join!(
         ipo_market(&client, "/v1/ipo/listed", &params),
@@ -339,7 +343,7 @@ pub async fn ipo_orders(
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
     let page_str = p.page.unwrap_or(1).to_string();
-    let size_str = p.size.unwrap_or(20).to_string();
+    let size_str = p.page_size.unwrap_or(20).to_string();
 
     let mut active_params: Vec<(&str, &str)> = Vec::new();
     if let Some(ref sym) = p.symbol {
@@ -382,7 +386,7 @@ pub async fn ipo_profit_loss(
     let client = mctx.create_http_client();
     let period = p.period.as_deref().unwrap_or("all").to_string();
     let page_str = p.page.unwrap_or(1).to_string();
-    let size_str = p.size.unwrap_or(20).to_string();
+    let size_str = p.page_size.unwrap_or(20).to_string();
     let summary_params = [("period", period.as_str())];
     let items_params = [
         ("period", period.as_str()),
@@ -402,6 +406,13 @@ pub async fn ipo_profit_loss(
 #[cfg(test)]
 mod shape_tests {
     use super::*;
+
+    #[test]
+    fn ipo_listed_accepts_size_for_page_size() {
+        let p: IpoListedParam = serde_json::from_value(serde_json::json!({"size": 5}))
+            .expect("size must still deserialize");
+        assert_eq!(p.page_size, Some(5), "size fills page_size");
+    }
 
     #[test]
     fn every_advertised_ipo_market_is_a_market() {

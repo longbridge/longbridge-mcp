@@ -354,8 +354,10 @@ pub struct ScreenerSearchParam {
     /// Page number, 0-based (default: 0)
     pub page: Option<u32>,
     /// Page size (default: 20, max: 100)
+    // Published as `size` before the parameter dictionary.
+    #[serde(alias = "size")]
     #[schemars(range(min = 1, max = 100))]
-    pub size: Option<u32>,
+    pub page_size: Option<u32>,
 }
 
 pub async fn screener_search(
@@ -534,7 +536,7 @@ pub async fn screener_search(
         "sort_order": sort_order,
         "industries": [],
         "page": p.page.unwrap_or(0),
-        "size": p.size.unwrap_or(20),
+        "size": p.page_size.unwrap_or(20),
     });
 
     let resp: String = match client
@@ -740,6 +742,14 @@ fn strip_filter_prefix_from_indicators(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn screener_search_accepts_size_for_page_size() {
+        let p: super::ScreenerSearchParam =
+            serde_json::from_value(serde_json::json!({"market": "US", "size": 5}))
+                .expect("size must still deserialize");
+        assert_eq!(p.page_size, Some(5), "size fills page_size");
+    }
+
     use super::{
         SORT_ORDER_VALUES, postprocess_search_results, screener_strategy_id, sort_order_code,
     };

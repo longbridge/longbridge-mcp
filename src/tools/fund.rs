@@ -58,7 +58,8 @@ pub struct CounterIdPageParam {
     pub page: Option<i32>,
     /// Page size (rows per page). Omit for the server default.
     #[schemars(range(min = 1, max = 1000))]
-    pub size: Option<i32>,
+    #[serde(alias = "size")]
+    pub page_size: Option<i32>,
 }
 
 /// A fund `counter_id` plus a relative net-value window.
@@ -156,9 +157,11 @@ pub struct FundPositionParam {
     /// Fund counter_id, e.g. `UT/FD/HK0000384492` (from `fund_hot` / `fund_list`).
     pub counter_id: String,
     /// Range start (YYYY-MM-DD). Omit for the server default window.
-    pub start: Option<String>,
+    #[serde(alias = "start")]
+    pub start_date: Option<String>,
     /// Range end (YYYY-MM-DD).
-    pub end: Option<String>,
+    #[serde(alias = "end")]
+    pub end_date: Option<String>,
 }
 
 /// Held-fund cumulative-profit series.
@@ -167,14 +170,17 @@ pub struct FundPositionProfitsParam {
     /// Fund counter_id, e.g. `UT/FD/HK0000384492` (from `fund_hot` / `fund_list`).
     pub counter_id: String,
     /// Range start (YYYY-MM-DD). Omit for the server default window.
-    pub start: Option<String>,
+    #[serde(alias = "start")]
+    pub start_date: Option<String>,
     /// Range end (YYYY-MM-DD).
-    pub end: Option<String>,
+    #[serde(alias = "end")]
+    pub end_date: Option<String>,
     /// 1-based page number.
     pub page: Option<i32>,
     /// Page size (rows per page).
     #[schemars(range(min = 1, max = 1000))]
-    pub size: Option<i32>,
+    #[serde(alias = "size")]
+    pub page_size: Option<i32>,
 }
 
 /// Held-fund dividend records.
@@ -185,14 +191,17 @@ pub struct FundPositionDividendsParam {
     /// Currency filter (e.g. `HKD`, `USD`). Omit for all currencies.
     pub currency: Option<String>,
     /// Range start as a Unix timestamp in seconds. Omit for the default window.
-    pub start: Option<i64>,
+    #[serde(alias = "start")]
+    pub start_time: Option<i64>,
     /// Range end as a Unix timestamp in seconds.
-    pub end: Option<i64>,
+    #[serde(alias = "end")]
+    pub end_time: Option<i64>,
     /// 1-based page number.
     pub page: Option<i32>,
     /// Page size (rows per page).
     #[schemars(range(min = 1, max = 1000))]
-    pub size: Option<i32>,
+    #[serde(alias = "size")]
+    pub page_size: Option<i32>,
 }
 
 /// Fund orders (trade/execution records) filters.
@@ -208,14 +217,17 @@ pub struct FundOrdersParam {
     /// Currency filter (e.g. `HKD`, `USD`). Omit for all currencies.
     pub currency: Option<String>,
     /// Range start as a Unix timestamp in seconds. Omit for the default window.
-    pub start: Option<i64>,
+    #[serde(alias = "start")]
+    pub start_time: Option<i64>,
     /// Range end as a Unix timestamp in seconds.
-    pub end: Option<i64>,
+    #[serde(alias = "end")]
+    pub end_time: Option<i64>,
     /// 1-based page number.
     pub page: Option<i32>,
     /// Page size (rows per page).
     #[schemars(range(min = 1, max = 1000))]
-    pub size: Option<i32>,
+    #[serde(alias = "size")]
+    pub page_size: Option<i32>,
 }
 
 /// Fund order detail by order id.
@@ -237,14 +249,17 @@ pub struct FundTransactionsParam {
     /// Currencies filter, comma-separated (e.g. `HKD,USD`). Omit for all.
     pub currencies: Option<String>,
     /// Range start as a Unix timestamp in seconds. Omit for the default window.
-    pub start: Option<i64>,
+    #[serde(alias = "start")]
+    pub start_time: Option<i64>,
     /// Range end as a Unix timestamp in seconds.
-    pub end: Option<i64>,
+    #[serde(alias = "end")]
+    pub end_time: Option<i64>,
     /// 1-based page number.
     pub page: Option<i32>,
     /// Page size (rows per page, default 20).
     #[schemars(range(min = 1, max = 1000))]
-    pub size: Option<i32>,
+    #[serde(alias = "size")]
+    pub page_size: Option<i32>,
 }
 
 /// Fund order pre-trade validation (places NO order).
@@ -530,7 +545,7 @@ pub async fn fund_annual_returns(
     p: CounterIdPageParam,
 ) -> Result<CallToolResult, McpError> {
     let data = context(mctx)
-        .annual_returns(p.counter_id, page_opts(p.page, p.size))
+        .annual_returns(p.counter_id, page_opts(p.page, p.page_size))
         .await
         .map_err(Error::longbridge)?;
     tool_json(&data)
@@ -541,7 +556,7 @@ pub async fn fund_quarterly_returns(
     p: CounterIdPageParam,
 ) -> Result<CallToolResult, McpError> {
     let data = context(mctx)
-        .quarterly_returns(p.counter_id, page_opts(p.page, p.size))
+        .quarterly_returns(p.counter_id, page_opts(p.page, p.page_size))
         .await
         .map_err(Error::longbridge)?;
     tool_json(&data)
@@ -582,7 +597,7 @@ pub async fn fund_nav_history(
     p: CounterIdPageParam,
 ) -> Result<CallToolResult, McpError> {
     let data = context(mctx)
-        .nav_history(p.counter_id, page_opts(p.page, p.size))
+        .nav_history(p.counter_id, page_opts(p.page, p.page_size))
         .await
         .map_err(Error::longbridge)?;
     tool_json(&data)
@@ -644,10 +659,10 @@ pub async fn fund_position(
     p: FundPositionParam,
 ) -> Result<CallToolResult, McpError> {
     let mut opts = GetFundPositionOptions::new();
-    if let Some(start) = p.start {
+    if let Some(start) = p.start_date {
         opts = opts.start(start);
     }
-    if let Some(end) = p.end {
+    if let Some(end) = p.end_date {
         opts = opts.end(end);
     }
     let data = context(mctx)
@@ -673,16 +688,16 @@ pub async fn fund_position_profits(
     p: FundPositionProfitsParam,
 ) -> Result<CallToolResult, McpError> {
     let mut opts = GetFundPositionProfitsOptions::new();
-    if let Some(start) = p.start {
+    if let Some(start) = p.start_date {
         opts = opts.start(start);
     }
-    if let Some(end) = p.end {
+    if let Some(end) = p.end_date {
         opts = opts.end(end);
     }
     if let Some(page) = p.page {
         opts = opts.page(page);
     }
-    if let Some(size) = p.size {
+    if let Some(size) = p.page_size {
         opts = opts.size(size);
     }
     let data = context(mctx)
@@ -711,16 +726,16 @@ pub async fn fund_position_dividends(
     if let Some(currency) = p.currency {
         opts = opts.currency(currency);
     }
-    if let Some(start) = p.start {
+    if let Some(start) = p.start_time {
         opts = opts.start(start);
     }
-    if let Some(end) = p.end {
+    if let Some(end) = p.end_time {
         opts = opts.end(end);
     }
     if let Some(page) = p.page {
         opts = opts.page(page);
     }
-    if let Some(size) = p.size {
+    if let Some(size) = p.page_size {
         opts = opts.size(size);
     }
     let data = context(mctx)
@@ -749,16 +764,16 @@ pub async fn fund_orders(
     if let Some(currency) = p.currency {
         opts = opts.currency(currency);
     }
-    if let Some(start) = p.start {
+    if let Some(start) = p.start_time {
         opts = opts.start(start);
     }
-    if let Some(end) = p.end {
+    if let Some(end) = p.end_time {
         opts = opts.end(end);
     }
     if let Some(page) = p.page {
         opts = opts.page(page);
     }
-    if let Some(size) = p.size {
+    if let Some(size) = p.page_size {
         opts = opts.size(size);
     }
     let data = context(mctx)
@@ -790,17 +805,17 @@ pub async fn fund_transactions(
     if let Some(currencies) = p.currencies {
         opts = opts.currencies(currencies);
     }
-    if let Some(start) = p.start {
+    if let Some(start) = p.start_time {
         opts = opts.start(start);
     }
-    if let Some(end) = p.end {
+    if let Some(end) = p.end_time {
         opts = opts.end(end);
     }
     if let Some(page) = p.page {
         opts = opts.page(page);
     }
     // Without a size the upstream page was ~211KB, past one tool result.
-    opts = opts.size(p.size.unwrap_or(20));
+    opts = opts.size(p.page_size.unwrap_or(20));
     let data = context(mctx)
         .transactions(opts)
         .await

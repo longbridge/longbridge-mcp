@@ -65,8 +65,10 @@ pub struct FinancialReportParam {
     #[schemars(extend("enum" = STATEMENT_KIND_VALUES, "default" = "ALL"))]
     pub kind: Option<String>,
     /// Report period: `af` annual, `qf` every quarter, `saf` semi-annual, `q1`/`q2`/`q3` that quarter of each year. Quarterly values are single-quarter, not year-to-date.
+    // Published as `report_type` before the parameter dictionary.
+    #[serde(alias = "report_type")]
     #[schemars(extend("enum" = REPORT_VALUES))]
-    pub report_type: Option<String>,
+    pub report_period: Option<String>,
     /// Number of periods per line item, newest first. Defaults to 8; the
     /// upstream returns up to ~46, too many to fit one tool result.
     #[serde(default, deserialize_with = "tolerant_option_usize")]
@@ -122,7 +124,7 @@ pub async fn financial_report(
         // silently ignoring an invalid report value. Defaulting to "af" for
         // consistency; not independently re-confirmed against this specific
         // endpoint in this pass (the raw dump only tried annual/quarterly).
-        let report = report_period("report_type", p.report_type.as_deref(), "af")?;
+        let report = report_period("report_period", p.report_period.as_deref(), "af")?;
         let result = ctx
             .us_financial_overview(p.symbol, report)
             .await
@@ -136,14 +138,14 @@ pub async fn financial_report(
     let kind = normalize_report_kind(p.kind.as_deref())?;
     let mut params: Vec<(&str, &str)> =
         vec![("symbol", p.symbol.as_str()), ("kind", kind.as_str())];
-    let report_type = p
-        .report_type
+    let report = p
+        .report_period
         .as_deref()
         .filter(|value| !value.trim().is_empty())
-        .map(|value| report_period("report_type", Some(value), "af"))
+        .map(|value| report_period("report_period", Some(value), "af"))
         .transpose()?;
-    if let Some(report_type) = report_type.as_deref() {
-        params.push(("report", report_type));
+    if let Some(report) = report.as_deref() {
+        params.push(("report", report));
     }
     let raw = http_get_tool(&client, "/v1/quote/financial-reports", &params).await?;
     let json = raw
@@ -747,8 +749,10 @@ pub struct FinancialStatementParam {
     #[schemars(extend("enum" = SINGLE_STATEMENT_KIND_VALUES))]
     pub kind: String,
     /// Report period: `af` annual, `qf` every quarter, `saf` semi-annual, `q1`/`q2`/`q3` that quarter of each year. Quarterly values are single-quarter, not year-to-date.
+    // Published as `report` before the parameter dictionary.
+    #[serde(alias = "report")]
     #[schemars(extend("enum" = REPORT_VALUES, "default" = "af"))]
-    pub report: Option<String>,
+    pub report_period: Option<String>,
     /// Number of reporting periods to return, newest first. Defaults to 8;
     /// the upstream returns up to ~32, too many to fit one tool result.
     #[serde(default, deserialize_with = "tolerant_option_usize")]
@@ -812,10 +816,14 @@ fn limit_statement_periods(value: &mut serde_json::Value, periods: usize) {
 pub struct ValuationRankParam {
     /// Security symbol, e.g. "AAPL.US"
     pub symbol: String,
-    /// Start date in yyyymmdd (or yyyy-mm-dd) format (default: 30 days before end)
-    pub start: Option<String>,
+    /// Start date in yyyymmdd (or yyyy-mm-dd) format (default: 30 days before end_date)
+    // Published as `start` before the parameter dictionary.
+    #[serde(alias = "start")]
+    pub start_date: Option<String>,
     /// End date in yyyymmdd (or yyyy-mm-dd) format (default: today)
-    pub end: Option<String>,
+    // Published as `end` before the parameter dictionary.
+    #[serde(alias = "end")]
+    pub end_date: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -825,8 +833,10 @@ pub struct InstitutionRatingIndustryRankParam {
     /// Page number (default: 1)
     pub page: Option<u32>,
     /// Page size (default: 20)
+    // Published as `size` before the parameter dictionary.
+    #[serde(alias = "size")]
     #[schemars(range(min = 1, max = 1000))]
-    pub size: Option<u32>,
+    pub page_size: Option<u32>,
 }
 
 /// Uppercases and validates the `kind` of the financial-reports endpoint
@@ -880,7 +890,7 @@ pub async fn financial_statement(
         // live staging testing confirmed the US endpoint actually uses the
         // same af/saf/qf/q1-q3 vocabulary as the generic path — "annual"
         // silently returns an empty list.
-        let report = report_period("report", p.report.as_deref(), "af")?;
+        let report = report_period("report_period", p.report_period.as_deref(), "af")?;
         let result = ctx
             .us_financial_statement(p.symbol, kind_enum, report)
             .await
@@ -888,7 +898,7 @@ pub async fn financial_statement(
         return crate::tools::tool_json(&result);
     }
     let client = mctx.create_http_client();
-    let report = report_period("report", p.report.as_deref(), "af")?;
+    let report = report_period("report_period", p.report_period.as_deref(), "af")?;
     let raw = http_get_tool(
         &client,
         "/v1/quote/financials/statements",
@@ -926,8 +936,10 @@ pub struct SymbolReportParam {
     pub symbol: String,
     /// Report period: `af` annual, `qf` every quarter, `saf` semi-annual,
     /// `q1`/`q2`/`q3` that quarter of each year.
+    // Published as `report` before the parameter dictionary.
+    #[serde(alias = "report")]
     #[schemars(extend("enum" = REPORT_VALUES, "default" = "af"))]
-    pub report: Option<String>,
+    pub report_period: Option<String>,
 }
 
 /// Get key financial metrics for a US symbol. US accounts only — no HK
@@ -945,7 +957,10 @@ pub async fn financial_report_key_metrics(
     // Lowercased for consistency with financial_statement's handling of the
     // same report vocabulary — the backend appears to match report values
     // exactly rather than case-insensitively (see the "annual" note above).
-    let report = p.report.unwrap_or_else(|| "af".to_string()).to_lowercase();
+    let report = p
+        .report_period
+        .unwrap_or_else(|| "af".to_string())
+        .to_lowercase();
     let result = ctx
         .us_key_financial_metrics(p.symbol, report)
         .await
@@ -990,7 +1005,7 @@ pub async fn financial_report_latest(
     .await
 }
 
-/// Days `valuation_rank` covers when `start` is omitted.
+/// Days `valuation_rank` covers when `start_date` is omitted.
 const DEFAULT_VALUATION_RANK_DAYS: i64 = 30;
 
 /// Resolve `valuation_rank`'s range as `yyyymmdd` strings. The upstream
@@ -1031,7 +1046,7 @@ pub async fn valuation_rank(
     p: ValuationRankParam,
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
-    let (start, end) = valuation_rank_range(p.start.as_deref(), p.end.as_deref())?;
+    let (start, end) = valuation_rank_range(p.start_date.as_deref(), p.end_date.as_deref())?;
     let params: Vec<(&str, &str)> = vec![
         ("symbol", p.symbol.as_str()),
         ("start_date", start.as_str()),
@@ -1137,7 +1152,7 @@ pub async fn institution_rating_industry_rank(
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
     let page_str = p.page.unwrap_or(1).to_string();
-    let size_str = p.size.unwrap_or(20).to_string();
+    let size_str = p.page_size.unwrap_or(20).to_string();
     http_get_tool(
         &client,
         "/v1/quote/institution-ratings/industry-rank",
@@ -1191,8 +1206,10 @@ pub struct BusinessSegmentsHistoryParam {
     /// Security symbol, e.g. "AAPL.US"
     pub symbol: String,
     /// Report period: `af` annual, `qf` every quarter, `saf` semi-annual.
+    // Published as `report` before the parameter dictionary.
+    #[serde(alias = "report")]
     #[schemars(extend("enum" = REPORT_WITHOUT_QUARTER_VALUES))]
-    pub report: Option<String>,
+    pub report_period: Option<String>,
     /// Segment category filter
     pub cate: Option<String>,
 }
@@ -1203,7 +1220,7 @@ pub async fn business_segments_history(
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
     let mut params: Vec<(&str, &str)> = vec![("symbol", p.symbol.as_str())];
-    let report = p.report.unwrap_or_default();
+    let report = p.report_period.unwrap_or_default();
     let cate = p.cate.unwrap_or_default();
     if !report.is_empty() {
         params.push(("report", report.as_str()));
@@ -1321,8 +1338,10 @@ pub struct FinancialReportSnapshotParam {
     /// Security symbol, e.g. "AAPL.US"
     pub symbol: String,
     /// Report period: `af` annual, `qf` quarterly, `saf` semi-annual.
+    // Published as `report` before the parameter dictionary.
+    #[serde(alias = "report")]
     #[schemars(extend("enum" = REPORT_WITHOUT_QUARTER_VALUES))]
-    pub report: Option<String>,
+    pub report_period: Option<String>,
     /// Fiscal year, e.g. 2024
     pub fiscal_year: Option<u32>,
     /// Fiscal period, e.g. "1" "2" "3" "4"
@@ -1336,7 +1355,7 @@ pub async fn financial_report_snapshot(
     let client = mctx.create_http_client();
     let fiscal_year = p.fiscal_year.map(|y| y.to_string());
     let mut params: Vec<(&str, &str)> = vec![("symbol", p.symbol.as_str())];
-    let report = p.report.unwrap_or_default();
+    let report = p.report_period.unwrap_or_default();
     let period = p.fiscal_period.unwrap_or_default();
     if !report.is_empty() {
         params.push(("report", report.as_str()));
@@ -1554,7 +1573,51 @@ mod tests {
     }
 
     #[test]
+    fn renamed_params_accept_their_previous_names() {
+        use serde_json::json;
+        let p: super::FinancialReportParam =
+            serde_json::from_value(json!({"symbol": "AAPL.US", "report_type": "qf"}))
+                .expect("report_type must still deserialize");
+        assert_eq!(p.report_period.as_deref(), Some("qf"), "financial_report");
+        let p: super::FinancialStatementParam =
+            serde_json::from_value(json!({"symbol": "AAPL.US", "kind": "IS", "report": "qf"}))
+                .expect("report must still deserialize");
+        assert_eq!(
+            p.report_period.as_deref(),
+            Some("qf"),
+            "financial_statement"
+        );
+        let p: super::SymbolReportParam =
+            serde_json::from_value(json!({"symbol": "AAPL.US", "report": "qf"}))
+                .expect("report must still deserialize");
+        assert_eq!(p.report_period.as_deref(), Some("qf"), "key metrics");
+        let p: super::BusinessSegmentsHistoryParam =
+            serde_json::from_value(json!({"symbol": "AAPL.US", "report": "qf"}))
+                .expect("report must still deserialize");
+        assert_eq!(p.report_period.as_deref(), Some("qf"), "segments history");
+        let p: super::FinancialReportSnapshotParam =
+            serde_json::from_value(json!({"symbol": "AAPL.US", "report": "qf"}))
+                .expect("report must still deserialize");
+        assert_eq!(p.report_period.as_deref(), Some("qf"), "snapshot");
+        let p: super::ValuationRankParam = serde_json::from_value(
+            json!({"symbol": "AAPL.US", "start": "20260101", "end": "20260201"}),
+        )
+        .expect("start/end must still deserialize");
+        assert_eq!(p.start_date.as_deref(), Some("20260101"), "valuation_rank");
+        assert_eq!(p.end_date.as_deref(), Some("20260201"), "valuation_rank");
+        let p: super::InstitutionRatingIndustryRankParam =
+            serde_json::from_value(json!({"symbol": "AAPL.US", "size": 5}))
+                .expect("size must still deserialize");
+        assert_eq!(p.page_size, Some(5), "institution_rating_industry_rank");
+    }
+
+    #[test]
     fn report_periods_outside_the_vocabulary_are_refused() {
+        assert!(
+            super::report_period("report_period", Some("annual"), "af")
+                .is_err_and(|e| e.message.contains("report_period")),
+            "the error names the parameter the caller sent"
+        );
         assert_eq!(
             super::report_period("report", Some("QF"), "af").expect("qf is valid"),
             "qf",

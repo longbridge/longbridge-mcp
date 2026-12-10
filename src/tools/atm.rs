@@ -242,11 +242,14 @@ pub struct WithdrawalParam {
     pub page: Option<u32>,
     /// Page size (default: 20)
     #[schemars(range(min = 1, max = 50))]
-    pub size: Option<u32>,
+    #[serde(alias = "size")]
+    pub page_size: Option<u32>,
     /// Applied on or after this date (yyyy-mm-dd or RFC3339)
-    pub start: Option<String>,
+    #[serde(alias = "start")]
+    pub start_time: Option<String>,
     /// Applied on or before this date (yyyy-mm-dd or RFC3339)
-    pub end: Option<String>,
+    #[serde(alias = "end")]
+    pub end_time: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -255,7 +258,8 @@ pub struct DepositParam {
     pub page: Option<u32>,
     /// Page size (default and max 20)
     #[schemars(range(min = 1, max = 20))]
-    pub size: Option<u32>,
+    #[serde(alias = "size")]
+    pub page_size: Option<u32>,
     /// Filter by state: a `status` value (`Failed` covers failed, cancelled,
     /// invalidated and rejected) or a single state.
     #[serde(default, deserialize_with = "tolerant_option_csv")]
@@ -269,9 +273,11 @@ pub struct DepositParam {
     /// Filter by currencies (comma-separated, e.g. "USD,HKD")
     pub currencies: Option<String>,
     /// Applied on or after this date (yyyy-mm-dd or RFC3339)
-    pub start: Option<String>,
+    #[serde(alias = "start")]
+    pub start_time: Option<String>,
     /// Applied on or before this date (yyyy-mm-dd or RFC3339)
-    pub end: Option<String>,
+    #[serde(alias = "end")]
+    pub end_time: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -292,14 +298,17 @@ pub struct StockTransferInParam {
     #[schemars(extend("enum" = TRANSFER_IN_STATE_VALUES))]
     pub state: Option<String>,
     /// Created on or after this date (yyyy-mm-dd or RFC3339)
-    pub start: Option<String>,
+    #[serde(alias = "start")]
+    pub start_time: Option<String>,
     /// Created on or before this date (yyyy-mm-dd or RFC3339)
-    pub end: Option<String>,
+    #[serde(alias = "end")]
+    pub end_time: Option<String>,
     /// Page number (default: 1)
     pub page: Option<u32>,
     /// Page size (default: 20, max 50)
     #[schemars(range(min = 1, max = 50))]
-    pub size: Option<u32>,
+    #[serde(alias = "size")]
+    pub page_size: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -312,14 +321,17 @@ pub struct StockTransferOutParam {
     #[schemars(extend("enum" = TRANSFER_OUT_STATE_VALUES))]
     pub state: Option<String>,
     /// Created on or after this date (yyyy-mm-dd or RFC3339)
-    pub start: Option<String>,
+    #[serde(alias = "start")]
+    pub start_time: Option<String>,
     /// Created on or before this date (yyyy-mm-dd or RFC3339)
-    pub end: Option<String>,
+    #[serde(alias = "end")]
+    pub end_time: Option<String>,
     /// Page number (default: 1)
     pub page: Option<u32>,
     /// Page size (default: 20, max 50)
     #[schemars(range(min = 1, max = 50))]
-    pub size: Option<u32>,
+    #[serde(alias = "size")]
+    pub page_size: Option<u32>,
 }
 
 /// The published `enum` of the deposit `states` filter: the coarse `status`
@@ -650,7 +662,7 @@ fn transfer_params(
 ) -> Result<Vec<(&'static str, String)>, McpError> {
     let mut params = vec![
         ("page", p.page.unwrap_or(1).max(1).to_string()),
-        ("size", p.size.unwrap_or(20).clamp(1, 50).to_string()),
+        ("size", p.page_size.unwrap_or(20).clamp(1, 50).to_string()),
         ("account_channel", channel),
     ];
     if let Some(market) = &p.market {
@@ -661,7 +673,7 @@ fn transfer_params(
         None => TRANSFER_STATE_ALL,
     };
     params.push(("state", state.to_string()));
-    if let Some(start) = &p.start {
+    if let Some(start) = &p.start_time {
         params.push((
             "start",
             parse::parse_rfc3339_hong_kong(start)?
@@ -669,7 +681,7 @@ fn transfer_params(
                 .to_string(),
         ));
     }
-    if let Some(end) = &p.end {
+    if let Some(end) = &p.end_time {
         params.push((
             "end",
             parse::parse_rfc3339_end_hong_kong(end)?
@@ -680,8 +692,8 @@ fn transfer_params(
     Ok(params)
 }
 
-/// Bounds for an optional `start` / `end` date filter: `start` from the
-/// beginning and `end` to the end of a Hong Kong day.
+/// Bounds for an optional `start_time` / `end_time` date filter: the start from the
+/// beginning and the end to the end of a Hong Kong day.
 fn date_range(
     start: Option<&str>,
     end: Option<&str>,
@@ -896,7 +908,7 @@ fn transfer_out_options(
 ) -> Result<GetStockTransfersOutOptions, McpError> {
     let mut options = GetStockTransfersOutOptions::new()
         .page(to_i32(p.page.unwrap_or(1).max(1)))
-        .size(to_i32(p.size.unwrap_or(20).clamp(1, 50)));
+        .size(to_i32(p.page_size.unwrap_or(20).clamp(1, 50)));
     if let Some(market) = &p.market {
         options = options.market(market.as_str());
     }
@@ -906,7 +918,7 @@ fn transfer_out_options(
             TRANSFER_OUT_STATE,
         )?)?);
     }
-    let (start, end) = date_range(p.start.as_deref(), p.end.as_deref())?;
+    let (start, end) = date_range(p.start_time.as_deref(), p.end_time.as_deref())?;
     if let Some(start) = start {
         options = options.start(start);
     }
@@ -977,8 +989,8 @@ pub async fn withdrawals(
 ) -> Result<CallToolResult, McpError> {
     let mut options = GetWithdrawalsOptions::new()
         .page(to_i32(p.page.unwrap_or(1)))
-        .size(to_i32(p.size.unwrap_or(20).clamp(1, 50)));
-    let (start, end) = date_range(p.start.as_deref(), p.end.as_deref())?;
+        .size(to_i32(p.page_size.unwrap_or(20).clamp(1, 50)));
+    let (start, end) = date_range(p.start_time.as_deref(), p.end_time.as_deref())?;
     if let Some(start) = start {
         options = options.start(start);
     }
@@ -1137,7 +1149,7 @@ fn shape_deposits(resp: &DepositsResponse) -> Value {
 
 /// The deposit request options.
 fn deposit_options(p: &DepositParam) -> Result<GetDepositsOptions, McpError> {
-    let size = i32::try_from(deposit_page_size(p.size)).unwrap_or(20);
+    let size = i32::try_from(deposit_page_size(p.page_size)).unwrap_or(20);
     let mut options = GetDepositsOptions::new()
         .page(to_i32(p.page.unwrap_or(1)))
         .size(size);
@@ -1147,7 +1159,7 @@ fn deposit_options(p: &DepositParam) -> Result<GetDepositsOptions, McpError> {
     if let Some(currencies) = &p.currencies {
         options = options.currencies(currencies.split(','));
     }
-    let (start, end) = date_range(p.start.as_deref(), p.end.as_deref())?;
+    let (start, end) = date_range(p.start_time.as_deref(), p.end_time.as_deref())?;
     if let Some(start) = start {
         options = options.start(start);
     }
@@ -1746,10 +1758,10 @@ mod cs_prd_tests {
             let p = StockTransferInParam {
                 market: None,
                 state: state.map(str::to_string),
-                start: None,
-                end: None,
+                start_time: None,
+                end_time: None,
                 page: None,
-                size: None,
+                page_size: None,
             };
             transfer_params(&p, "lb".to_string())
                 .expect("params build")

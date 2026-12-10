@@ -817,8 +817,10 @@ pub struct RankListParam {
     #[schemars(extend("enum" = MARKET_VALUES, "default" = "US"))]
     pub market: Option<String>,
     /// Number of results to return (default: 20; capped by the board's own length, typically 50)
+    // Published as `size` before the parameter dictionary.
+    #[serde(alias = "size")]
     #[schemars(range(min = 1, max = 100))]
-    pub size: Option<u32>,
+    pub limit: Option<u32>,
     /// Whether to include related news articles (default: false)
     pub need_article: Option<bool>,
 }
@@ -831,8 +833,8 @@ pub async fn rank_list(
     let need_article = p.need_article.unwrap_or(false).to_string();
     let (key, key_market) = rank_key_and_market(&p.key, p.market.as_deref());
     // The endpoint takes no page-size parameter and always returns its full
-    // board (e.g. 50 rows), so `size` is applied here after the fetch.
-    let size = p.size.unwrap_or(20) as usize;
+    // board (e.g. 50 rows), so `limit` is applied here after the fetch.
+    let size = p.limit.unwrap_or(20) as usize;
     let raw: String = client
         .request(Method::GET, "/v1/quote/market/rank/list")
         .query_params(vec![
@@ -938,6 +940,14 @@ fn trim_rank_list_rows(value: &mut serde_json::Value) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rank_list_accepts_size_for_limit() {
+        let p: super::RankListParam =
+            serde_json::from_value(serde_json::json!({"key": "hot_all-us", "size": 5}))
+                .expect("size must still deserialize");
+        assert_eq!(p.limit, Some(5), "size fills limit");
+    }
+
     use super::{
         AH_PREMIUM_PERIOD_VALUES, INDUSTRY_RANK_INDICATOR_VALUES, INDUSTRY_RANK_SORT_TYPE_VALUES,
         TOP_MOVERS_SORT_VALUES, ah_premium_line_type, flatten_blank_industry_groups,

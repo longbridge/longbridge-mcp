@@ -4,7 +4,7 @@
   "tools": {
     "create_watchlist_group": {
       "title": "新建自選分組",
-      "description": "新建自選分組，返回 {id, name}。可選傳入 securities（如 [\"AAPL.US\"]）預填入證券",
+      "description": "在用戶自己的自選股中新建分組，可同時加入證券（CODE.MARKET 格式）。重命名或調整已有分組請用 update_watchlist_group；其他用戶可見的社區清單請用 sharelist_create。分組名可以重複，建議先用 watchlist 檢查以免重複建立。返回新分組的 {id}。立即執行，沒有試執行。",
       "properties": {
         "name": "分組名稱",
         "securities": "要加入的證券代碼，例如 `[\"700.HK\", \"AAPL.US\"]`"
@@ -12,7 +12,7 @@
     },
     "delete_watchlist_group": {
       "title": "刪除自選分組",
-      "description": "按分組 id 刪除自選分組。purge=true 時同時從其他分組中移除該分組包含的證券",
+      "description": "按 watchlist 中的數字分組 id 刪除自選分組。purge=true 時同時把該分組的證券從其他所有分組中移除；purge=false 時這些證券仍保留在其他分組。只移除部分證券請用 update_watchlist_group 並設 mode=remove。返回 {id, deleted: true}。立即執行，沒有試執行。",
       "properties": {
         "id": "自選分組 id",
         "purge": "是否同時從其他分組中清除這些證券"
@@ -30,7 +30,7 @@
     },
     "update_watchlist_group": {
       "title": "更新自選分組",
-      "description": "更新自選分組：重命名（name）或修改成員證券（securities + mode: add/remove/replace）",
+      "description": "按 watchlist 中的分組 id 重命名分組或調整其證券。mode 僅在傳入 securities 時生效：add 和 remove 只改動所列證券；replace（預設）使分組恰好只含所列證券，其餘移除。只改名時不傳 securities。刪除分組本身請用 delete_watchlist_group。返回 {id, updated: true}。立即執行，沒有試執行。",
       "properties": {
         "id": "自選分組 id",
         "name": "新的分組名稱（可選）",
@@ -40,7 +40,7 @@
     },
     "watchlist": {
       "title": "自選列表",
-      "description": "獲取自選股。返回 {groups[]{id, name, all}, securities[]{symbol, name, watched_price, watched_at, is_pinned, group_ids[]}, total, offset, returned, has_more, next_offset}：每隻自選證券只出現一次，group_ids 為它所在分組的 groups[].id（不含標記 all: true、包含全部證券的分組；[] 表示不在其他分組）。group=<id 或名稱> 只看一個分組的證券（分組重名時用 id；\"all\" 即全部分組），market=US|HK|CN|SG 只保留一個市場，fields=\"symbol\" 只返回代碼、名稱和 group_ids。每次最多 150 隻：has_more 為 true 時用 offset=next_offset 並保持相同篩選條件繼續取。total 為篩選後的證券數。",
+      "description": "列出用戶的自選股：每隻自選證券只出現一次，並附帶所在分組。用於查看自選內容，或為 update_watchlist_group、delete_watchlist_group 查找分組 id；社區股票清單請用 sharelist_list。返回 {groups[]{id, name, all}, securities[]{symbol, name, watched_price, watched_at, is_pinned, group_ids[]}, total, has_more, next_offset}；group_ids 不含全部分組（all: true，包含所有證券）。每次最多 150 只：has_more 為 true 時，用 offset=next_offset 和相同篩選條件再次調用。",
       "properties": {
         "group": "只返回這個分組的證券：分組 id 或名稱（不區分大小寫），取自 groups。",
         "market": "只保留該市場的證券：US、HK、CN（.SH / .SZ）或 SG。",
@@ -51,17 +51,17 @@
     },
     "account_balance": {
       "title": "帳戶餘額",
-      "description": "查詢帳戶現金餘額與資產概覽，返回頂層數組 {currency, total_cash, net_assets, buy_power, max_finance_amount, remaining_finance_amount, risk_level, margin_call, init_margin, maintenance_margin, cash_infos[]{currency, available_cash, withdraw_cash, frozen_cash, settling_cash}}。美股賬戶返回同樣的數組，只有賬戶幣種一條：含 currency、total_cash、net_assets、buy_power、maintenance_margin 與 cash_infos[]（以 settled_cash 代替 settling_cash）；無 max_finance_amount、remaining_finance_amount、risk_level、margin_call、init_margin；美股購買力與保證金明細在 us{buy_limit_info, margin_status, cash_list[]} 下。另返回 frozen_transaction_fees[]{currency, frozen_transaction_fee}（凍結現金中按幣種凍結的交易費用）。",
+      "description": "按幣種獲取帳戶現金與資產概況：總現金、淨資產、購買力、保證金與融資數據，以及可用、可取、凍結和待交收現金。用於現金或購買力問題；持倉見 stock_positions，單筆最多可買數量見 estimate_max_purchase_quantity。currency 可只看一個幣種。返回頂層陣列，每個幣種一項。美國帳戶返回美國專用格式：只有帳戶幣種一項，不含融資與風險欄位，購買力與保證金明細在 us 下。",
       "properties": {
         "currency": "按幣種代碼篩選（如 `\"USD\"`、`\"HKD\"`），省略則返回所有幣種"
       }
     },
     "cash_flow": {
       "title": "資金流水",
-      "description": "查詢資金流水記錄（出入金、派息等），返回 頂層數組 {transaction_flow_name, direction（In/Out）, business_type, balance（發生金額）, currency, business_time, symbol, description}。上游的 direction 與 business_type 不可靠（恆為 Out / 0），請以 balance 的正負判斷方向。美股賬戶返回同樣的數組，但無 business_type（見 biz_code、biz_code_name）；balance 為帶符號金額（無資金變動時如加密貨幣轉入轉出為 0），direction 取其符號，為 0 時取數量符號（兩者均為 0 時為 Unknown）；另含 quantity、quantity_description、ref_no、equity_type；最多 2000 條，恰好 2000 條表示還有更多，請縮小時間範圍。按時間倒序",
+      "description": "列出賬戶在 start_time 至 end_time 之間的資金流水（入金、出金、派息及其他資金變動），按時間倒序。要看入金或出金申請的進度用 deposits 或 withdrawals；要看成交明細用 history_executions。只寫 yyyy-mm-dd 時按 UTC 自然日。返回頂層數組 {transaction_flow_name, direction, balance, currency, business_time, symbol, description}；請以 balance 的正負判斷方向，不要看 direction。美股賬戶返回美股專用格式：同樣的數組，另含 quantity、ref_no，最多 2000 條（剛好 2000 條時請縮小時間範圍）。",
       "properties": {
-        "start_at": "起始時間：RFC3339（如 2026-09-01T00:00:00Z），或日期（yyyy-mm-dd，表示當天 UTC 0 點）",
-        "end_at": "結束時間：RFC3339（如 2026-09-30T23:59:59Z），或日期（yyyy-mm-dd，表示當天 UTC 結束）"
+        "start_time": "起始時間：RFC3339（如 2026-09-01T00:00:00Z），或日期（yyyy-mm-dd，表示當天 UTC 0 點）",
+        "end_time": "結束時間：RFC3339（如 2026-09-30T23:59:59Z），或日期（yyyy-mm-dd，表示當天 UTC 結束）"
       }
     },
     "fund_positions": {
@@ -77,23 +77,23 @@
     },
     "risk_assessment": {
       "title": "風險評估",
-      "description": "查詢當前登入會員的風險評估（適當性）檔案：最近一次風險測評問卷的結果及相關投資者資質。無參數。返回 {risk, pi, approvals, re_authentication, pi_end_at, deadlines, risk_assessment_at, score, strategy_risk_levels[]}：risk 為最近一次問卷的風險等級（如 \"A5\"），score 為問卷得分，risk_assessment_at 為測評日期（yyyy-mm-dd）；pi 為專業投資者（PI）狀態碼，pi_end_at 為其截止時間（按服務端原樣返回，未設置時為 0）；approvals 為各資質項的狀態（如 car、cka、risk_audit -> \"pass\"；is_corporate_client -> \"false\"）；deadlines 為各項的截止期限（按服務端原樣返回）；re_authentication 為重新認證標記（未設置時為空）；strategy_risk_levels 為會員的策略風險等級。請按原樣呈現這些值。服務端未定義上述任何一套取值口徑，因此不要推斷等級高低，也不要用 risk、pi、approvals 或 strategy_risk_levels 判斷產品適當性或購買資格；approvals 的值是字串（如 \"pass\"、\"false\"）而非布林值，pi_end_at 與 deadlines 為服務端原樣返回且單位未定義"
+      "description": "獲取當前登入用戶的風險評估（適當性）檔案：問卷風險等級、分數與日期、專業投資者狀態、資格審批項、截止期限以及策略風險等級。無參數。請按原樣報告：服務端沒有為這些值定義詞彙或高低順序，切勿據此判斷產品資格或適當性。approvals 的值是字串（pass、false）；pi_end_at 和 deadlines 是單位未公開的原始值（0 表示未設定）。"
     },
     "profit_analysis": {
       "title": "盈虧分析",
-      "description": "獲取組合盈虧分析彙總。start/end（yyyy-mm-dd）須成對傳入，只傳其中之一會返回空結果",
+      "description": "獲取組合盈虧分析彙總。start_date/end_date（yyyy-mm-dd）須成對傳入，只傳其中之一會返回空結果",
       "properties": {
-        "start": "起始日期（`yyyy-mm-dd`）。必須與 `end` 成對傳入，只傳其一會返回空結果",
-        "end": "結束日期（`yyyy-mm-dd`）。必須與 `start` 成對傳入，只傳其一會返回空結果"
+        "start_date": "起始日期（`yyyy-mm-dd`）。必須與 `end_date` 成對傳入，只傳其一會返回空結果",
+        "end_date": "結束日期（`yyyy-mm-dd`）。必須與 `start_date` 成對傳入，只傳其一會返回空結果"
       }
     },
     "profit_analysis_detail": {
       "title": "盈虧分析明細",
-      "description": "獲取指定標的詳細盈虧分析。start/end（yyyy-mm-dd）須成對傳入，只傳其中之一會返回空結果",
+      "description": "獲取指定標的詳細盈虧分析。start_date/end_date（yyyy-mm-dd）須成對傳入，只傳其中之一會返回空結果",
       "properties": {
         "symbol": "證券代碼，例如 `\"700.HK\"`。請用規範代碼，補零的代碼（如 \"00700.HK\"）會返回空記錄而非報錯",
-        "start": "起始日期（`yyyy-mm-dd`）。必須與 `end` 成對傳入，只傳其一會返回空結果",
-        "end": "結束日期（`yyyy-mm-dd`）。必須與 `start` 成對傳入，只傳其一會返回空結果"
+        "start_date": "起始日期（`yyyy-mm-dd`）。必須與 `end_date` 成對傳入，只傳其一會返回空結果",
+        "end_date": "結束日期（`yyyy-mm-dd`）。必須與 `start_date` 成對傳入，只傳其一會返回空結果"
       }
     },
     "profit_analysis_realized": {
@@ -106,7 +106,7 @@
     },
     "statement_export": {
       "title": "對帳單導出",
-      "description": "獲取對帳單數據文件（來自 statement_list）的預簽名下載 URL，返回 {url}，訪問該 URL 即可獲取對帳單 JSON",
+      "description": "獲取單個帳戶對賬單文件的短時效預簽名下載 URL。file_key 來自 statement_list（列出日結單或月結單），請先呼叫它。返回 {url}；請儘快訪問該 URL 獲取對賬單 JSON。",
       "properties": {
         "file_key": "來自 `statement_list` 的文件 key，例如 `\"/statement_data/data/.../20975338.json\"`"
       }
@@ -122,11 +122,11 @@
     },
     "stock_positions": {
       "title": "股票持倉",
-      "description": "查詢所有渠道下的當前股票持倉，返回 list[].stock_info[]{symbol, symbol_name, quantity, available_quantity, init_quantity, currency, cost_price, market}。quantity 為當前持倉，available_quantity 為當前可賣數量，quantity − available_quantity 即凍結或在途數量（如掛單中的賣單）；init_quantity 為當日開盤時持倉。不含市值：用 quantity 乘以 quote 的 last_done。美股賬戶返回同樣的 list[].stock_info[]（無 available_quantity，另含 last_done、market_price、prev_close、today_pl、position_side）；現金、期權、加密貨幣（symbol 如 BTCUSD.BKKT）及購買力在 us{cash_list, option_list, crypto_list, cash_buy_power, …} 下"
+      "description": "獲取各渠道當前股票持倉：代碼、數量、可賣數量、日初數量、成本價和幣種。用於查詢帳戶持有什麼；現金見 account_balance，基金見 fund_positions。不含市值：用 quantity 乘以 quote 的 last_done。quantity 減 available_quantity 為凍結或掛單中的數量（例如未成交賣單）。無參數。美國帳戶返回美國專用格式：沒有 available_quantity，但附帶最新價和當日盈虧，現金、期權、加密貨幣和購買力在 us 下。"
     },
     "dca_history": {
       "title": "定投執行歷史",
-      "description": "按 plan_id 查詢定投計劃的扣款執行歷史，返回 executions[]{date, quantity, amount, price, status, order_id}",
+      "description": "按 plan_id 列出單個定投計劃的執行記錄：時間、代碼、order_id、狀態、成交數量、價格、金額及拒絕原因。計劃本身見 dca_list，彙總見 dca_stats。page 從 1 開始，limit 預設 20。返回 {records[], has_more}。僅限 AP 帳戶。",
       "properties": {
         "plan_id": "定投計劃 ID",
         "page": "頁碼（預設 1）",
@@ -162,20 +162,20 @@
     },
     "history_executions": {
       "title": "歷史成交",
-      "description": "查詢指定日期區間內的全部成交記錄，自動翻頁返回完整結果（不會在每頁 1000 條上限處截斷）。返回頂層數組 {order_id, trade_id, symbol, side, quantity, price, trade_done_at}；trade_id 為穩定的去重鍵；side 無法確定時為 \"Unknown\"（美股賬戶：未能解析所屬委託的方向，可調用 order_detail(order_id) 獲取）。start_at/end_at 為 RFC3339 格式，或只傳日期（yyyy-mm-dd）按 UTC 當天解讀（美股賬戶按紐約時間 EST/EDT，與 history_orders 一致）。亞太賬戶按成交時間（trade_done_at）篩選。美股賬戶讀取 v1 歷史成交，不按成交時間篩選，區間邊緣可能跨日滯後：請將區間前後各放寬一天，再按 trade_done_at 自行篩選；side 由賬戶在該區間內的委託及委託詳情補全",
+      "description": "列出 start_time 至 end_time 之間的全部成交明細，各頁合併為一個結果。今日成交用 today_executions，訂單用 history_orders。只寫 yyyy-mm-dd 時按 UTC 自然日，美股賬戶按紐約自然日。返回頂層數組 {order_id, trade_id, symbol, side, quantity, price, trade_done_at}；trade_id 用於去重，無法確定方向時 side 為 Unknown。AP 賬戶按成交時間篩選；美股賬戶在區間邊界可能跨日滯後，請把區間前後各放寬一天，再按 trade_done_at 篩選。",
       "properties": {
         "symbol": "按證券篩選（可選）",
-        "start_at": "起始時間：RFC3339（如 2026-09-01T00:00:00Z），或日期（yyyy-mm-dd，表示當天 UTC 0 點；美股賬戶按紐約時間）",
-        "end_at": "結束時間：RFC3339（如 2026-09-30T23:59:59Z），或日期（yyyy-mm-dd，表示當天 UTC 結束；美股賬戶按紐約時間）"
+        "start_time": "起始時間：RFC3339（如 2026-09-01T00:00:00Z），或日期（yyyy-mm-dd，表示當天 UTC 0 點；美股賬戶按紐約時間）",
+        "end_time": "結束時間：RFC3339（如 2026-09-30T23:59:59Z），或日期（yyyy-mm-dd，表示當天 UTC 結束；美股賬戶按紐約時間）"
       }
     },
     "history_orders": {
       "title": "歷史委託",
-      "description": "查詢指定日期區間內的歷史委託（AP 賬戶不含當日），返回 orders[]{order_id, symbol, side, status, quantity, price, submitted_at}。side 按買賣方向篩選；page 和 page_size 只返回其中一頁（預設返回區間內全部委託，最多 500 條）。美股賬戶返回與 today_orders 美股版相同的數組和字段；start_at/end_at 只傳日期（yyyy-mm-dd）時按紐約時間（EST/EDT）而非 UTC 解讀；區間按原樣查詢，涵蓋當日時亦包含當日委託。today_orders 美股版的窗口從前一日紐約時間 20:00 開始，因此昨日 20:00 ET 起的委託會同時出現在截至昨日的區間和 today_orders 中，合併時請按 order_id 去重",
+      "description": "列出賬戶在 start_time 至 end_time 之間提交的訂單，不含今日。今日訂單用 today_orders，單筆訂單的成交與費用用 order_detail，成交明細用 history_executions。只寫 yyyy-mm-dd 時按 UTC 自然日。返回頂層數組 {order_id, symbol, side, status, quantity, price, submitted_at}：預設返回全部訂單（最多 500 條），或用 page/page_size 取其中一頁。美股賬戶返回美股專用格式：日期按紐約自然日，區間覆蓋今日時包含今日，且昨日 20:00 ET 起的訂單亦會出現在 today_orders 中（按 order_id 去重）。",
       "properties": {
         "symbol": "按證券篩選（可選）",
-        "start_at": "起始時間：RFC3339（如 2026-09-01T00:00:00Z），或日期（yyyy-mm-dd，表示當天 UTC 0 點；美股賬戶按紐約時間）",
-        "end_at": "結束時間：RFC3339（如 2026-09-30T23:59:59Z），或日期（yyyy-mm-dd，表示當天 UTC 結束；美股賬戶按紐約時間）",
+        "start_time": "起始時間：RFC3339（如 2026-09-01T00:00:00Z），或日期（yyyy-mm-dd，表示當天 UTC 0 點；美股賬戶按紐約時間）",
+        "end_time": "結束時間：RFC3339（如 2026-09-30T23:59:59Z），或日期（yyyy-mm-dd，表示當天 UTC 結束；美股賬戶按紐約時間）",
         "side": "只返回該方向的委託，省略則兩種都返回",
         "page": "只返回該頁，從 1 開始（默認返回全部委託，最多 500 條）",
         "page_size": "分頁時每頁的委託數（默認 50）"
@@ -183,7 +183,7 @@
     },
     "order_detail": {
       "title": "委託詳情",
-      "description": "查詢單個委託詳情，返回 {order_id, symbol, status, side, order_type, quantity, price, executed_quantity, executed_price, submitted_at, time_in_force, msg, attached_orders[]}，其中 attached_orders[] 為該委託的止盈/止損附加單及其各自單號。要按附加單自身的單號查詢，設置 is_attached=true，此時返回該附加單本身，charge_detail 為 null。美股賬戶返回同樣的頂層字段及 history[]，但無 time_in_force、tag、expire_date、outside_rth 及費用/抵扣字段（美股原始代碼見 us_time_in_force、us_tag，另含 done_at、gtd、security_type、us_attached_orders、us_charge_detail）；is_attached 無效",
+      "description": "按 order_id 獲取單筆委託的完整詳情：狀態、數量、價格、成交、費用、狀態歷史以及止盈/止損附加單。已知 order_id 時使用；查找委託請用 today_orders 或 history_orders。要按附加單自身 ID 查詢，傳入該 ID 並設 is_attached=true，返回該附加單，其 charge_detail 為 null。返回單個對象。美國帳戶返回美國專用格式：order_id 須為字母數字，is_attached 無效，沒有 time_in_force 和費用欄位，費用在 us_charge_detail 下。",
       "properties": {
         "order_id": "委託單號：母單單號，或（配合 is_attached=true）止盈/止損附加單單號",
         "is_attached": "設為 true 表示 order_id 是止盈/止損附加單單號，返回該附加單本身（charge_detail 為 null）；查詢母單時省略或傳 false。美股賬戶下無效"
@@ -199,7 +199,7 @@
     },
     "today_orders": {
       "title": "當日委託",
-      "description": "查詢當日委託，返回委託組成的頂層數組 {order_id, symbol, stock_name, side, order_type, status, quantity, executed_quantity, price, currency, time_in_force, submitted_at, updated_at, msg, …, attached_orders[]}，其中 attached_orders[] 為該委託的止盈 / 止損附加單。可用 symbol 按證券篩選、side 按買賣方向篩選，或用 order_id 查詢單筆委託；page 和 page_size 只返回其中一頁（預設返回全部委託，最多 500 條）。要按附加單自身的單號查詢，把該單號作為 order_id 並同時設置 is_attached=true，返回的委託項即為該附加單本身。is_attached 未配合 order_id 時無效。美股賬戶返回同樣的數組和字段名，但無 time_in_force、tag、expire_date、outside_rth（美股原始代碼見 us_time_in_force、us_tag，另含 gtd、security_type、operate_direction）；is_attached 無效；「當日」指從前一自然日紐約時間（EST/EDT）20:00（夜盤 20:00–04:00 ET 開盤）至當日紐約時間 23:59:59，因此夜盤委託過紐約零點後仍會列出，當日列表可能包含前一晚的夜盤委託；前一日紐約時間 20:00 起的委託亦會出現在該日的 history_orders 中，合併兩者時請按 order_id 去重",
+      "description": "列出今日委託及其狀態、成交情況和止盈/止損附加單。用於查詢未完成委託，以及在重發一筆結果未確認的寫入操作前核對狀態；更早的委託見 history_orders，成交明細見 today_executions。可按 symbol、side 或 order_id 篩選（配合 is_attached=true 時 order_id 指附加單）。返回頂層陣列，包含全部委託（美國帳戶最多 500 筆），除非用 page/page_size 只取一頁。美國帳戶返回美國專用格式，其「今日」從紐約時間昨天 20:00 開始，因此夜盤委託也會出現在昨天的 history_orders 中（按 order_id 去重）；is_attached 無效。",
       "properties": {
         "symbol": "按證券篩選，例如 `\"700.HK\"`，省略則返回當日全部委託",
         "order_id": "按委託單號篩選：母單單號，或（配合 is_attached=true）止盈/止損附加單單號。美股賬戶僅匹配母單單號",
@@ -211,7 +211,7 @@
     },
     "cancel_order": {
       "title": "撤銷委託",
-      "description": "按 order_id 撤銷未成交的委託，成功返回 \"order cancelled\"；已成交或已撤銷則報錯。【必須兩步確認】未傳本次試執行返回的 confirmation_code 時，本工具為 DRY RUN（試執行）：只校驗並回顯委託內容，不會發往交易所。請先不帶 execute 呼叫一次，把返回的預覽完整展示給用戶，只有在用戶明確確認這筆委託之後，才可再次呼叫並把該確認碼傳入 execute。確認碼由訂單本身（代碼、方向、數量、價格）推導而來，只對這一筆完全相同的請求生效。絕不可自行決定回填確認碼，也不可在用戶首次提出請求的同一輪就回填。試執行還會回顯本次要撤銷的委託，便於用戶核對是否為目標訂單。設為 is_attached=true 可按附加單自身的 order_id 單獨撤銷某個止盈/止損附加單；撤銷母單則會連同其附加單一併撤銷。客戶端支援直接詢問用戶時，會改為向用戶彈出確認表單，此時 execute 會被忽略",
+      "description": "按 order_id（來自 today_orders）撤銷未成交委託；已成交或已撤銷的委託會報錯。is_attached=true 按附加單自身 ID 撤銷一筆止盈/止損單；撤銷母單會一併撤銷其附加單。預覽會回顯該委託供用戶核對。未在 execute 中傳入本工具試執行返回的 confirmation_code 時即為 DRY RUN（試執行）：先向用戶展示預覽，只有在用戶明確確認這筆完全相同的請求後，才可帶該確認碼再次呼叫；絕不可自行回填，也不可在用戶首次提出請求的同一輪回填。用戶端能直接詢問用戶時會改為彈出確認表單，此時忽略 execute。",
       "properties": {
         "order_id": "委託單號",
         "is_attached": "設為 true 表示按止盈/止損附加單自身的 order_id 撤銷該附加單，母單保持不變；省略或傳 false 表示撤銷母單（其附加單會一併撤銷）",
@@ -220,7 +220,7 @@
     },
     "dca_create": {
       "title": "創建定投計劃",
-      "description": "創建定投（DCA）計劃。frequency：Daily/Weekly/Monthly；週頻對應 day_of_week（Mon–Fri），月頻對應 day_of_month（1-28）。【必須兩步確認】未傳本次試執行返回的 confirmation_code 時，本工具為 DRY RUN（試執行）：只校驗並回顯請求內容，不會真正執行。請先不帶 execute 呼叫一次，把返回的預覽完整展示給用戶，只有在用戶明確確認之後，才可再次呼叫並把該確認碼傳入 execute。確認碼由請求本身推導而來，只對這一筆完全相同的請求生效。絕不可自行決定回填確認碼。客戶端支援直接詢問用戶時，會改為向用戶彈出確認表單，此時 execute 會被忽略",
+      "description": "創建定投計劃，按計劃定期以固定金額買入一隻證券，創建後會自動執行；請先用 dca_check 確認該證券支持定投。day_of_week 用於 Weekly，day_of_month（1-28）用於 Monthly；allow_margin 預設為 false。僅限 AP 帳戶。返回新的 plan_id。未在 execute 中傳入本工具試執行返回的 confirmation_code 時即為 DRY RUN（試執行）：先向用戶展示預覽，只有在用戶明確確認這筆完全相同的請求後，才可帶該確認碼再次呼叫；絕不可自行回填，也不可在用戶首次提出請求的同一輪回填。用戶端能直接詢問用戶時會改為彈出確認表單，此時忽略 execute。",
       "properties": {
         "symbol": "證券代碼，例如 `\"AAPL.US\"`",
         "amount": "每期投入金額，例如 `\"100\"`",
@@ -233,7 +233,7 @@
     },
     "dca_pause": {
       "title": "暫停定投計劃",
-      "description": "按 plan_id 暫停定投計劃，計劃停止執行直至恢復。返回上游 API 響應。使用 dca_resume 重新啟動。【必須兩步確認】未傳本次試執行返回的 confirmation_code 時，本工具為 DRY RUN（試執行）：只校驗並回顯請求內容，不會真正執行。請先不帶 execute 呼叫一次，把返回的預覽完整展示給用戶，只有在用戶明確確認之後，才可再次呼叫並把該確認碼傳入 execute。確認碼由請求本身推導而來，只對這一筆完全相同的請求生效。絕不可自行決定回填確認碼。客戶端支援直接詢問用戶時，會改為向用戶彈出確認表單，此時 execute 會被忽略",
+      "description": "按 plan_id 暫停定投計劃：在 dca_resume 之前不再扣款。永久終止請用 dca_stop。僅限 AP 帳戶。未在 execute 中傳入本工具試執行返回的 confirmation_code 時即為 DRY RUN（試執行）：先向用戶展示預覽，只有在用戶明確確認這筆完全相同的請求後，才可帶該確認碼再次呼叫；絕不可自行回填，也不可在用戶首次提出請求的同一輪回填。用戶端能直接詢問用戶時會改為彈出確認表單，此時忽略 execute。",
       "properties": {
         "plan_id": "定投計劃 ID",
         "execute": "本次試執行返回的 confirmation_code。省略（預設）表示 DRY RUN：只校驗並回顯請求，同時返回一個三位確認碼，不會真正執行。必須先不帶該參數呼叫一次，把預覽展示給用戶，待用戶明確確認後才可再次呼叫並回填該碼。確認碼由請求本身推導而來，只對這一筆完全相同的請求生效——改動任何欄位即失效。不可自行決定回填。"
@@ -241,7 +241,7 @@
     },
     "dca_resume": {
       "title": "恢復定投計劃",
-      "description": "按 plan_id 恢復已暫停的定投計劃，按原有週期繼續自動執行。【必須兩步確認】未傳本次試執行返回的 confirmation_code 時，本工具為 DRY RUN（試執行）：只校驗並回顯請求內容，不會真正執行。請先不帶 execute 呼叫一次，把返回的預覽完整展示給用戶，只有在用戶明確確認之後，才可再次呼叫並把該確認碼傳入 execute。確認碼由請求本身推導而來，只對這一筆完全相同的請求生效。絕不可自行決定回填確認碼。客戶端支援直接詢問用戶時，會改為向用戶彈出確認表單，此時 execute 會被忽略",
+      "description": "按 plan_id 恢復已暫停的定投計劃：恢復後會按原設定週期自動扣款。僅限 AP 帳戶。未在 execute 中傳入本工具試執行返回的 confirmation_code 時即為 DRY RUN（試執行）：先向用戶展示預覽，只有在用戶明確確認這筆完全相同的請求後，才可帶該確認碼再次呼叫；絕不可自行回填，也不可在用戶首次提出請求的同一輪回填。用戶端能直接詢問用戶時會改為彈出確認表單，此時忽略 execute。",
       "properties": {
         "plan_id": "定投計劃 ID",
         "execute": "本次試執行返回的 confirmation_code。省略（預設）表示 DRY RUN：只校驗並回顯請求，同時返回一個三位確認碼，不會真正執行。必須先不帶該參數呼叫一次，把預覽展示給用戶，待用戶明確確認後才可再次呼叫並回填該碼。確認碼由請求本身推導而來，只對這一筆完全相同的請求生效——改動任何欄位即失效。不可自行決定回填。"
@@ -249,7 +249,7 @@
     },
     "dca_stop": {
       "title": "終止定投計劃",
-      "description": "按 plan_id 永久終止定投計劃，操作不可撤銷。如需臨時暫停請使用 dca_pause。【必須兩步確認】未傳本次試執行返回的 confirmation_code 時，本工具為 DRY RUN（試執行）：只校驗並回顯請求內容，不會真正執行。請先不帶 execute 呼叫一次，把返回的預覽完整展示給用戶，只有在用戶明確確認之後，才可再次呼叫並把該確認碼傳入 execute。確認碼由請求本身推導而來，只對這一筆完全相同的請求生效。絕不可自行決定回填確認碼。客戶端支援直接詢問用戶時，會改為向用戶彈出確認表單，此時 execute 會被忽略",
+      "description": "按 plan_id 永久終止定投計劃，不可撤銷；臨時暫停請用 dca_pause。僅限 AP 帳戶。未在 execute 中傳入本工具試執行返回的 confirmation_code 時即為 DRY RUN（試執行）：先向用戶展示預覽，只有在用戶明確確認這筆完全相同的請求後，才可帶該確認碼再次呼叫；絕不可自行回填，也不可在用戶首次提出請求的同一輪回填。用戶端能直接詢問用戶時會改為彈出確認表單，此時忽略 execute。",
       "properties": {
         "plan_id": "定投計劃 ID",
         "execute": "本次試執行返回的 confirmation_code。省略（預設）表示 DRY RUN：只校驗並回顯請求，同時返回一個三位確認碼，不會真正執行。必須先不帶該參數呼叫一次，把預覽展示給用戶，待用戶明確確認後才可再次呼叫並回填該碼。確認碼由請求本身推導而來，只對這一筆完全相同的請求生效——改動任何欄位即失效。不可自行決定回填。"
@@ -257,7 +257,7 @@
     },
     "dca_update": {
       "title": "更新定投計劃",
-      "description": "按 plan_id 更新定投計劃，可修改 amount、frequency（Daily/Weekly/Monthly）、day_of_week（Mon-Fri）或 day_of_month（1-28）。【必須兩步確認】未傳本次試執行返回的 confirmation_code 時，本工具為 DRY RUN（試執行）：只校驗並回顯請求內容，不會真正執行。請先不帶 execute 呼叫一次，把返回的預覽完整展示給用戶，只有在用戶明確確認之後，才可再次呼叫並把該確認碼傳入 execute。確認碼由請求本身推導而來，只對這一筆完全相同的請求生效。絕不可自行決定回填確認碼。客戶端支援直接詢問用戶時，會改為向用戶彈出確認表單，此時 execute 會被忽略",
+      "description": "按 plan_id（來自 dca_list）修改定投計劃：金額、頻率、day_of_week（Weekly）、day_of_month（1-28，Monthly）或是否使用融資；未傳的欄位保持不變。暫停、恢復或終止計劃請用 dca_pause、dca_resume 或 dca_stop。僅限 AP 帳戶。未在 execute 中傳入本工具試執行返回的 confirmation_code 時即為 DRY RUN（試執行）：先向用戶展示預覽，只有在用戶明確確認這筆完全相同的請求後，才可帶該確認碼再次呼叫；絕不可自行回填，也不可在用戶首次提出請求的同一輪回填。用戶端能直接詢問用戶時會改為彈出確認表單，此時忽略 execute。",
       "properties": {
         "plan_id": "待更新的定投計劃 ID",
         "amount": "新的每期投入金額",
@@ -270,7 +270,7 @@
     },
     "replace_order": {
       "title": "修改委託",
-      "description": "修改未成交委託的數量、價格、觸發價或追蹤止損參數，成功返回 \"order replaced\"。【必須兩步確認】未傳本次試執行返回的 confirmation_code 時，本工具為 DRY RUN（試執行）：只校驗並回顯委託內容，不會發往交易所。請先不帶 execute 呼叫一次，把返回的預覽完整展示給用戶，只有在用戶明確確認這筆委託之後，才可再次呼叫並把該確認碼傳入 execute。確認碼由訂單本身（代碼、方向、數量、價格）推導而來，只對這一筆完全相同的請求生效。絕不可自行決定回填確認碼，也不可在用戶首次提出請求的同一輪就回填。試執行會同時回顯當前委託與本次擬修改的內容。止盈/止損附加單也在此修改：attached_order_type 配合新的 attached_profit_taker_price / attached_stop_loss_price 可新增或改價，attached_profit_taker_id / attached_stop_loss_id 用於指定要修改的現有附加單，attached_cancel_all=true 則撤銷全部附加單而保留母單。客戶端支援直接詢問用戶時，會改為向用戶彈出確認表單，此時 execute 會被忽略",
+      "description": "修改未成交委託的數量、價格、觸發價、跟蹤參數，或其止盈/止損附加單（attached_order_type 加價格可新增或改價，attached_profit_taker_id / attached_stop_loss_id 指定已有附加單，attached_cancel_all=true 撤掉全部附加單）。預覽會把當前委託與修改並列展示。未在 execute 中傳入本工具試執行返回的 confirmation_code 時即為 DRY RUN（試執行）：先向用戶展示預覽，只有在用戶明確確認這筆完全相同的請求後，才可帶該確認碼再次呼叫；絕不可自行回填，也不可在用戶首次提出請求的同一輪回填。用戶端能直接詢問用戶時會改為彈出確認表單，此時忽略 execute。",
       "properties": {
         "order_id": "委託單號",
         "quantity": "新的委託數量",
@@ -299,7 +299,7 @@
     },
     "submit_order": {
       "title": "提交委託",
-      "description": "提交買賣委託。order_type：LO（限價）/ ELO（港股增強限價）/ MO（市價）/ AO（港股競價）/ ALO（港股競價限價）/ ODD（港股碎股）/ LIT（觸價限價）/ MIT（觸價市價）/ TSLPAMT（按金額追蹤止損）/ TSLPPCT（按百分比追蹤止損）/ SLO（港股特別限價）；side：Buy/Sell；time_in_force：Day/GTC/GTD。【必須兩步確認】未傳本次試執行返回的 confirmation_code 時，本工具為 DRY RUN（試執行）：只校驗並回顯委託內容，不會發往交易所。請先不帶 execute 呼叫一次，把返回的預覽完整展示給用戶，只有在用戶明確確認這筆委託之後，才可再次呼叫並把該確認碼傳入 execute。確認碼由訂單本身（代碼、方向、數量、價格）推導而來，只對這一筆完全相同的請求生效。絕不可自行決定回填確認碼，也不可在用戶首次提出請求的同一輪就回填。該委託會動用真實資金——試執行是用戶發現代碼、方向、數量或價格錯誤的唯一機會。如需附加止盈/止損單：設置 attached_order_type（PROFIT_TAKER / STOP_LOSS / BRACKET）並填寫 attached_profit_taker_price 和/或 attached_stop_loss_price；附加單會在試執行預覽中回顯，並計入確認碼。客戶端支援直接詢問用戶時，會改為向用戶彈出確認表單，此時 execute 會被忽略",
+      "description": "提交買入或賣出委託，可附帶止盈/止損單（attached_order_type 加附加單價格；包含在預覽和確認碼中）。期權組合請用 submit_multileg_order。所需價格欄位取決於 order_type。超時後請先用 today_orders 核對再重發。返回 {dry_run, order_id}。未在 execute 中傳入本工具試執行返回的 confirmation_code 時即為 DRY RUN（試執行）：先向用戶展示預覽，只有在用戶明確確認這筆完全相同的請求後，才可帶該確認碼再次呼叫；絕不可自行回填，也不可在用戶首次提出請求的同一輪回填。用戶端能直接詢問用戶時會改為彈出確認表單，此時忽略 execute。",
       "properties": {
         "symbol": "證券代碼",
         "order_type": "委託類型（港股全部支援；美股僅支援 `LO` / `MO` / `LIT` / `MIT` / `TSLPAMT` / `TSLPPCT`）：<br>- `LO`（限價單）：需 `submitted_price`<br>- `ELO`（增強限價單，港股）：需 `submitted_price`<br>- `MO`（市價單）：無需價格<br>- `AO`（競價單，港股）：以競價價成交，無需價格<br>- `ALO`（競價限價單，港股）：需 `submitted_price`<br>- `ODD`（碎股單，港股）：需 `submitted_price`，用於非標準手數<br>- `LIT`（觸價限價）：需 `submitted_price` 與 `trigger_price`，行情觸及觸發價時激活<br>- `MIT`（觸價市價）：僅需 `trigger_price`，觸及後按市價成交<br>- `TSLPAMT`（按金額追蹤止損限價）：需 `trailing_amount` 與 `limit_offset`<br>- `TSLPPCT`（按百分比追蹤止損限價）：需 `trailing_percent`（0-1）與 `limit_offset`<br>- `SLO`（特別限價單，港股）：需 `submitted_price`，提交後不可改單",
@@ -329,7 +329,7 @@
     },
     "submit_multileg_order": {
       "title": "提交組合期權委託",
-      "description": "提交多腿期權組合委託，各腿作為一個策略單一起成交或掛單。strategy：CoveredCall（備兌認購）/ CoveredPut（備兌認沽）/ VerticalCallSpread（垂直認購價差）/ VerticalPutSpread（垂直認沽價差）/ Collar（領口）/ Straddle（跨式）/ Strangle（寬跨式）/ CalendarCallSpread（認購日曆價差）/ CalendarPutSpread（認沽日曆價差）；side：Buy/Sell（整個策略的方向）；order_type：LO（需 submitted_price，為組合淨價）或 MO；legs[]：{symbol, ratio_quantity}，按策略順序排列，僅接受期權代碼；ratio_quantity 恆為正數——每條腿的買賣方向由 strategy 與 side 共同決定。【必須兩步確認】未傳本次試執行返回的 confirmation_code 時，本工具為 DRY RUN（試執行）：只校驗並回顯請求內容，不會真正執行。請先不帶 execute 呼叫一次，把返回的預覽完整展示給用戶，只有在用戶明確確認之後，才可再次呼叫並把該確認碼傳入 execute。確認碼由請求本身推導而來，只對這一筆完全相同的請求生效。絕不可自行決定回填確認碼。客戶端支援直接詢問用戶時，會改為向用戶彈出確認表單，此時 execute 會被忽略",
+      "description": "以一筆委託提交期權多腿組合（價差、跨式、寬跨式、領口、備兑看漲/看跌），各腿一同成交或掛單。side 為整個組合的方向；legs[] 按組合順序列出期權代碼，ratio_quantity 為正數。LO 需要 submitted_price，即組合淨價。未在 execute 中傳入本工具試執行返回的 confirmation_code 時即為 DRY RUN（試執行）：先向用戶展示預覽，只有在用戶明確確認這筆完全相同的請求後，才可帶該確認碼再次呼叫；絕不可自行回填，也不可在用戶首次提出請求的同一輪回填。用戶端能直接詢問用戶時會改為彈出確認表單，此時忽略 execute。",
       "properties": {
         "strategy": "組合策略，決定所需腿數與每條腿的方向：`CoveredCall`（備兌認購）/ `CoveredPut`（備兌認沽）/ `VerticalCallSpread`（垂直認購價差）/ `VerticalPutSpread`（垂直認沽價差）/ `Collar`（領口）/ `Straddle`（跨式）/ `Strangle`（寬跨式）/ `CalendarCallSpread`（認購日曆價差）/ `CalendarPutSpread`（認沽日曆價差）。兩種日曆價差為相同行使價、不同到期日",
         "side": "買賣方向：`Buy`（買入）或 `Sell`（賣出），指整個策略的方向",
@@ -360,7 +360,7 @@
     },
     "alert_add": {
       "title": "新增價格預警",
-      "description": "新增價格預警，返回已創建的預警對象。condition：price_rise/price_fall（絕對價格）或 percent_rise/percent_fall（升跌幅）；frequency：once/daily/every。【必須兩步確認】未傳本次試執行返回的 confirmation_code 時，本工具為 DRY RUN（試執行）：只校驗並回顯請求內容，不會真正執行。請先不帶 execute 呼叫一次，把返回的預覽完整展示給用戶，只有在用戶明確確認之後，才可再次呼叫並把該確認碼傳入 execute。確認碼由請求本身推導而來，只對這一筆完全相同的請求生效。絕不可自行決定回填確認碼。客戶端支援直接詢問用戶時，會改為向用戶彈出確認表單，此時 execute 會被忽略",
+      "description": "為一隻證券新建價格預警。price_rise/price_fall 用最新價與 price 比較；percent_rise/percent_fall 用當日漲跌幅（%）比較。暫停或恢復已有預警請用 alert_disable/alert_enable。未在 execute 中傳入本次同一請求試執行返回的 confirmation_code 時，本工具只做 DRY RUN（試執行），不會執行：先不帶 execute 調用，向用戶展示預覽，待用戶明確確認後再帶 execute 調用；不得自行代填，也不得在用戶首次提出請求的同一輪中調用。若客戶端能直接詢問用戶，會改為彈出確認表單，execute 將被忽略。",
       "properties": {
         "symbol": "證券代碼，例如 `\"700.HK\"`。請用規範代碼，補零的代碼（如 \"00700.HK\"）會返回空記錄而非報錯",
         "condition": "預警條件：`price_rise`、`price_fall`、`percent_rise`、`percent_fall`",
@@ -371,7 +371,7 @@
     },
     "alert_delete": {
       "title": "刪除價格預警",
-      "description": "按 alert_id（來自 alert_list 的數字字符串）刪除價格預警。【必須兩步確認】未傳本次試執行返回的 confirmation_code 時，本工具為 DRY RUN（試執行）：只校驗並回顯請求內容，不會真正執行。請先不帶 execute 呼叫一次，把返回的預覽完整展示給用戶，只有在用戶明確確認之後，才可再次呼叫並把該確認碼傳入 execute。確認碼由請求本身推導而來，只對這一筆完全相同的請求生效。絕不可自行決定回填確認碼。客戶端支援直接詢問用戶時，會改為向用戶彈出確認表單，此時 execute 會被忽略",
+      "description": "按 alert_id（alert_list 中數字形式的 indicators[].id）刪除一條價格預警。只想暫停請用 alert_disable。未在 execute 中傳入本次同一請求試執行返回的 confirmation_code 時，本工具只做 DRY RUN（試執行），不會執行：先不帶 execute 調用，向用戶展示預覽，待用戶明確確認後再帶 execute 調用；不得自行代填，也不得在用戶首次提出請求的同一輪中調用。若客戶端能直接詢問用戶，會改為彈出確認表單，execute 將被忽略。",
       "properties": {
         "alert_id": "預警指標 id",
         "execute": "本次試執行返回的 confirmation_code。省略（預設）表示 DRY RUN：只校驗並回顯請求，同時返回一個三位確認碼，不會真正執行。必須先不帶該參數呼叫一次，把預覽展示給用戶，待用戶明確確認後才可再次呼叫並回填該碼。確認碼由請求本身推導而來，只對這一筆完全相同的請求生效——改動任何欄位即失效。不可自行決定回填。"
@@ -379,7 +379,7 @@
     },
     "alert_disable": {
       "title": "停用價格預警",
-      "description": "按 alert_id 停用價格預警，返回 {alert_id, enabled: false}。【必須兩步確認】未傳本次試執行返回的 confirmation_code 時，本工具為 DRY RUN（試執行）：只校驗並回顯請求內容，不會真正執行。請先不帶 execute 呼叫一次，把返回的預覽完整展示給用戶，只有在用戶明確確認之後，才可再次呼叫並把該確認碼傳入 execute。確認碼由請求本身推導而來，只對這一筆完全相同的請求生效。絕不可自行決定回填確認碼。客戶端支援直接詢問用戶時，會改為向用戶彈出確認表單，此時 execute 會被忽略",
+      "description": "按 alert_id（alert_list 中的 indicators[].id）暫停價格預警而不刪除；用 alert_enable 恢復。返回 {dry_run: false, alert_id, enabled: false}。未在 execute 中傳入本次同一請求試執行返回的 confirmation_code 時，本工具只做 DRY RUN（試執行），不會執行：先不帶 execute 調用，向用戶展示預覽，待用戶明確確認後再帶 execute 調用；不得自行代填，也不得在用戶首次提出請求的同一輪中調用。若客戶端能直接詢問用戶，會改為彈出確認表單，execute 將被忽略。",
       "properties": {
         "alert_id": "預警指標 id",
         "execute": "本次試執行返回的 confirmation_code。省略（預設）表示 DRY RUN：只校驗並回顯請求，同時返回一個三位確認碼，不會真正執行。必須先不帶該參數呼叫一次，把預覽展示給用戶，待用戶明確確認後才可再次呼叫並回填該碼。確認碼由請求本身推導而來，只對這一筆完全相同的請求生效——改動任何欄位即失效。不可自行決定回填。"
@@ -387,7 +387,7 @@
     },
     "alert_enable": {
       "title": "啟用價格預警",
-      "description": "按 alert_id 啟用價格預警，返回 {alert_id, enabled: true}。【必須兩步確認】未傳本次試執行返回的 confirmation_code 時，本工具為 DRY RUN（試執行）：只校驗並回顯請求內容，不會真正執行。請先不帶 execute 呼叫一次，把返回的預覽完整展示給用戶，只有在用戶明確確認之後，才可再次呼叫並把該確認碼傳入 execute。確認碼由請求本身推導而來，只對這一筆完全相同的請求生效。絕不可自行決定回填確認碼。客戶端支援直接詢問用戶時，會改為向用戶彈出確認表單，此時 execute 會被忽略",
+      "description": "按 alert_id（alert_list 中的 indicators[].id）重新啟用已暫停的價格預警，條件和閾值保持不變；新建預警請用 alert_add。返回 {dry_run: false, alert_id, enabled: true}。未在 execute 中傳入本次同一請求試執行返回的 confirmation_code 時，本工具只做 DRY RUN（試執行），不會執行：先不帶 execute 調用，向用戶展示預覽，待用戶明確確認後再帶 execute 調用；不得自行代填，也不得在用戶首次提出請求的同一輪中調用。若客戶端能直接詢問用戶，會改為彈出確認表單，execute 將被忽略。",
       "properties": {
         "alert_id": "預警指標 id",
         "execute": "本次試執行返回的 confirmation_code。省略（預設）表示 DRY RUN：只校驗並回顯請求，同時返回一個三位確認碼，不會真正執行。必須先不帶該參數呼叫一次，把預覽展示給用戶，待用戶明確確認後才可再次呼叫並回填該碼。確認碼由請求本身推導而來，只對這一筆完全相同的請求生效——改動任何欄位即失效。不可自行決定回填。"
@@ -395,7 +395,7 @@
     },
     "alert_list": {
       "title": "價格預警列表",
-      "description": "獲取所有已配置的價格預警，返回 {lists[]{symbol, name, market, price, chg, indicators[]{id, indicator_id, text（預警條件文字，如「價格漲到 250」）, value_map{price}, frequency, enabled, state}}}"
+      "description": "列出賬戶的全部價格預警，按證券分組。用於查找 alert_delete、alert_enable、alert_disable 所需的 alert_id，即 indicators[].id。返回 {lists[]{symbol, name, market, price, chg, indicators[]{id, indicator_id, text, value_map, frequency, enabled, state}}}；text 是條件的可讀描述（不一定是英文），value_map 存放閾值（價格預警為 price，漲跌幅預警為 chg）。唯讀。"
     },
     "anomaly": {
       "title": "市場異動",
@@ -486,7 +486,7 @@
     },
     "constituent": {
       "title": "指數成份股 / ETF 資產分佈",
-      "description": "獲取指數成份股或 ETF 資產分佈。指數（如 HSI.HK、.DJI.US）返回 {total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, balance, amount, total_shares, circulating_shares, tags[]}}。ETF（如 QQQ.US、2800.HK）返回資產分佈 info[]，按 asset_type 分組：1=Holdings（主要持倉，含 code、symbol、holding_detail）/ 2=Regional（國家 / 地區分佈）/ 3=AssetClass（資產類別，如股票 / 債券 / 現金）/ 4=Industry（行業分佈）。每組含 report_date 與 lists[]{name, position_ratio, name_locales_map}；Holdings 組額外含 code、symbol 及 holding_detail{industry_name, index_name, holding_type_name}",
+      "description": "列出指數成分股，或 ETF 的資產配置。指數（如 HSI.HK、.DJI.US）：{total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, total_shares, ...}}。ETF（如 QQQ.US、2800.HK）：info[] 按 asset_type 分組，1 持倉、2 地區、3 資產類別、4 行業，每組 {report_date, lists[]{name, position_ratio}}；持倉組另含 symbol。優先按 ETF 查詢。查詢哪些基金持有某隻股票請用 fund_holder。",
       "properties": {
         "symbol": "指數代碼，例如 `\"HSI.HK\"`"
       }
@@ -543,10 +543,10 @@
       "description": "歐洲央行（ECB）公開外匯參考匯率（經 Frankfurter）：每個工作日一個匯率，非實時、不可成交，無買賣價。預設返回最新匯率，也可查歷史某日或逐日序列。返回 {base, date, rates{幣種代碼: 匯率}, source}；序列的 rates 按 yyyy-mm-dd 分組。匯率為 1 單位 base 折合的該幣種數量（base USD 時 HKD 7.8472），與 exchange_rate 方向相反；查交叉匯率請直接設定 base，不要相除。引用匯率時請註明 date：它是發佈日，可能早於今天",
       "properties": {
         "base": "基準貨幣，ISO 4217 代碼（預設 `\"USD\"`）。匯率為 1 單位基準貨幣折合的各報價貨幣數量",
-        "currencies": "報價貨幣，ISO 4217 代碼，例如 `[\"HKD\", \"CNY\"]`（不是 \"700.HK\" 這類證券代碼）。不傳則返回全部 30 種支援幣種。傳 `start` 時必填，最多 5 個。不含 CNH、TWD 及加密貨幣",
-        "date": "歷史日期（`yyyy-mm-dd`，自 1999-01-04 起）。返回當天公佈的匯率，非工作日取此前最近一個工作日。不可與 `start`/`end` 同時使用",
-        "start": "序列起始日期（`yyyy-mm-dd`），返回 `start` 至 `end` 之間每個工作日一條",
-        "end": "序列結束日期（`yyyy-mm-dd`，預設最新），僅在傳 `start` 時有效；跨度不超過 366 天"
+        "currencies": "報價貨幣，ISO 4217 代碼，例如 `[\"HKD\", \"CNY\"]`（不是 \"700.HK\" 這類證券代碼）。不傳則返回全部 30 種支援幣種。傳 `start_date` 時必填，最多 5 個。不含 CNH、TWD 及加密貨幣",
+        "date": "歷史日期（`yyyy-mm-dd`，自 1999-01-04 起）。返回當天公佈的匯率，非工作日取此前最近一個工作日。不可與 `start_date`/`end_date` 同時使用",
+        "start_date": "序列起始日期（`yyyy-mm-dd`），返回 `start_date` 至 `end_date` 之間每個工作日一條",
+        "end_date": "序列結束日期（`yyyy-mm-dd`，預設最新），僅在傳 `start_date` 時有效；跨度不超過 366 天"
       }
     },
     "executive": {
@@ -565,11 +565,11 @@
     },
     "finance_calendar": {
       "title": "財經日曆",
-      "description": "按日列出某一類別的預定事件：業績（report）、CPI、非農、利率決議等宏觀數據（macrodata）、派息、拆合股、IPO 或休市（closed）。單隻股票自身的事件請用 corp_action。start 預設今天（UTC），end 預設 start 加 7 天；每次最多 31 天（更長時返回首 31 天並帶 partial: true）。只關心一個市場時請傳 market：不篩選的業績數據會被截斷。返回 {list[]{date, count, infos[]}}；infos 少於 count 表示當天不完整。report、macrodata、closed 的時間為市場當地時間，其餘為 UTC。",
+      "description": "按日列出某一類別的預定事件：業績（report）、CPI、非農、利率決議等宏觀數據（macrodata）、派息、拆合股、IPO 或休市（closed）。單隻股票自身的事件請用 corp_action。start_date 預設今天（UTC），end_date 預設 start_date 加 7 天；每次最多 31 天（更長時返回首 31 天並帶 partial: true）。只關心一個市場時請傳 market：不篩選的業績數據會被截斷。返回 {list[]{date, count, infos[]}}；infos 少於 count 表示當天不完整。report、macrodata、closed 的時間為市場當地時間，其餘為 UTC。",
       "properties": {
         "market": "可選市場篩選：HK、US、CN、SG、JP、UK、DE、AU，省略則包含所有市場",
-        "start": "起始日期（`YYYY-MM-DD`，含當日），預設為今天（UTC）",
-        "end": "結束日期（`YYYY-MM-DD`，含當日），預設為 `start` 之後 7 天。單次最多查詢 31 天",
+        "start_date": "起始日期（`YYYY-MM-DD`，含當日），預設為今天（UTC）",
+        "end_date": "結束日期（`YYYY-MM-DD`，含當日），預設為 `start_date` 之後 7 天。單次最多查詢 31 天",
         "category": "事件類別：`report`（財報，含財務報表）/ `dividend`（派息公告）/ `split`（拆股與反向拆股即合股）/ `ipo`（即將上市的 IPO）/ `macrodata`（宏觀經濟數據發佈，如 CPI、非農、議息決議等）/ `closed`（市場休市日）"
       }
     },
@@ -579,16 +579,16 @@
       "properties": {
         "symbol": "證券代碼，例如 `\"AAPL.US\"`",
         "kind": "報表種類，不區分大小寫：`IS`（損益表）、`BS`（資產負債表）、`CF`（現金流量表）、`ALL`（預設全部）。其他取值會報錯",
-        "report_type": "報告期：`af`（年度）、`saf`（半年度）、`q1` / `q2` / `q3`（每年該季度）、`qf`（所有季度）。季度數據為單季值，不是年初至今累計",
+        "report_period": "報告期：`af`（年度）、`saf`（半年度）、`q1` / `q2` / `q3`（每年該季度）、`qf`（所有季度）。季度數據為單季值，不是年初至今累計",
         "periods": "每個科目返回的期數，最新在前。預設 8；上游最多約 46 期，一次放不下"
       }
     },
     "financial_report_key_metrics": {
       "title": "關鍵財務指標（美股）",
-      "description": "獲取美股標的的關鍵財務指標（fin-keyfactor）。report：af（年度，預設）、saf、qf、q1/q2/q3。返回 {currency, report, empty_fields, list: [{ff_year, ff_period, fp_end, report_txt, rpt_date, fields: [{field, name, value, yoy, …}]}]}。僅限美股賬戶；亞太賬戶調用會返回 DcRegionRestricted 錯誤",
+      "description": "獲取美股標的的關鍵財務指標（fin-keyfactor）。report_period：af（年度，預設）、saf、qf、q1/q2/q3。返回 {currency, report, empty_fields, list: [{ff_year, ff_period, fp_end, report_txt, rpt_date, fields: [{field, name, value, yoy, …}]}]}。僅限美股賬戶；亞太賬戶調用會返回 DcRegionRestricted 錯誤",
       "properties": {
         "symbol": "證券代碼，例如 `\"AAPL.US\"`",
-        "report": "報告期：`af`（年度，預設）、`saf`（半年度）、`qf`（季度全量）、`q1` / `q2` / `q3`"
+        "report_period": "報告期：`af`（年度，預設）、`saf`（半年度）、`qf`（季度全量）、`q1` / `q2` / `q3`"
       }
     },
     "forecast_eps": {
@@ -626,7 +626,7 @@
     },
     "grid_list_by_ids": {
       "title": "按 ID 查詢網格訂單",
-      "description": "按訂單 ID 批量取得網格訂單,返回 grid_orders[] 摘要。",
+      "description": "按訂單 ID 獲取指定網格訂單的摘要：代碼、狀態、網格狀態、基準價與上下限價、已買賣數量、已實現盈虧和結算幣種。已知 ID 時使用；瀏覽或篩選請用 grid_list，單筆訂單的規則與子訂單請用 grid_detail。返回 {grid_orders[]}。",
       "properties": {
         "order_ids": "網格訂單號陣列,例如 [\"123\",\"456\"]"
       }
@@ -651,7 +651,7 @@
     },
     "grid_submit": {
       "title": "提交網格訂單",
-      "description": "提交網格交易訂單。需提供 symbol、settlement_currency 及網格規則:基準價/上限價/下限價、trigger_price_type(spread=價差,percent=百分比)及對應的價差/百分比上下沿、trigger_quantity、上下限數量、time_in_force(Day/GTC/GTD)、grid_order_type_up/down(GMO/GLO/GTG)、邊界事件(ignore=忽略,close_at_last=按最新價平倉)。價格/數量為字串。【必須兩步確認】未傳本次試執行返回的 confirmation_code 時，本工具為 DRY RUN（試執行）：只校驗並回顯請求內容，不會發往交易所。請先不帶 execute 呼叫一次，把返回的預覽完整展示給用戶，只有在用戶明確確認之後，才可再次呼叫並把該確認碼傳入 execute。確認碼由訂單本身（代碼、方向、數量、價格）推導而來，只對這一筆完全相同的請求生效。絕不可自行決定回填確認碼。網格一旦生效會自行持續交易。客戶端支援直接詢問用戶時，會改為向用戶彈出確認表單，此時 execute 會被忽略",
+      "description": "在一隻證券上啓動網格策略；生效後會自動交易。請先用 grid_symbol_info 查看該證券的限制。需要 settlement_currency 和完整規則（價格、trigger_price_type 及對應的價差或百分比步長、數量、委託類型、邊界事件），數值均為小數字串。未在 execute 中傳入本工具試執行返回的 confirmation_code 時即為 DRY RUN（試執行）：先向用戶展示預覽，只有在用戶明確確認這筆完全相同的請求後，才可帶該確認碼再次呼叫；絕不可自行回填，也不可在用戶首次提出請求的同一輪回填。用戶端能直接詢問用戶時會改為彈出確認表單，此時忽略 execute。",
       "properties": {
         "symbol": "證券代碼,例如 \"700.HK\"",
         "settlement_currency": "結算貨幣,例如 \"HKD\"",
@@ -682,7 +682,7 @@
     },
     "grid_replace": {
       "title": "修改網格訂單",
-      "description": "按 order_id 修改網格訂單規則,規則欄位同 grid_submit。【必須兩步確認】未傳本次試執行返回的 confirmation_code 時，本工具為 DRY RUN（試執行）：只校驗並回顯請求內容，不會發往交易所。請先不帶 execute 呼叫一次，把返回的預覽完整展示給用戶，只有在用戶明確確認之後，才可再次呼叫並把該確認碼傳入 execute。確認碼由訂單本身（代碼、方向、數量、價格）推導而來，只對這一筆完全相同的請求生效。絕不可自行決定回填確認碼。試執行會回顯將要替換當前規則的新規則。客戶端支援直接詢問用戶時，會改為向用戶彈出確認表單，此時 execute 會被忽略",
+      "description": "按 order_id 替換網格訂單的規則，欄位與 grid_submit 相同；會覆蓋整套規則。預覽會回顯新規則。返回文本 grid order replaced。未在 execute 中傳入本工具試執行返回的 confirmation_code 時即為 DRY RUN（試執行）：先向用戶展示預覽，只有在用戶明確確認這筆完全相同的請求後，才可帶該確認碼再次呼叫；絕不可自行回填，也不可在用戶首次提出請求的同一輪回填。用戶端能直接詢問用戶時會改為彈出確認表單，此時忽略 execute。",
       "properties": {
         "order_id": "網格訂單號",
         "submitted_base_price": "基準價(網格錨定價,小數字串)",
@@ -720,7 +720,7 @@
     },
     "grid_suspend": {
       "title": "暫停網格訂單",
-      "description": "按 order_id 暫停運行中的網格訂單,可用 grid_restart 恢復。【必須兩步確認】未傳本次試執行返回的 confirmation_code 時，本工具為 DRY RUN（試執行）：只校驗並回顯請求內容，不會發往交易所。請先不帶 execute 呼叫一次，把返回的預覽完整展示給用戶，只有在用戶明確確認之後，才可再次呼叫並把該確認碼傳入 execute。確認碼由訂單本身（代碼、方向、數量、價格）推導而來，只對這一筆完全相同的請求生效。絕不可自行決定回填確認碼。客戶端支援直接詢問用戶時，會改為向用戶彈出確認表單，此時 execute 會被忽略",
+      "description": "按 order_id 暫停運行中的網格訂單：在 grid_restart 之前不再下單。終止請用 grid_cancel。未在 execute 中傳入本工具試執行返回的 confirmation_code 時即為 DRY RUN（試執行）：先向用戶展示預覽，只有在用戶明確確認這筆完全相同的請求後，才可帶該確認碼再次呼叫；絕不可自行回填，也不可在用戶首次提出請求的同一輪回填。用戶端能直接詢問用戶時會改為彈出確認表單，此時忽略 execute。",
       "properties": {
         "order_id": "網格訂單號",
         "execute": "本次試執行返回的 confirmation_code。省略（預設）表示 DRY RUN：只校驗並回顯請求，同時返回一個三位確認碼，不會發往交易所。必須先不帶該參數呼叫一次，把預覽展示給用戶，待用戶明確確認後才可再次呼叫並回填該碼。確認碼由訂單本身（代碼、方向、數量、價格）推導而來，只對這一筆完全相同的請求生效——改動任何欄位即失效。不可自行決定回填。"
@@ -728,7 +728,7 @@
     },
     "grid_restart": {
       "title": "恢復網格訂單",
-      "description": "按 order_id 恢復已暫停的網格訂單。【必須兩步確認】未傳本次試執行返回的 confirmation_code 時，本工具為 DRY RUN（試執行）：只校驗並回顯請求內容，不會發往交易所。請先不帶 execute 呼叫一次，把返回的預覽完整展示給用戶，只有在用戶明確確認之後，才可再次呼叫並把該確認碼傳入 execute。確認碼由訂單本身（代碼、方向、數量、價格）推導而來，只對這一筆完全相同的請求生效。絕不可自行決定回填確認碼。重啟後網格會重新自行持續下單。客戶端支援直接詢問用戶時，會改為向用戶彈出確認表單，此時 execute 會被忽略",
+      "description": "按 order_id 恢復已暫停的網格訂單：恢復後會再次自動下單。暫停請用 grid_suspend。未在 execute 中傳入本工具試執行返回的 confirmation_code 時即為 DRY RUN（試執行）：先向用戶展示預覽，只有在用戶明確確認這筆完全相同的請求後，才可帶該確認碼再次呼叫；絕不可自行回填，也不可在用戶首次提出請求的同一輪回填。用戶端能直接詢問用戶時會改為彈出確認表單，此時忽略 execute。",
       "properties": {
         "order_id": "網格訂單號",
         "execute": "本次試執行返回的 confirmation_code。省略（預設）表示 DRY RUN：只校驗並回顯請求，同時返回一個三位確認碼，不會發往交易所。必須先不帶該參數呼叫一次，把預覽展示給用戶，待用戶明確確認後才可再次呼叫並回填該碼。確認碼由訂單本身（代碼、方向、數量、價格）推導而來，只對這一筆完全相同的請求生效——改動任何欄位即失效。不可自行決定回填。"
@@ -740,13 +740,13 @@
     },
     "history_candlesticks_by_date": {
       "title": "歷史 K 線（按日期）",
-      "description": "取得單一標的在起止日期之間的 OHLCV K 線。問題指明日曆區間（某年、某季度、某月）時使用；要最近 N 根用 candlesticks，要某一時間點之前或之後的 K 線用 history_candlesticks_by_offset。不傳 start 和 end 時返回最近 100 根。返回與 candlesticks 相同的 K 線陣列，timestamp 為 K 線開始時間（交易所當地時間）。與 candlesticks 共用帳戶的歷史 K 線標的額度，額度用完後查詢新標的會失敗；沒有行情或歷史 K 線權限時返回帶 error_code 的佔位結果。",
+      "description": "取得單一標的在起止日期之間的 OHLCV K 線。問題指明日曆區間（某年、某季度、某月）時使用；要最近 N 根用 candlesticks，要某一時間點之前或之後的 K 線用 history_candlesticks_by_offset。不傳 start_date 和 end_date 時返回最近 100 根。返回與 candlesticks 相同的 K 線陣列，timestamp 為 K 線開始時間（交易所當地時間）。與 candlesticks 共用帳戶的歷史 K 線標的額度，額度用完後查詢新標的會失敗；沒有行情或歷史 K 線權限時返回帶 error_code 的佔位結果。",
       "properties": {
         "symbol": "證券代碼，例如 `\"700.HK\"`。請用規範代碼，補零的代碼（如 \"00700.HK\"）會返回空記錄而非報錯",
         "period": "K 線週期：`1m`、`5m`、`15m`、`30m`、`60m`、`day`、`week`、`month`、`year`（預設 `day`）",
         "forward_adjust": "是否對拆股 / 派息進行前復權（預設 `false`，不復權）",
-        "start": "起始日期（`yyyy-mm-dd`），可選",
-        "end": "結束日期（`yyyy-mm-dd`），可選",
+        "start_date": "起始日期（`yyyy-mm-dd`），可選",
+        "end_date": "結束日期（`yyyy-mm-dd`），可選",
         "trade_sessions": "交易時段：`intraday`（僅常規時段）或 `all`（含盤前盤後，預設）"
       }
     },
@@ -768,8 +768,8 @@
       "description": "獲取指定市場在日期區間內的市場溫度歷史時間序列（每次調用最多 3 年），返回 {type, list[]{temperature, valuation, sentiment, timestamp}}時間戳為所屬市場的當地時間（港股/A 股/新加坡 +08:00，美股為美東時區）。",
       "properties": {
         "market": "市場代碼：HK、US、CN、SG",
-        "start": "起始日期（`yyyy-mm-dd`）",
-        "end": "結束日期（`yyyy-mm-dd`）"
+        "start_date": "起始日期（`yyyy-mm-dd`）",
+        "end_date": "結束日期（`yyyy-mm-dd`）"
       }
     },
     "industry_valuation": {
@@ -885,14 +885,14 @@
     },
     "option_quote": {
       "title": "期權報價",
-      "description": "獲取期權行情（最多 500 個）。symbols 必須是期權合約代碼（例如 \"AAPL230317P160000.US\"），不能用普通股票代碼——請先用 option_chain_info_by_date 返回的每份合約的 symbol 欄位獲取有效的期權代碼。返回各標的：last_done（最新價）, prev_close, open, high, low, volume（成交量）, turnover（成交額）, implied_volatility（隱含波動率）, delta/gamma/theta/vega/rho（Greeks）, open_interest（未平倉量）。Greeks 已歸一化：theta 為每日值（一天的時間損耗），vega 為隱含波動率每變動 1% 的價格變化，rho 為無風險利率每變動 1% 的價格變化。時間戳為交易所當地時間（港股/A 股/新加坡 +08:00，美股為美東時區）。",
+      "description": "獲取最多 500 個期權合約的行情和希臘值。symbols 必須是合約代碼（如 AAPL230317P160000.US），從 option_chain_info_by_date 獲取，不能是標的股票；標的行情請用 quote，當日看漲/看跌總量請用 option_volume。每個合約返回 last_done、prev_close、open、high、low、volume、turnover、implied_volatility、open_interest、行權價與到期日、delta、gamma、theta（每日）、vega 和 rho（每 1% 變動）；時間為交易所當地時間。沒有期權行情權限時返回不可重試的提示。",
       "properties": {
         "symbols": "期權合約代碼，例如 `[\"AAPL230317P160000.US\"]`。不是普通股票代碼——請先用 option_chain_expiry_date_list 列出到期日，再用 option_chain_info_by_date 取得該到期日各合約的 symbol 欄位"
       }
     },
     "option_volume": {
       "title": "期權成交量",
-      "description": "獲取美股實時期權認購 / 認沽成交量統計，返回 {c, p}：當日認購（c）與認沽（p）合約總成交量，均為字符串",
+      "description": "獲取一隻美股標的今日期權合約總成交量，分為看漲（c）和看跌（p），以字串返回。用於當日看跌/看漲對比；含未平倉量和看跌/看漲比率的每日歷史請用 option_volume_daily，單個合約請用 option_quote。僅限美股，如 AAPL.US。返回 {c, p}。",
       "properties": {
         "symbol": "標的代碼（僅美股），例如 `\"AAPL.US\"`"
       }
@@ -925,7 +925,7 @@
     },
     "sharelist_add": {
       "title": "加入分享股單",
-      "description": "向社區分享股單中添加證券。symbols 為股票代碼列表（如 [\"AAPL.US\"]），id 為股單 ID。成功返回更新後的股單。",
+      "description": "按清單 id（來自 sharelist_list 或 sharelist_create）向社區股票清單添加證券。symbols 使用 CODE.MARKET 格式，如 AAPL.US。用戶的私人自選股請改用 update_watchlist_group 並設 mode=add。返回上游確認結果。立即執行，沒有試執行。",
       "properties": {
         "id": "分享股單 ID",
         "symbols": "證券代碼，例如 `[\"AAPL.US\", \"700.HK\"]`"
@@ -933,7 +933,7 @@
     },
     "sharelist_create": {
       "title": "創建分享股單",
-      "description": "新建社區分享股單，返回創建的股單對象（含 id、name、description）",
+      "description": "新建由用戶擁有的社區股票清單（sharelist），其他用戶可查看和訂閱。description 預設取 name。之後用 sharelist_add 添加股票；私人分組請用 create_watchlist_group。返回新清單 {id, name, description}。立即執行，沒有試執行。",
       "properties": {
         "name": "股單名稱（若未傳 `description`，名稱同時作為描述）",
         "description": "股單描述，省略時預設與 `name` 相同"
@@ -941,7 +941,7 @@
     },
     "sharelist_delete": {
       "title": "刪除分享股單",
-      "description": "按 id 刪除自建社區分享股單（已訂閱他人的股單不可刪除）",
+      "description": "按 id 刪除社區股票清單。只能刪除用戶自己建立的清單，僅訂閱的清單不能刪除（sharelist_list 會區分兩者）。只移除部分股票請用 sharelist_remove。返回上游確認結果。立即執行，沒有試執行。",
       "properties": {
         "id": "分享股單 ID"
       }
@@ -969,7 +969,7 @@
     },
     "sharelist_remove": {
       "title": "移出分享股單",
-      "description": "從社區分享股單中移除指定證券。symbols 為要移除的股票代碼列表，id 為股單 ID。成功返回更新後的股單。",
+      "description": "按清單 id（來自 sharelist_list）從社區股票清單移除證券。只移除所列證券，清單本身保留（刪除清單用 sharelist_delete）。用戶的私人自選股請改用 update_watchlist_group 並設 mode=remove。返回上游確認結果。立即執行，沒有試執行。",
       "properties": {
         "id": "分享股單 ID",
         "symbols": "證券代碼，例如 `[\"AAPL.US\", \"700.HK\"]`"
@@ -977,7 +977,7 @@
     },
     "sharelist_sort": {
       "title": "分享股單排序",
-      "description": "調整社區分享股單中證券的排列順序（按目標順序傳入 symbols）",
+      "description": "按清單 id 重新排列社區股票清單中的證券：按新的展示順序傳入 symbols（可先用 sharelist_detail 讀取當前成員）。只改變順序；增減成員請用 sharelist_add 和 sharelist_remove。返回上游確認結果。立即執行，沒有試執行。",
       "properties": {
         "id": "分享股單 ID",
         "symbols": "證券代碼，例如 `[\"AAPL.US\", \"700.HK\"]`"
@@ -1007,7 +1007,7 @@
     },
     "topic_create": {
       "title": "發佈討論",
-      "description": "發佈社區討論。topic_type=\"post\"（預設）為純文本；\"article\" 需非空 title，正文支援 Markdown",
+      "description": "以用戶名義發佈新的社區討論主題，其他用戶可見。topic_type 為 post（預設）時 body 為純文字、標題可選；為 article 時必須有非空標題，body 支援 Markdown。symbols 最多關聯 10 隻證券。回覆已有主題請用 topic_create_reply。返回新主題的 {id}，可用於 topic_detail。立即發佈，沒有試執行。",
       "properties": {
         "title": "討論標題。`topic_type=\"article\"` 時必填，`\"post\"` 時可選",
         "body": "討論正文。`post` 僅支援純文本，`article` 支援 Markdown",
@@ -1017,7 +1017,7 @@
     },
     "topic_create_reply": {
       "title": "發佈討論回覆",
-      "description": "對討論發表回覆。傳入 reply_to_id 表示樓中樓回覆，省略則為頂層回覆",
+      "description": "按 topic_id 回覆社區主題，其他用戶可見。body 為純文字。reply_to_id 可將回覆嵌套在另一條回覆下（id 來自 topic_replies）；不傳則為頂層回覆。發起新主題請用 topic_create。返回建立的回覆 {id, topic_id, body, reply_to_id, author, likes_count, comments_count, created_at}。立即發佈，沒有試執行。",
       "properties": {
         "topic_id": "待回覆的討論 ID",
         "body": "回覆正文（僅支援純文本）",
@@ -1033,11 +1033,11 @@
     },
     "topic_replies": {
       "title": "討論回覆",
-      "description": "分頁獲取討論的回覆（page 預設 1，size 預設 20，範圍 1-50）。返回頂層數組 {id, topic_id, body, reply_to_id, author: {member_id, name}, images, likes_count, comments_count, created_at}",
+      "description": "分頁獲取討論的回覆（page 預設 1，page_size 預設 20，範圍 1-50）。返回頂層數組 {id, topic_id, body, reply_to_id, author: {member_id, name}, images, likes_count, comments_count, created_at}",
       "properties": {
         "topic_id": "討論 ID",
         "page": "頁碼（從 1 開始，預設 1）",
-        "size": "每頁條數（1-50，預設 20）"
+        "page_size": "每頁條數（1-50，預設 20）"
       }
     },
     "trade_stats": {
@@ -1057,16 +1057,16 @@
     },
     "trading_days": {
       "title": "交易日列表",
-      "description": "列出某市場在兩個日期之間的交易日和半日交易日。用於判斷某天是否交易、查假期或統計交易日數；交易時段用 trading_session，市場此刻是否開市用 market_status，各市場休市安排用 finance_calendar（closed）。start 和 end 為 yyyy-mm-dd；每次最多 400 天，超過會被拒絕，請拆成連續的區間。返回 {trade_days: [date], half_trade_days: [date]}，日期格式 yyyy-mm-dd。",
+      "description": "列出某市場在兩個日期之間的交易日和半日交易日。用於判斷某天是否交易、查假期或統計交易日數；交易時段用 trading_session，市場此刻是否開市用 market_status，各市場休市安排用 finance_calendar（closed）。start_date 和 end_date 為 yyyy-mm-dd；每次最多 400 天，超過會被拒絕，請拆成連續的區間。返回 {trade_days: [date], half_trade_days: [date]}，日期格式 yyyy-mm-dd。",
       "properties": {
         "market": "市場代碼：HK、US、CN、SG",
-        "start": "起始日期（`yyyy-mm-dd`）",
-        "end": "結束日期（`yyyy-mm-dd`）"
+        "start_date": "起始日期（`yyyy-mm-dd`）",
+        "end_date": "結束日期（`yyyy-mm-dd`）"
       }
     },
     "trading_session": {
       "title": "交易時段",
-      "description": "獲取所有市場的交易時段安排，返回頂層數組 {market, trade_sessions[]{begin_time, end_time, trade_session}}"
+      "description": "獲取各市場每日交易時段：盤中，以及提供時的盤前、盤後和夜盤。用於瞭解市場在普通交易日的開收盤時間；當前是否開市請用 market_status，節假日和半日市請用 trading_days。返回頂層陣列 {market, trade_sessions[]{begin_time, end_time, trade_session}}，時間為 HH:MM:SS，按該市場當地時間。無參數。"
     },
     "valuation": {
       "title": "估值",
@@ -1077,14 +1077,14 @@
     },
     "valuation_history": {
       "title": "估值歷史",
-      "description": "獲取 PE 估值歷史，用於長期分位分析。返回 overview{indicator, metrics.pe{metric, desc, industry_median}, range, date, ccy_symbol}、history{range, metrics.pe{low, median, high, desc, list[]{timestamp, value}}}（low/high 是合理區間的下沿／上沿，不是區間內的最低／最高值，極值請從 list 計算）、peers.pe{industry_median, list[]{symbol, name, value}} 及 stocks（行業內股票，以 counter id 為鍵，如 \"ST/US/AMD\"，每項 {name, market_cap}）。僅 PE；不含 PB/PS 或股息率序列時間戳為交易所當地時間（港股/A 股/新加坡 +08:00，美股為美東時區）。",
+      "description": "獲取股票在長期視角下的 PE 估值：當前 PE 及摘要、range 年回看期內的合理估值區間和序列，以及同行業公司。用於多年維度的分位和同業比較；1 年每日 PE 序列請用 valuation，當前 PE TTM 請用 calc_indexes。返回 overview{indicator, metrics.pe, range, date}、history{range, metrics.pe{low, median, high, list[]}}、peers.pe{industry_median, list[]}、stocks。low/high 是區間邊界，不是序列極值。僅 PE，不含 PB、PS 或股息率。",
       "properties": {
         "symbol": "證券代碼，例如 `\"700.HK\"`。請用規範代碼，補零的代碼（如 \"00700.HK\"）會返回空記錄而非報錯"
       }
     },
     "warrant_issuers": {
       "title": "權證發行商",
-      "description": "獲取港股窩輪/牛熊證發行商信息，返回頂層數組 {issuer_id, name_en, name_cn}，issuer_id 可用於 warrant_list 的發行商篩選"
+      "description": "列出香港窩輪發行商及其 issuer_id 和中英文名稱。用於把發行商名稱轉換為 warrant_list 的 issuer 篩選所需的 issuer_id；不含價格（窩輪價格請用 warrant_list 或 warrant_quote）。返回頂層陣列 {issuer_id, name_en, name_cn}。僅限港股窩輪；無參數。"
     },
     "warrant_list": {
       "title": "權證列表",
@@ -1113,8 +1113,8 @@
       "properties": {
         "symbol": "證券代碼，`<CODE>.<MARKET>` 格式，例如 `TSLA.US`、`700.HK`",
         "period": "K 線週期：`1m`、`5m`、`15m`、`30m`、`1h`、`day`、`week`、`month`、`year`（預設 `day`）",
-        "start": "K 線區間起始日期（YYYY-MM-DD）",
-        "end": "K 線區間結束日期（YYYY-MM-DD）",
+        "start_date": "K 線區間起始日期（YYYY-MM-DD）",
+        "end_date": "K 線區間結束日期（YYYY-MM-DD）",
         "script": "指標腳本原始碼，語言由 language 決定。Navi 示例：`indicator(\"RSI\"); let length = input.int(14, \"Length\", minval: 1); plot(ta.rsi(close, length), \"RSI\");`（語句以 `;` 結尾，變數用 `let`，具名參數寫作 `name: value`）",
         "input": "腳本輸入參數（JSON 數組字符串），順序需與腳本中 `input.*()` 調用一致，例如 `\"[14,2.0]\"`",
         "language": "腳本語言：navi（長橋指標語言，見 navi-lang.org）或 pine（TradingView PineScript）"
@@ -1130,7 +1130,7 @@
     },
     "topic_search": {
       "title": "社區話題搜尋",
-      "description": "按關鍵詞搜尋社區帖子/話題，返回 id、作者、時間及摘要",
+      "description": "按關鍵詞搜尋社區討論主題和帖文。用於瞭解用戶圍繞某個主題或公司的討論；某隻證券的主題流請用 topic，新聞文章請用 news_search，帖文全文請用 topic_detail。返回頂層陣列 {id, title, excerpt（前 80 個字元）, creator_name, time（RFC3339 UTC）, comments_count, likes_count, url}。limit 預設 20，上游最多返回 30 條。",
       "properties": {
         "keyword": "搜尋關鍵詞",
         "limit": "最多返回條數（預設 20；上游最多返回 30 條）"
@@ -1138,11 +1138,11 @@
     },
     "financial_statement": {
       "title": "財務報表",
-      "description": "按報告期取得一張財務報表（損益表、資產負債表或現金流量表）的全部明細科目，最新在前。要完整查看一張表用本工具；financial_report 把科目做成跨報表的時間序列，financial_report_latest 只提供最新一期的核心數據。kind 必填：每次一張表，沒有合併取值。季度數據為單季值；不提供 TTM。report 取枚舉以外的值會返回空列表。返回 {report, currency, list[]{fields[]{name, field, value, yoy}}}。指數、ETF 等沒有公司記錄的標的會得到無數據結果，不要重試。",
+      "description": "按報告期取得一張財務報表（損益表、資產負債表或現金流量表）的全部明細科目，最新在前。要完整查看一張表用本工具；financial_report 把科目做成跨報表的時間序列，financial_report_latest 只提供最新一期的核心數據。kind 必填：每次一張表，沒有合併取值。季度數據為單季值；不提供 TTM。report_period 取枚舉以外的值會返回空列表。返回 {report, currency, list[]{fields[]{name, field, value, yoy}}}。指數、ETF 等沒有公司記錄的標的會得到無數據結果，不要重試。",
       "properties": {
         "symbol": "證券代碼，例如 `\"AAPL.US\"`",
         "kind": "報表類型（必填，每次一張）：`IS`（損益表）、`BS`（資產負債表）、`CF`（現金流量表）",
-        "report": "報告期：`af`（年報）、`saf`（半年報）、`qf`（所有季度）、`q1`/`q2`/`q3`（每年該季度）。季度數據為單季值，不是年初至今累計",
+        "report_period": "報告期：`af`（年報）、`saf`（半年報）、`qf`（所有季度）、`q1`/`q2`/`q3`（每年該季度）。季度數據為單季值，不是年初至今累計",
         "periods": "返回的報告期數，最新在前，預設 8"
       }
     },
@@ -1155,11 +1155,11 @@
     },
     "valuation_rank": {
       "title": "估值分位",
-      "description": "獲取證券在指定日期區間內每日估值排名（PE/PB/PS/股息率的行業百分位）。start/end 格式為 yyyymmdd，預設近 30 天。返回 {kline_type, max_num, pe, pb, ps, dvd}，每個序列為 {timestamp, rank} 列表（rank 以 max_num 為滿分）時間戳為交易所當地時間（港股/A 股/新加坡 +08:00，美股為美東時區）。",
+      "description": "獲取證券在指定日期區間內每日估值排名（PE/PB/PS/股息率的行業百分位）。start_date/end_date 格式為 yyyymmdd，預設近 30 天。返回 {kline_type, max_num, pe, pb, ps, dvd}，每個序列為 {timestamp, rank} 列表（rank 以 max_num 為滿分）時間戳為交易所當地時間（港股/A 股/新加坡 +08:00，美股為美東時區）。",
       "properties": {
         "symbol": "證券代碼，例如 `\"AAPL.US\"`",
-        "start": "起始日期，yyyymmdd（或 yyyy-mm-dd）格式（預設 end 之前 30 天）",
-        "end": "結束日期，yyyymmdd（或 yyyy-mm-dd）格式（預設今日）"
+        "start_date": "起始日期，yyyymmdd（或 yyyy-mm-dd）格式（預設 end_date 之前 30 天）",
+        "end_date": "結束日期，yyyymmdd（或 yyyy-mm-dd）格式（預設今日）"
       }
     },
     "institution_rating_history": {
@@ -1175,7 +1175,7 @@
       "properties": {
         "symbol": "證券代碼，例如 `\"AAPL.US\"`",
         "page": "頁碼（預設 1）",
-        "size": "每頁條數（預設 20）"
+        "page_size": "每頁條數（預設 20）"
       }
     },
     "short_margin": {
@@ -1184,37 +1184,37 @@
     },
     "bank_cards": {
       "title": "綁定銀行卡",
-      "description": "列出當前賬戶綁定的銀行卡及審核狀態，返回 cards[]{id, bank, bank_en, bank_code, account（僅後 4 位）, account_type, region, region_name, country, verification（銀行卡出金認證：unverified = 尚未認證，含「未認證」與「已審核-待入金」，用這張卡入金任意金額，或完成 eDDA / 銀證轉賬授權即可認證；under_review = 綁卡後人工審核中，期間不能使用；verified = 已認證）, witness（not_required/pending/witnessed：是否已有該卡入金見證）, binding（binding/bound/failed）, review_days（卡片添加至今的天數，僅 under_review 時返回）, bind_tip（展示給用戶的審核提示）, remark, created_at, auth_list[]{flow_id（hk_edda/hk_sdda：eDDA，hk_bank_sec：銀證轉賬，hk_fps：FPS）, name, currency, authorization（unauthorized/authorized/authorizing/failed）, failure_reason（失敗原因）, max_amount, max_amount_unlimited, daily_max_count, daily_max_count_unlimited, expiry_date, long_term_valid, is_support, doc_reviewing, no_prior_deposit_reviewing}}。沒有已知標籤的代碼改為在原字段返回原始數值（status、witness_state、bind_state、auth_list[].status）。under_review 表示綁卡後正在人工審核；只查 eDDA 改用 edda_authorizations（兩者調用同一上游接口，同一輪不要都調）。時間為香港時間（+08:00）。另返回 bind_fail_reason（綁卡失敗原因）。"
+      "description": "列出帳戶已綁定的銀行卡及其驗證、見證和綁定狀態，以及每張卡的支付授權（eDDA、銀證轉帳、FPS）及其限額和有效期。帳號只顯示後 4 位；未標註含義的代碼保持原值。只問 eDDA 時請用 edda_authorizations（同一上游數據，同一輪不要兩個都呼叫）。返回 {cards[]}。時間為香港時間（+08:00）。僅限 AP 帳戶。"
     },
     "withdrawals": {
       "title": "提款記錄",
-      "description": "獲取當前賬戶提款歷史，按時間倒序。返回 {list[]{id, order_id, created_at, currency, amount（申請金額）, fee（手續費，舊記錄為空）, settlement_amount（實際出賬金額）, state, state_label（submitted/processing/rejected/cancelled/remitted/failed/refunded/approved_awaiting_payout/large_amount_review/awaiting_confirmation/…）, state_description（App 展示的狀態文案，有值時優先使用）, bank_account（僅後 4 位，與 bank_cards 的 cards[].account 對應）, display_bank_account, user_bank_swift_code}, total, has_more（返回了滿頁，可取下一頁）}。start/end：yyyy-mm-dd（香港日期）或 RFC3339，按申請時間篩選。不含預計處理時間和後台備註。時間為香港時間（+08:00）。新增 status（Pending / Finished / Failed：已匯出為 Finished，未能出賬的狀態均為 Failed，其餘為 Pending）、account_number（同 bank_account 的脫敏賬號）、bank_name（按尾號匹配已綁定銀行卡得到的收款銀行；無匹配或多張匹配時不返回）。",
+      "description": "列出賬戶的出金申請，按時間倒序，可按申請時間篩選。入金用 deposits，所有已入賬的資金變動用 cash_flow。start_time/end_time 可傳 yyyy-mm-dd（香港日期）或 RFC3339。返回 {list[]{id, created_at, currency, amount, fee, settlement_amount（實際匯出金額）, state_label, state_description, status（Pending/Finished/Failed）, bank_account（尾號 4 位）, bank_name, ...}, total, has_more}。不含預計處理時間和後台備註。僅限 AP 賬戶；時間為香港時間。",
       "properties": {
         "page": "頁碼（預設 1）",
-        "size": "每頁條數（預設 20）",
-        "start": "申請時間起（yyyy-mm-dd 或 RFC3339）",
-        "end": "申請時間止（yyyy-mm-dd 或 RFC3339）"
+        "page_size": "每頁條數（預設 20）",
+        "start_time": "申請時間起（yyyy-mm-dd 或 RFC3339）",
+        "end_time": "申請時間止（yyyy-mm-dd 或 RFC3339）"
       }
     },
     "deposits": {
       "title": "入款記錄",
-      "description": "獲取當前賬戶入款歷史，按時間倒序。返回 {items[]{id, created_at, updated_at, currency, amount（用戶通知/申請的金額）, receivable_amount（長橋銀行實際到賬金額，0 表示尚未收到）, state（狀態文案）, state_code, state_label（processing/credited/failed/cancelled/invalidated/rejected）, sub_state_code, bank_operation_type_name（入金方式，如 eDDA、FPS、銀行轉賬）, reference_no, can_cancel, voucher_count（已上傳憑證張數）}, has_more（返回了滿頁）}。每頁最多 20 條，沒有總條數：要列出或匯總全部入款，has_more 為 true 時用 page + 1 繼續取。states：狀態陣列，可傳 Pending / Finished / Failed（Failed 含失敗、撤銷、失效、駁回），或 state_label：processing、credited、cancelled、invalidated、rejected；currencies：逗號分隔的貨幣代碼；start/end：yyyy-mm-dd（香港日期）或 RFC3339，按申請時間篩選。不含後台備註。時間為香港時間（+08:00）。返回的 status（Pending / Finished / Failed：已到賬為 Finished，未能到賬的狀態均為 Failed）。",
+      "description": "列出賬戶的入金申請，按時間倒序，可按狀態、幣種和申請時間篩選。出金用 withdrawals，所有已入賬的資金變動用 cash_flow。start_time/end_time 可傳 yyyy-mm-dd（香港日期）或 RFC3339。返回 {items[]{id, created_at, currency, amount, receivable_amount（未到賬時為 0）, state_label, status（Pending/Finished/Failed）, bank_operation_type_name, ...}, has_more}；沒有總條數，has_more 為 true 時繼續翻頁（每頁最多 20 條）。僅限 AP 賬戶；時間為香港時間。",
       "properties": {
         "page": "頁碼（預設 1）",
-        "size": "每頁條數（預設 20，最多 20）",
+        "page_size": "每頁條數（預設 20，最多 20）",
         "states": "按狀態篩選，可傳陣列：Pending / Finished / Failed（Failed 含失敗、撤銷、作廢、駁回），或單個狀態 processing、credited、cancelled、invalidated、rejected",
         "currencies": "貨幣代碼過濾（逗號分隔），例如 `\"USD,HKD\"`",
-        "start": "申請時間起（yyyy-mm-dd 或 RFC3339）",
-        "end": "申請時間止（yyyy-mm-dd 或 RFC3339）"
+        "start_time": "申請時間起（yyyy-mm-dd 或 RFC3339）",
+        "end_time": "申請時間止（yyyy-mm-dd 或 RFC3339）"
       }
     },
     "edda_authorizations": {
       "title": "eDDA 授權",
-      "description": "列出當前賬戶各張綁定銀行卡的 eDDA（電子直接扣款）授權，返回 authorizations[]{card_id, bank, bank_en, account（僅後 4 位）, card_binding（binding/bound/failed；沒有已知標籤的代碼改為以 bind_state 返回原始數值）, flow（hk_edda：在銀行授權，hk_sdda：在 App 內授權）, name, currency, authorization（unauthorized/authorized/authorizing/failed；沒有已知標籤的代碼改為以 status 返回原始數值）, failure_reason（銀行返回信息）, max_amount（入金上限）, max_amount_unlimited, daily_max_count, daily_max_count_unlimited, expiry_date, long_term_valid, is_support（1：銀行支持此方式）, doc_reviewing（資料審核中）, no_prior_deposit_reviewing（因該卡無入金記錄而審核中）}。列表為空表示沒有任何卡做過 eDDA 授權。這裡是當前狀態；edda_status 只列出某張卡提交過的申請。時間為香港時間（+08:00）"
+      "description": "列出所有已綁定銀行卡當前的 eDDA（電子直接扣賬）授權：銀行、卡、流程、幣種、授權狀態、失敗原因、限額和有效期。eDDA 狀態問題用它回答；edda_status 只列出某張卡提交過的申請。空列表表示沒有任何卡有 eDDA 授權。返回 {authorizations[]}。時間為香港時間（+08:00）。僅限 AP 帳戶。"
     },
     "edda_status": {
       "title": "eDDA 授權狀態",
-      "description": "列出某張綁定銀行卡在某個幣種下提交過的 eDDA 授權申請。多數 eDDA 授權（如銀行端推送）沒有申請單，所以通常為空：回答 eDDA 問題先用 edda_authorizations，只在需要查申請單時用本工具。card_id 取自 bank_cards 的 cards[].id（或 edda_authorizations 的 authorizations[].card_id）。返回 {applications[]{id, flow_id, name, currency, authorization（unauthorized/authorized/authorizing/failed；沒有已知標籤的代碼改為以 status 返回原始數值）, failure_reason, created_at, updated_at}}：該卡提交過的 eDDA 授權申請。列表為空表示沒有提交過申請（銀行端推送的 eDDA 或從未申請），此時該卡當前的 eDDA 狀態看 edda_authorizations。時間為香港時間（+08:00）",
+      "description": "列出某張銀行卡在某一幣種下提交過的 eDDA 申請。大多數授權（例如銀行推送的）沒有申請記錄，因此通常為空：eDDA 問題請先用 edda_authorizations 回答。card_id 為 bank_cards 或 edda_authorizations 中的數字 ID。返回 {applications[]}；空列表表示沒有提交過申請。時間為香港時間（+08:00）。僅限 AP 帳戶。",
       "properties": {
         "card_id": "銀行卡 id，取自 bank_cards（cards[].id）",
         "currency": "授權幣種，如 \"HKD\" 或 \"USD\""
@@ -1222,47 +1222,47 @@
     },
     "stock_transfers_in": {
       "title": "股票轉入申請",
-      "description": "列出當前賬戶的股票轉入申請（從其他券商轉入本賬戶），按時間倒序。state 按 state_label 過濾：submitted 已提交、processing 處理中、completed 已完成（已入倉）、partially_completed 部分完成、failed 失敗、cancelled 已撤銷。start/end：yyyy-mm-dd（香港日期）或 RFC3339，按創建時間篩選。返回 {records[]{id, order_id, market, broker, broker_en, code（券商代碼）, account（用戶在對方券商的賬號，僅後 4 位）, state（狀態文案）, state_code, state_label（submitted/cancelled/completed/processing/partially_completed/failed）, can_modify（1：仍可在 App 內撤銷或修改）, app_state, user_notified_broker（用戶已在 App 內點擊「我已通知」轉出券商；是用戶自己的確認，不是長橋的操作）, stocks[]{code, name, amount, state, state_label（processing/succeeded/failed）}, created_at, updated_at, process_at, exec_at, days_in_process（自創建到執行的天數；已撤銷或失敗的算到結束時，未結束的算到今天）, remark, reason}, total}。失敗或撤銷原因（如有）在 remark/reason 裡。時間為香港時間（+08:00）",
+      "description": "列出賬戶的股票轉入申請（股票從其他券商轉入本賬戶），按時間倒序，可按市場、狀態和建立時間篩選。股票轉出用 stock_transfers_out。start_time/end_time 可傳 yyyy-mm-dd（香港日期）或 RFC3339。返回 {records[]{id, broker, market, state_label, stocks[]{code, name, amount, state_label}, created_at, exec_at, days_in_process, user_notified_broker, remark, reason, ...}, total}；失敗原因見 remark/reason。僅限 AP 賬戶；時間為香港時間。",
       "properties": {
         "market": "市場過濾：\"HK\"、\"US\"、\"CN\" 或 \"SG\"（默認全部）",
         "state": "按狀態過濾（預設全部），取值為 state_label",
-        "start": "創建時間起（yyyy-mm-dd 或 RFC3339）",
-        "end": "創建時間止（yyyy-mm-dd 或 RFC3339）",
+        "start_time": "創建時間起（yyyy-mm-dd 或 RFC3339）",
+        "end_time": "創建時間止（yyyy-mm-dd 或 RFC3339）",
         "page": "頁碼（默認 1）",
-        "size": "每頁條數（默認 20，最大 50）"
+        "page_size": "每頁條數（默認 20，最大 50）"
       }
     },
     "stock_transfers_out": {
       "title": "股票轉出申請",
-      "description": "列出當前賬戶的股票轉出申請（從本賬戶轉到其他券商），按時間倒序。state 按 state_label 過濾：submitted 已提交、processing 處理中、executing 執行中、completed 已完成、partially_completed 部分完成、failed 失敗、rejected 已拒絕、cancelled 已撤銷。start/end：yyyy-mm-dd（香港日期）或 RFC3339，按創建時間篩選。返回 {records[]{id, broker, broker_en, code（券商代碼）, account（用戶在對方券商的賬號，僅後 4 位）, state（狀態文案）, state_code（僅 submitted 狀態可撤銷）, state_label（submitted/processing/executing/completed/cancelled/partially_completed/failed/rejected）, app_state, user_notified_broker（同股票轉入）, stocks[]{code, name, amount, state, state_label（processing/succeeded/failed）}, created_at, updated_at, agree_at, refuse_at, cancel_at, process_at, exec_at, days_in_process（算法同股票轉入）, reason}}。拒絕或撤銷原因（如有）在 reason 裡。時間為香港時間（+08:00）",
+      "description": "列出賬戶的股票轉出申請（股票從本賬戶轉到其他券商），按時間倒序，可按市場、狀態和建立時間篩選。股票轉入用 stock_transfers_in。start_time/end_time 可傳 yyyy-mm-dd（香港日期）或 RFC3339。返回 {records[]{id, broker, state_label（僅 submitted 仍可撤銷）, stocks[]{code, name, amount, state_label}, created_at, exec_at, days_in_process, reason, ...}}；駁回或撤銷原因見 reason。僅限 AP 賬戶；時間為香港時間。",
       "properties": {
         "market": "市場過濾：\"HK\"、\"US\"、\"CN\" 或 \"SG\"（默認全部）",
         "state": "按狀態過濾（預設全部），取值為 state_label",
-        "start": "創建時間起（yyyy-mm-dd 或 RFC3339）",
-        "end": "創建時間止（yyyy-mm-dd 或 RFC3339）",
+        "start_time": "創建時間起（yyyy-mm-dd 或 RFC3339）",
+        "end_time": "創建時間止（yyyy-mm-dd 或 RFC3339）",
         "page": "頁碼（默認 1）",
-        "size": "每頁條數（默認 20，最大 50）"
+        "page_size": "每頁條數（默認 20，最大 50）"
       }
     },
     "reward_records": {
       "title": "獎勵發放記錄",
-      "description": "列出當前賬戶的活動獎勵發放記錄（現金、卡券、股票或禮品等獎品），按時間倒序。kind 按類型篩選（cash/gift/coupon/task）。start/end（yyyy-mm-dd 為香港日期，或 RFC3339）按 send_time 篩選，帶上後工具會自動翻頁（最多 300 條），並以 searched_all 代替 total（false 表示更早的記錄未讀取，漏掉的獎勵可能在其中）。尚未發放（無 send_time）的記錄總會包含在內。返回 {rewards[]{reward_type, reward_type_label（cash/gift/coupon/task，與 kind 篩選的取值一致）, record_id, activity_title, title, description, card_type, card_status, prize_type, prize_type_label（physical：寄送的實物，地址與發貨類交付狀態只適用於它）, amount, currency, status, status_label（upcoming/cancelled/exited_activity/unclaimed/issuing/issued/failed/exchanged/expired/refunded）, deliver_status, deliver_status_label（已發放後的交付狀態：not_activated/activated_or_shipping/consumed/address_missing/shipping/…）, send_time, start_time, end_time, effective_time, receive_deadline}, total（該類型全部記錄數，僅不帶 start/end 時返回）}。一筆獎勵由 activity_title 和 send_time 確定。獎勵發放的卡券用 coupons 查看。時間為香港時間（+08:00）",
+      "description": "列出賬戶的活動獎勵（現金、禮品、卡券、任務獎勵），按時間倒序。卡券本身及其有效期用 coupons。kind 按類型篩選。start_time/end_time（yyyy-mm-dd 表示香港日期，或 RFC3339）按發放時間篩選：此時工具自行最多讀取 300 條記錄，忽略 page，並以 searched_all 代替 total（false 表示更早的記錄未讀取）。返回 {rewards[]{reward_type_label, activity_title, title, amount, currency, status_label, send_time, ...}, total}。僅限 AP 賬戶；時間為香港時間。",
       "properties": {
-        "page": "頁碼（默認 1；帶 start 或 end 時忽略）",
-        "size": "每頁條數（默認 20，最大 50）",
+        "page": "頁碼（默認 1；帶 start_time 或 end_time 時忽略）",
+        "page_size": "每頁條數（默認 20，最大 50）",
         "kind": "獎勵類型過濾：\"cash\"、\"gift\"、\"coupon\" 或 \"task\"（默認全部）",
-        "start": "發放時間起（yyyy-mm-dd 或 RFC3339）；帶 start/end 時工具自動翻頁",
-        "end": "發放時間止（yyyy-mm-dd 或 RFC3339）"
+        "start_time": "發放時間起（yyyy-mm-dd 或 RFC3339）；帶 start_time/end_time 時工具自動翻頁",
+        "end_time": "發放時間止（yyyy-mm-dd 或 RFC3339）"
       }
     },
     "coupons": {
       "title": "我的卡券",
-      "description": "列出當前賬戶的卡券（免佣卡、平台費抵扣卡、股票卡、行情/基本面卡、現金卡、打新卡等）。status：\"valid\"（默認，未過期：未使用、使用中或已使用）或 \"expired\"。默認 description 會截短、不返回 detail，需要使用須知時將 with_terms 設為 true 返回全文。返回 {cards[]{card_id, card_type, title, title_sec, description, detail, card_status, card_status_label（unused/used/expired/redeeming/in_use/processing）, start_time, end_time（有效期；永久有效的卡無此字段，返回 no_expiry: true）, activate_time, amount, currency, available_trade_session, trade_sessions（可用時段）, commission{markets, targets（適用標的：stocks/options/warrants/ETF/LOF）, rebate_rate, bz_types, commission_balance, commission_expired_time}, quote{markets, quote_market, current_end_time}, stock{…}, platform_fee_deduct{…}, …}, total, expired_count}。卡券用在了哪些訂單：coupon_orders。時間為香港時間（+08:00）",
+      "description": "列出賬戶的卡券（免佣卡、平台費抵扣卡、股票卡、行情卡、現金卡、新股卡等），預設列出有效卡券，用 status 可查已過期的。卡券用於哪些訂單用 coupon_orders，發放卡券的獎勵記錄用 reward_records。只在需要使用條款時設定 with_terms。返回 {cards[]{card_id, card_type, title, card_status_label, start_time, end_time, amount, currency, ...}, total, expired_count}；永不過期的卡券帶 no_expiry: true。僅限 AP 賬戶；時間為香港時間。",
       "properties": {
         "status": "\"valid\"（未過期，默認）或 \"expired\"",
         "card_type": "卡券類型過濾，如 \"commission\"、\"platform_fee_deduct\"、\"stock\"、\"quote\"、\"cash\"（默認全部）",
         "page": "頁碼（默認 1）",
-        "size": "每頁條數（默認 20，最大 50）",
+        "page_size": "每頁條數（默認 20，最大 50）",
         "with_terms": "是否返回每張卡券的完整使用須知（description、detail）；默認 false，只返回簡短說明"
       }
     },
@@ -1286,7 +1286,7 @@
       "description": "列出港股和美股近期已上市的 IPO，返回 {hk, us}，各為 {total, list[]{symbol, code, name, description, ipo_date, listed_day, issue_price, prev_close, last_done, ipo_change, amount, …}}。若某個市場的列表獲取失敗，另一個市場照常返回，失敗的市場為 null，並在 unavailable{<市場>: 原因} 中說明；請告訴用戶該市場暫時不可用，不要說成需要重新授權",
       "properties": {
         "page": "頁碼（預設 1）",
-        "size": "每頁條數（預設 20）"
+        "page_size": "每頁條數（預設 20）"
       }
     },
     "ipo_detail": {
@@ -1305,7 +1305,7 @@
         "market": "按市場過濾：`HK` 或 `US`",
         "status": "按訂單狀態過濾",
         "page": "頁碼（預設 1）",
-        "size": "每頁條數（預設 20）"
+        "page_size": "每頁條數（預設 20）"
       }
     },
     "ipo_order_detail": {
@@ -1321,7 +1321,7 @@
       "properties": {
         "period": "時間範圍：`all`（全部，預設）、`ytd`（今年）、`1y`（近一年）、`3y`（近三年）",
         "page": "頁碼（預設 1）",
-        "size": "每頁條數（預設 20）"
+        "page_size": "每頁條數（預設 20）"
       }
     },
     "business_segments": {
@@ -1336,7 +1336,7 @@
       "description": "獲取主營業務分部營收歷史趨勢，返回 historical[]{date, total, currency, business[{name, percent, value}], regionals[{name, percent, value}]}",
       "properties": {
         "symbol": "證券代碼，例如 `\"AAPL.US\"`",
-        "report": "報告期：`qf`（季報）、`saf`（中報）、`af`（年報）"
+        "report_period": "報告期：`qf`（季報）、`saf`（中報）、`af`（年報）"
       }
     },
     "institutional_views": {
@@ -1364,10 +1364,10 @@
     },
     "financial_report_snapshot": {
       "title": "財報快照",
-      "description": "獲取財報快照：report_desc（文字摘要）、fo_revenue/fo_ebit/fo_eps（實際 vs 預期，含同比 / 對比）、fr_* 財務比率（ROE、利潤率、資產、現金流）。report：qf/saf/af。返回扁平物件：name、ticker、market、currency、report、fiscal_year、fiscal_period、fp_start、fp_end、opt_reports、report_desc，fo_* 為 {value, yoy, …}，fr_* 為純字符串（比率）或 {value, yoy}（金額）",
+      "description": "獲取財報快照：report_desc（文字摘要）、fo_revenue/fo_ebit/fo_eps（實際 vs 預期，含同比 / 對比）、fr_* 財務比率（ROE、利潤率、資產、現金流）。report_period：qf/saf/af。返回扁平物件：name、ticker、market、currency、report、fiscal_year、fiscal_period、fp_start、fp_end、opt_reports、report_desc，fo_* 為 {value, yoy, …}，fr_* 為純字符串（比率）或 {value, yoy}（金額）",
       "properties": {
         "symbol": "證券代碼，例如 `\"AAPL.US\"`",
-        "report": "報告期：`qf`（季報）、`saf`（半年報）、`af`（年報）",
+        "report_period": "報告期：`qf`（季報）、`saf`（半年報）、`af`（年報）",
         "fiscal_year": "財政年度，例如 `2024`",
         "fiscal_period": "財政期間，例如 `\"1\"`、`\"2\"`、`\"3\"`、`\"4\"`"
       }
@@ -1446,11 +1446,11 @@
     },
     "rank_list": {
       "title": "熱度榜股票列表",
-      "description": "按熱度榜 key 獲取股票排名列表。key 來自 rank_categories 的 second_tags[].key（如 hot_all-us、hot_up-hk、trade_heat-us）。market: 從 key 後綴推斷或顯式傳入。size: 返回數量（預設 20）。返回 lists[]{symbol, name, last_done, chg(小數), inflow, market_cap, pre_post_price, pre_post_chg, amplitude, turnover_rate, volume_rate, five_day_chg, ten_day_chg, twenty_day_chg, this_year_chg, industry}, updated_at。",
+      "description": "按熱度榜 key 獲取股票排名列表。key 來自 rank_categories 的 second_tags[].key（如 hot_all-us、hot_up-hk、trade_heat-us）。market: 從 key 後綴推斷或顯式傳入。limit: 返回數量（預設 20）。返回 lists[]{symbol, name, last_done, chg(小數), inflow, market_cap, pre_post_price, pre_post_chg, amplitude, turnover_rate, volume_rate, five_day_chg, ten_day_chg, twenty_day_chg, this_year_chg, industry}, updated_at。",
       "properties": {
         "key": "榜單 key，來自 rank_categories 的 second_tags[].key，如 hot_all-us、hot_up-hk；不帶市場後綴的 key（如 hot_all）會按 market 補全",
         "market": "市場覆蓋：US/HK/CN/SG；key 自帶市場後綴時以後綴為準，否則預設 US",
-        "size": "返回數量，預設 20；不超過榜單本身的長度（通常為 50）",
+        "limit": "返回數量，預設 20；不超過榜單本身的長度（通常為 50）",
         "need_article": "是否返回關聯新聞，預設 false"
       }
     },
@@ -1486,7 +1486,7 @@
     },
     "signal_detail": {
       "title": "訊號詳情",
-      "description": "按 ID 取得單條訊號（ID 來自 `signals`）。欄位與列表一致，另含 `analysis` —— 完整策略分析：契合度評分、估值情景、證據來源與相關事實 ID。返回 {id, symbol, company_name, market, title, summary, strategy_id, strategy_name, key_fact_id, key_catalyst, outlook, outlook_desc, analysis_price, conservative_price, benchmark_price, optimistic_price, status, created_at, updated_at, analysis: {confidence, signal: {core_conclusion, evidence_sources, quick_takeaways, releated_facts_ids, …}, strategy_fit_score: {total_score, key_takeaways, …}, strategy_notes, …}}",
+      "description": "按 signals 返回的 signal_id 獲取一條策略訊號的完整內容。signals 不含分析部分，需要時再調用本工具；訊號背後的催化事件請用 security_facts。返回訊號字段（證券、標題、摘要、策略、關鍵催化劑、展望、保守/基準/樂觀目標價、狀態、時間）以及 analysis：置信度、核心結論、證據來源、要點、相關事實 id、策略匹配評分和備註。每條訊號有數 KB。",
       "properties": {
         "signal_id": "訊號 ID，例如 sign_992_1a00c9425c3_48ab，可從 signals 取得"
       }
@@ -1496,7 +1496,7 @@
       "description": "查詢指定證券的事實（催化劑）事件 —— 異動偵測、因子讀數、資料來源及自然語言摘要，可按時間範圍和數量篩選。事實是策略反應的對象。返回 {facts: [{fact_id, fact_type, direction, occur_time, symbols_info: [{symbol, security_name}], factors: [{name, factor_groups, long_short_direction, trigger_condition, anomaly_detection}], data_source: [{source_name, type, url, icon}], nl_info: {title, sub_title, summary, invest_anal, eli_explain}}]}",
       "properties": {
         "symbol": "要查詢的證券代碼，例如 `AAPL.US` 或 `700.HK`",
-        "begin_time": "查詢起始時間，UTC 時區，格式為 2006-01-02T15:04:05Z；留空則從最早可用資料開始",
+        "start_time": "查詢起始時間，UTC 時區，格式為 2006-01-02T15:04:05Z；留空則從最早可用資料開始",
         "end_time": "查詢結束時間，UTC 時區，格式為 2006-01-02T15:04:05Z；留空則返回最新資料",
         "limit": "返回事實數量上限。時間範圍內的事實超出該上限時，僅返回最新的 limit 條。預設 3（每條數 KB）；更早的可用 end_time 往前翻"
       }
@@ -1553,20 +1553,20 @@
     },
     "fund_annual_returns": {
       "title": "基金年度收益",
-      "description": "獲取基金逐年收益（分頁）。counter_id 來自 fund_hot / fund_list；page / size 可選。",
+      "description": "獲取基金每個自然年的回報率。按季度回報用 fund_quarterly_returns，近 1 月、近 1 年、年初至今等區間回報及同類排名用 fund_performance，每日淨值用 fund_nav_history。counter_id 來自 fund_hot 或 fund_list。返回頂層數組 {year, change_percent}，change_percent 為小數字串；用 page 和 page_size 分頁瀏覽各年份。",
       "properties": {
         "counter_id": "基金 counter_id（如 UT/FD/HK0000384492），來自 fund_hot / fund_list",
         "page": "頁碼（從 1 開始），省略取第一頁",
-        "size": "每頁條數，省略用服務端預設"
+        "page_size": "每頁條數，省略用服務端預設"
       }
     },
     "fund_quarterly_returns": {
       "title": "基金季度收益",
-      "description": "獲取基金逐季收益（分頁）。counter_id 來自 fund_hot / fund_list；page / size 可選。",
+      "description": "獲取基金每個自然季度的回報率。按年度回報用 fund_annual_returns，近 1 月、近 1 年、年初至今等區間回報及同類排名用 fund_performance，每日淨值用 fund_nav_history。counter_id 來自 fund_hot 或 fund_list。返回頂層數組 {year, quarter（1 至 4）, change_percent}，change_percent 為小數字串；用 page 和 page_size 分頁瀏覽各季度。",
       "properties": {
         "counter_id": "基金 counter_id（如 UT/FD/HK0000384492），來自 fund_hot / fund_list",
         "page": "頁碼（從 1 開始），省略取第一頁",
-        "size": "每頁條數，省略用服務端預設"
+        "page_size": "每頁條數，省略用服務端預設"
       }
     },
     "fund_performance": {
@@ -1593,11 +1593,11 @@
     },
     "fund_nav_history": {
       "title": "基金歷史淨值",
-      "description": "獲取基金歷史淨值序列（分頁）。counter_id 來自 fund_hot / fund_list；page / size 可選。返回頂層數組 {value, change, change_percent, date_format, last_update_time, …}（行結構同 fund_nav）",
+      "description": "獲取基金歷史淨值序列（分頁）。counter_id 來自 fund_hot / fund_list；page / page_size 可選。返回頂層數組 {value, change, change_percent, date_format, last_update_time, …}（行結構同 fund_nav）",
       "properties": {
         "counter_id": "基金 counter_id（如 UT/FD/HK0000384492），來自 fund_hot / fund_list",
         "page": "頁碼（從 1 開始），省略取第一頁",
-        "size": "每頁條數，省略用服務端預設"
+        "page_size": "每頁條數，省略用服務端預設"
       }
     },
     "fund_nav_range": {
@@ -1631,11 +1631,11 @@
     },
     "fund_position": {
       "title": "基金持倉詳情",
-      "description": "獲取單一持有基金的持倉詳情。需認證。counter_id 來自 fund_position_overview / fund_hot / fund_list；start / end（YYYY-MM-DD）可選。返回 {detail_values: {currency, holding_units, holding_value, holding_cost, holding_profit, holding_profit_rate, recent_profit, recent_unit_value, pending_buy_value, pending_sell_value, …}, sum_profit: [{date, value}], ut_value: [{date, unit_value, total_value, day_increase_rate}]}",
+      "description": "獲取單一持有基金的持倉詳情。需認證。counter_id 來自 fund_position_overview / fund_hot / fund_list；start_date / end_date（YYYY-MM-DD）可選。返回 {detail_values: {currency, holding_units, holding_value, holding_cost, holding_profit, holding_profit_rate, recent_profit, recent_unit_value, pending_buy_value, pending_sell_value, …}, sum_profit: [{date, value}], ut_value: [{date, unit_value, total_value, day_increase_rate}]}",
       "properties": {
         "counter_id": "基金 counter_id（如 UT/FD/HK0000384492），來自 fund_hot / fund_list",
-        "start": "起始日期（`YYYY-MM-DD`），省略用服務端預設區間",
-        "end": "結束日期（`YYYY-MM-DD`）"
+        "start_date": "起始日期（`YYYY-MM-DD`），省略用服務端預設區間",
+        "end_date": "結束日期（`YYYY-MM-DD`）"
       }
     },
     "fund_position_performance": {
@@ -1647,13 +1647,13 @@
     },
     "fund_position_profits": {
       "title": "基金持倉收益明細",
-      "description": "獲取持有基金的累計收益明細（分頁）。需認證。counter_id 來自 fund_position_overview；start / end（YYYY-MM-DD）、page / size 可選。返回 {currency, sum_profit, last_update_time, history_value: [{date, value}]}",
+      "description": "獲取持有基金的累計收益明細（分頁）。需認證。counter_id 來自 fund_position_overview；start_date / end_date（YYYY-MM-DD）、page / page_size 可選。返回 {currency, sum_profit, last_update_time, history_value: [{date, value}]}",
       "properties": {
         "counter_id": "基金 counter_id（如 UT/FD/HK0000384492），來自 fund_hot / fund_list",
-        "start": "起始日期（`YYYY-MM-DD`），省略用服務端預設區間",
-        "end": "結束日期（`YYYY-MM-DD`）",
+        "start_date": "起始日期（`YYYY-MM-DD`），省略用服務端預設區間",
+        "end_date": "結束日期（`YYYY-MM-DD`）",
         "page": "頁碼（從 1 開始）",
-        "size": "每頁條數"
+        "page_size": "每頁條數"
       }
     },
     "fund_position_nav": {
@@ -1667,28 +1667,28 @@
     },
     "fund_position_dividends": {
       "title": "基金持倉分紅",
-      "description": "獲取持有基金的分紅記錄（分頁）。需認證。counter_id 來自 fund_position_overview；currency、start / end（Unix 秒）、page / size 可選。返回 {currency, total_div_cash, lastest_date, div_cash_infos: [{counter_id, name, amount, currency, date, div_method}]}",
+      "description": "獲取持有基金的分紅記錄（分頁）。需認證。counter_id 來自 fund_position_overview；currency、start_time / end_time（Unix 秒）、page / page_size 可選。返回 {currency, total_div_cash, lastest_date, div_cash_infos: [{counter_id, name, amount, currency, date, div_method}]}",
       "properties": {
         "counter_id": "基金 counter_id（如 UT/FD/HK0000384492），來自 fund_hot / fund_list",
         "currency": "幣種過濾（如 HKD、USD），省略則全部",
-        "start": "起始時間（Unix 秒），省略用預設區間",
-        "end": "結束時間（Unix 秒）",
+        "start_time": "起始時間（Unix 秒），省略用預設區間",
+        "end_time": "結束時間（Unix 秒）",
         "page": "頁碼（從 1 開始）",
-        "size": "每頁條數"
+        "page_size": "每頁條數"
       }
     },
     "fund_orders": {
       "title": "基金訂單",
-      "description": "獲取用戶的基金訂單 / 成交記錄。需認證。可選 counter_ids、actions、states、currency、start / end（Unix 秒）、page / size。返回頂層數組 {id, counter_id, fund_name, action, state, state_desc, amount, units, net_worth, currency, created_at, is_auto, product_type}",
+      "description": "獲取用戶的基金訂單 / 成交記錄。需認證。可選 counter_ids、actions、states、currency、start_time / end_time（Unix 秒）、page / page_size。返回頂層數組 {id, counter_id, fund_name, action, state, state_desc, amount, units, net_worth, currency, created_at, is_auto, product_type}",
       "properties": {
         "counter_ids": "按基金 counter_id 過濾，省略則全部",
         "actions": "按操作過濾，逗號分隔（如 buy,sell），省略則全部",
         "states": "按訂單狀態過濾，逗號分隔，省略則全部",
         "currency": "幣種過濾（如 HKD、USD），省略則全部",
-        "start": "起始時間（Unix 秒），省略用預設區間",
-        "end": "結束時間（Unix 秒）",
+        "start_time": "起始時間（Unix 秒），省略用預設區間",
+        "end_time": "結束時間（Unix 秒）",
         "page": "頁碼（從 1 開始）",
-        "size": "每頁條數"
+        "page_size": "每頁條數"
       }
     },
     "fund_order": {
@@ -1700,15 +1700,15 @@
     },
     "fund_transactions": {
       "title": "基金資金變動",
-      "description": "獲取用戶的基金資金變動記錄。需認證。可選 business_type、category、currencies、start / end（Unix 秒）、page / size。返回頂層數組 {type_name, tx_type, category, description, amount, currency, stock_quantity, quantity_description, ref_no, created_at, done_at, …}",
+      "description": "獲取用戶的基金資金變動記錄。需認證。可選 business_type、category、currencies、start_time / end_time（Unix 秒）、page / page_size。返回頂層數組 {type_name, tx_type, category, description, amount, currency, stock_quantity, quantity_description, ref_no, created_at, done_at, …}",
       "properties": {
         "business_type": "業務類型過濾（服務端定義），省略則全部",
         "category": "類別過濾（服務端定義），省略則全部",
         "currencies": "幣種過濾，逗號分隔（如 HKD,USD），省略則全部",
-        "start": "起始時間（Unix 秒），省略用預設區間",
-        "end": "結束時間（Unix 秒）",
+        "start_time": "起始時間（Unix 秒），省略用預設區間",
+        "end_time": "結束時間（Unix 秒）",
         "page": "頁碼（從 1 開始）",
-        "size": "每頁條數，預設 20"
+        "page_size": "每頁條數，預設 20"
       }
     },
     "fund_validate_order": {

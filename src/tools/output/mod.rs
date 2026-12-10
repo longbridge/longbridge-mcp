@@ -38,7 +38,7 @@ use rmcp::serde::Serialize;
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct SubmitOrderResult {
     /// True when nothing was sent to the exchange. The caller must show
-    /// `preview` to the user and only re-call with `execute=true` once the user
+    /// `preview` to the user and only re-call with `execute` set to its `confirmation_code` once the user
     /// has explicitly confirmed that order.
     pub dry_run: bool,
     /// The newly-created order ID. Pass this to `cancel_order` /

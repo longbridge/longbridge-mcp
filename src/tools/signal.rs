@@ -68,7 +68,9 @@ pub struct SecurityFactsParam {
     /// Security symbol to query, e.g. "AAPL.US" or "700.HK".
     pub symbol: String,
     /// The optional start time of the fact query, formatted as 2006-01-02T15:04:05Z in UTC Timezone. If left empty, the query will include the earliest available data.
-    pub begin_time: Option<String>,
+    // Published as `begin_time` before the parameter dictionary.
+    #[serde(alias = "begin_time")]
+    pub start_time: Option<String>,
     /// The end time of the fact to be queried, formatted as 2006-01-02T15:04:05Z in UTC Timezone. If left empty, the query will default to retrieving the latest data.
     pub end_time: Option<String>,
     /// The maximum number of facts to return. If the number of facts in the time range exceeds this limit, only the latest 'limit' facts will be returned. Defaults to 3 (each fact is several KB); page back with end_time for older ones.
@@ -176,7 +178,7 @@ pub async fn security_facts(
     let facts = ctx
         .security_facts(SecurityFactsOptions {
             symbol: p.symbol,
-            begin_time: p.begin_time.as_deref().map(parse_rfc3339).transpose()?,
+            begin_time: p.start_time.as_deref().map(parse_rfc3339).transpose()?,
             end_time: p.end_time.as_deref().map(parse_rfc3339_end).transpose()?,
             // Each fact carries several KB of analysis, so the upstream default
             // of 100 is ~1.2MB, far past what a client accepts in one result.
@@ -192,6 +194,20 @@ pub async fn security_facts(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn security_facts_accepts_begin_time_for_start_time() {
+        let p: super::SecurityFactsParam = serde_json::from_value(serde_json::json!({
+            "symbol": "AAPL.US",
+            "begin_time": "2026-01-01T00:00:00Z",
+        }))
+        .expect("begin_time must still deserialize");
+        assert_eq!(
+            p.start_time.as_deref(),
+            Some("2026-01-01T00:00:00Z"),
+            "begin_time fills start_time"
+        );
+    }
+
     use std::str::FromStr;
 
     use longbridge::signal::FactType;

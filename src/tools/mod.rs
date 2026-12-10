@@ -3027,7 +3027,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get option quotes (max 500 symbols). Symbols must be option contract symbols (e.g. \"AAPL230317P160000.US\"), NOT plain stock symbols — obtain valid ones from the symbol field of each option_chain_info_by_date contract. Returns last_done, prev_close, open, high, low, volume, turnover, implied_volatility, delta, gamma, theta, vega, rho, open_interest per symbol. Greeks are normalized: theta is the per-day value (one day's time decay), vega is the price change per 1% change in implied volatility, and rho is the price change per 1% change in the risk-free interest rate. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
+        description = "Get quotes and Greeks for up to 500 option contracts. Symbols must be contract symbols (e.g. AAPL230317P160000.US) from option_chain_info_by_date, not the underlying; for the stock use quote, for daily call/put totals option_volume. Returns per contract last_done, prev_close, open, high, low, volume, turnover, implied_volatility, open_interest, strike and expiry, delta, gamma, theta (per day), vega and rho (per 1% change); times are exchange local. Without option quote access it returns a do-not-retry notice."
     )]
     async fn option_quote(
         &self,
@@ -3351,7 +3351,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get trading session schedule for all markets. Returns a top-level array of {market, trade_sessions[]{begin_time, end_time, trade_session}}."
+        description = "Get every market's daily trading session hours: intraday, plus pre-market, post-market and overnight where offered. Use it for when a market opens or closes on a normal day; for whether it is open now use market_status, for holidays and half days trading_days. Returns a top-level array of {market, trade_sessions[]{begin_time, end_time, trade_session}}, times as HH:MM:SS in the market's local time. No parameters."
     )]
     async fn trading_session(
         &self,
@@ -3450,7 +3450,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::quote::WatchlistResponse>(),
-        description = "Get the watchlist. Returns {groups[]{id, name, all}, securities[]{symbol, name, watched_price, watched_at, is_pinned, group_ids[]}, total, offset, returned, has_more, next_offset}: every watched security once; group_ids are the groups[].id it is in, besides the group marked all: true, which holds every security ([] means no other group). group=<id or name> keeps one group's securities (use the id when names repeat; \"all\" is the all group), market=US|HK|CN|SG one market, fields=\"symbol\" only symbol, name and group_ids. At most 150 securities per call: when has_more is true, call again with offset=next_offset and the same filters. total counts the securities after the filters."
+        description = "List the user's watchlist: every watched security once, with the groups it is in. Use it to read watchlist contents or find a group id for update_watchlist_group or delete_watchlist_group; community lists are sharelist_list. Returns {groups[]{id, name, all}, securities[]{symbol, name, watched_price, watched_at, is_pinned, group_ids[]}, total, has_more, next_offset}; group_ids omit the all group (all: true), which holds everything. At most 150 per call: while has_more, repeat with offset=next_offset and the same filters."
     )]
     async fn watchlist(
         &self,
@@ -3492,7 +3492,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get HK warrant issuer information. Returns a top-level array of {issuer_id, name_en, name_cn}. Pass issuer_id in warrant_list's issuer filter."
+        description = "List the Hong Kong warrant issuers with their issuer_id and English and Chinese names. Use it to turn an issuer name into the issuer_id that warrant_list's issuer filter takes; it carries no prices (warrant prices come from warrant_list or warrant_quote). Returns a top-level array of {issuer_id, name_en, name_cn}. HK warrants only; no parameters."
     )]
     async fn warrant_issuers(
         &self,
@@ -3563,7 +3563,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::quote::CreateWatchlistGroupResponse>(),
-        description = "Create a new watchlist group. Returns the created group {id, name}. Optionally pass securities (e.g. [\"AAPL.US\", \"700.HK\"]) to pre-populate."
+        description = "Create a group in the user's own watchlist, optionally filled with securities (CODE.MARKET symbols). Use update_watchlist_group to rename or refill an existing group, and sharelist_create for a community list other users can see. Group names may repeat, so check watchlist first to avoid a duplicate. Returns {id} of the new group. Runs at once, with no dry run."
     )]
     async fn create_watchlist_group(
         &self,
@@ -3587,7 +3587,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::quote::DeleteWatchlistGroupResponse>(),
-        description = "Delete a watchlist group by id (numeric). Set purge=true to also remove its securities from all other groups. Returns upstream API response."
+        description = "Delete a watchlist group by its numeric id from watchlist. purge=true also removes the group's securities from every other group; purge=false leaves them in the other groups. To drop only some securities use update_watchlist_group with mode=remove. Returns {id, deleted: true}. Runs at once, with no dry run."
     )]
     async fn delete_watchlist_group(
         &self,
@@ -3611,7 +3611,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::quote::UpdateWatchlistGroupResponse>(),
-        description = "Update a watchlist group by id. Can rename (name param) or modify securities (securities + mode: add/remove/replace). Returns upstream API response."
+        description = "Rename a watchlist group or change its securities, by group id from watchlist. mode applies only with securities: add and remove change just the listed symbols; replace (the default) makes the group hold exactly them and drops the rest. Omit securities to only rename. Use delete_watchlist_group to remove the group itself. Returns {id, updated: true}. Runs at once, with no dry run."
     )]
     async fn update_watchlist_group(
         &self,
@@ -3659,7 +3659,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::account::AccountBalanceRow>>(),
-        description = "Get account cash balance and asset summary. Returns a top-level array of {currency, total_cash, net_assets, buy_power, max_finance_amount, remaining_finance_amount, risk_level, margin_call, init_margin, maintenance_margin, cash_infos[]{currency, available_cash, withdraw_cash, frozen_cash, settling_cash}, frozen_transaction_fees[]{currency, frozen_transaction_fee} (transaction fees held in frozen_cash, per currency)}. Filter by currency (e.g. \"USD\", \"HKD\"). US accounts get a US-specific variant: the same array, one entry for the account currency with currency, total_cash, net_assets, buy_power, maintenance_margin and cash_infos[] (settled_cash in place of settling_cash); max_finance_amount, remaining_finance_amount, risk_level, margin_call and init_margin are absent; US buying-power and margin detail is under us{buy_limit_info, margin_status, cash_list[]}."
+        description = "Get the account's cash and asset summary per currency: total cash, net assets, buying power, margin and financing figures, and available, withdrawable, frozen and settling cash. Use it for cash or buying-power questions; holdings are in stock_positions, the most one order can buy in estimate_max_purchase_quantity. currency narrows to one currency. Returns a top-level array, one entry per currency. US accounts get a US-specific variant: one entry for the account currency, without the financing and risk fields, with buying-power and margin detail under us."
     )]
     async fn account_balance(
         &self,
@@ -3678,7 +3678,7 @@ impl Longbridge {
         title = "Stock Positions",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true),
         output_schema = schema_for::<output::StockPositionsResponse>(),
-        description = "Get current stock positions across all channels. Returns list[].stock_info[]{symbol, symbol_name, quantity, available_quantity, init_quantity, currency, cost_price, market}. quantity is the current holding; available_quantity the part that can be sold now, so quantity − available_quantity is frozen or pending (e.g. in open sell orders); init_quantity is the holding at the start of the day. No market value: multiply quantity by last_done from quote. US accounts get a US-specific variant: the same list[].stock_info[] without available_quantity, plus last_done, market_price, prev_close, today_pl, position_side; cash, options, crypto (symbol e.g. BTCUSD.BKKT) and buying power are under us{cash_list, option_list, crypto_list, cash_buy_power, ...}."
+        description = "Get current stock holdings across all channels: symbol, quantity, sellable quantity, start-of-day quantity, cost price and currency. Use it for what the account holds; cash is in account_balance, funds in fund_positions. No market value: multiply quantity by last_done from quote. quantity minus available_quantity is frozen or pending (e.g. in open sell orders). No parameters. US accounts get a US-specific variant: no available_quantity, but last price and today's P/L, with cash, options, crypto and buying power under us."
     )]
     async fn stock_positions(
         &self,
@@ -3733,7 +3733,7 @@ impl Longbridge {
         title = "Risk Assessment",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true),
         output_schema = schema_for::<output::RiskAssessmentResponse>(),
-        description = "Get the logged-in member's risk assessment (suitability) profile: the latest risk questionnaire result and related investor qualifications. No parameters. Returns {risk, pi, approvals, re_authentication, pi_end_at, deadlines, risk_assessment_at, score, strategy_risk_levels[]}: risk is the questionnaire's risk level (e.g. \"A5\"), score its score, risk_assessment_at its date (yyyy-mm-dd); pi is the professional investor status code and pi_end_at its end time; approvals maps qualification items to their state (e.g. car, cka, risk_audit -> \"pass\"; is_corporate_client -> \"false\"); deadlines maps items to deadlines; re_authentication is the re-authentication flag; strategy_risk_levels lists the member's strategy risk levels. Report these values as returned: the server defines no vocabulary for risk, pi, approvals or strategy_risk_levels, so never infer an ordering between levels and never decide product eligibility or suitability from them. approvals values are strings (\"pass\", \"false\"), not booleans; pi_end_at and deadlines are raw server values with an undocumented unit (0 means not set)."
+        description = "Get the signed-in member's risk-assessment (suitability) profile: questionnaire risk level, score and date, professional-investor status, qualification approvals, deadlines and strategy risk levels. No parameters. Report values as returned: the server defines no vocabulary or ordering for them, so never judge product eligibility or suitability from them. approvals values are strings (pass, false); pi_end_at and deadlines are raw values in an undocumented unit (0 means not set)."
     )]
     async fn risk_assessment(
         &self,
@@ -3756,7 +3756,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::account::OrderRow>>(),
-        description = "Get orders placed today. Returns a top-level array of orders {order_id, symbol, stock_name, side, order_type, status, quantity, executed_quantity, price, currency, time_in_force, submitted_at, updated_at, msg, …, attached_orders[]}, where attached_orders[] holds the order's take-profit/stop-loss legs. Pass symbol to filter by security, side for buys or sells, or order_id for one order; page and page_size return one page (default: every order, up to 500). To fetch an attached leg by its own ID, pass that ID as order_id together with is_attached=true — the leg itself comes back as the order entry. is_attached does nothing without order_id. US accounts get a US-specific variant: the same array and field names, without time_in_force, tag, expire_date and outside_rth (raw US codes in us_time_in_force, us_tag; plus gtd, security_type, operate_direction); is_attached is ignored, and today spans 20:00 New York time (EST/EDT) yesterday, when the overnight session opens, through 23:59:59 New York time today, so it may include last evening's overnight orders, which also appear in history_orders for yesterday; dedupe by order_id when combining."
+        description = "List orders placed today with status, fills and take-profit/stop-loss legs. Use it for open orders and to check state before resending an unconfirmed write; earlier days are in history_orders, fills in today_executions. Filter by symbol, side or order_id (with is_attached=true it names an attached leg). Returns a top-level array of every order (US: up to 500) unless page/page_size pick one page. US accounts get a US-specific variant: today starts 20:00 New York time yesterday, so overnight orders also appear in yesterday's history_orders (dedupe by order_id); is_attached is ignored."
     )]
     async fn today_orders(
         &self,
@@ -3775,7 +3775,7 @@ impl Longbridge {
         title = "Order Detail",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true),
         output_schema = schema_for::<output::OrderDetailResponse>(),
-        description = "Get detailed information about a specific order. Returns {order_id, symbol, status, side, order_type, quantity, price, executed_quantity, executed_price, submitted_at, time_in_force, msg, attached_orders[]}, where attached_orders[] holds the order's take-profit/stop-loss legs with their own order IDs. To look up such a leg by its own ID instead, pass it as order_id with is_attached=true: the response is then that leg, with charge_detail null. US accounts get a US-specific variant: the same top-level fields and history[], without time_in_force, tag, expire_date, outside_rth or the fee/deduction fields (raw US codes in us_time_in_force, us_tag; plus done_at, gtd, security_type, us_attached_orders, us_charge_detail); is_attached is ignored."
+        description = "Get one order's full detail by order_id: status, quantities, prices, fills, fees, status history and attached take-profit/stop-loss legs. Use it when the order_id is known; to find orders use today_orders or history_orders. To read an attached leg by its own ID, pass it with is_attached=true; the leg comes back with charge_detail null. Returns one object. US accounts get a US-specific variant: order_id must be alphanumeric, is_attached is ignored, time_in_force and the fee fields are absent and fees come under us_charge_detail."
     )]
     async fn order_detail(
         &self,
@@ -3798,7 +3798,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Cancel an open order by order_id. Returns plain text \"order cancelled\" on success; errors if the order is already filled or cancelled. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed that exact order. The code is derived from the order itself, so it applies only to that exact order. Never quote it back on your own initiative, and never in the same turn the user first asks. The dry run also echoes the order being targeted so the user can verify it is the right one. Set is_attached=true to cancel a single take-profit/stop-loss leg by its own order_id; cancelling a parent order cancels its legs along with it. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        description = "Cancel an open order by order_id (from today_orders); fails if it is already filled or cancelled. is_attached=true cancels one take-profit/stop-loss leg by its own ID; cancelling a parent cancels its legs. The preview echoes the order for the user to check. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
     )]
     async fn cancel_order(
         &self,
@@ -3850,7 +3850,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::account::OrderRow>>(),
-        description = "Get historical orders between dates (AP accounts: excludes today). Returns orders[]{order_id, symbol, side, status, quantity, price, submitted_at}. start_at/end_at in RFC3339. side filters buys or sells; page and page_size return one page (default: every order in the range, up to 500). US accounts get a US-specific variant: the same array and field names as today_orders' US variant; a bare yyyy-mm-dd start_at/end_at is read as a New York (EST/EDT) day rather than UTC; the range is applied as given, so it includes today's orders when it covers today. today_orders' US window opens at 20:00 ET on the previous day, so orders placed from 20:00 ET yesterday appear in both a range ending yesterday and today_orders; dedupe by order_id when combining them."
+        description = "List the account's orders submitted between start_time and end_time, excluding today. Use today_orders for today, order_detail for one order's fills and charges, history_executions for fills. A bare yyyy-mm-dd is a UTC day. Returns a top-level array of {order_id, symbol, side, status, quantity, price, submitted_at}: every order up to 500, or one page with page/page_size. US accounts get a US-specific variant: a bare date is a New York day, a range covering today includes it, and orders from 20:00 ET yesterday also appear in today_orders (dedupe by order_id)."
     )]
     async fn history_orders(
         &self,
@@ -3874,7 +3874,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::account::ExecutionRow>>(),
-        description = "Get every trade execution (fill) in a date range, auto-paginated to return the complete set (never truncated at the 1000-per-page cap). Returns a top-level array of {order_id, trade_id, symbol, side, quantity, price, trade_done_at}; trade_id is the stable dedupe key; side is \"Unknown\" when unresolved (US: the order could not be resolved; call order_detail(order_id) for it). start_at/end_at in RFC3339, or a bare yyyy-mm-dd read as a UTC day (US accounts: a New York EST/EDT day, matching history_orders). AP accounts are filtered by execution time (trade_done_at). US accounts read v1 history, which is not filtered by execution time and can lag across days near the range edges: widen the range by a day each side and filter on trade_done_at; side is filled from the account's orders in the range, then from order detail."
+        description = "List every trade fill between start_time and end_time, all pages joined into one result. Use today_executions for today's fills, history_orders for orders. A bare yyyy-mm-dd is a UTC day, or a New York day for US accounts. Returns a top-level array of {order_id, trade_id, symbol, side, quantity, price, trade_done_at}; trade_id is the dedupe key and side is Unknown when it cannot be resolved. AP accounts filter by fill time; US accounts can lag across days at the range edges, so widen the range by a day each side and filter on trade_done_at."
     )]
     async fn history_executions(
         &self,
@@ -3898,7 +3898,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::account::CashFlowRow>>(),
-        description = "Get cash flow records (deposits, withdrawals, dividends). Returns a top-level array of {transaction_flow_name, direction (In/Out), business_type, balance (the amount moved), currency, business_time, symbol, description}. start_at/end_at: RFC3339 or yyyy-mm-dd. direction and business_type are unreliable upstream (always Out / 0); use the sign of balance. US accounts get a US-specific variant: the same array without business_type (see biz_code, biz_code_name); balance is signed (0 when no cash moved, e.g. crypto transfers) and direction comes from its sign, or the quantity's when it is 0 (Unknown when both are 0); plus quantity, quantity_description, ref_no, equity_type; at most 2000 records, so getting 2000 means narrow the range. Newest first."
+        description = "List the account's cash flow records (deposits, withdrawals, dividends and other cash movements) between start_time and end_time, newest first. For the status of a deposit or withdrawal application use deposits or withdrawals; for trade fills use history_executions. A bare yyyy-mm-dd is a UTC day. Returns a top-level array of {transaction_flow_name, direction, balance, currency, business_time, symbol, description}; use the sign of balance, not direction. US accounts get a US-specific variant: the same array plus quantity and ref_no, at most 2000 records (narrow the range when 2000 come back)."
     )]
     async fn cash_flow(
         &self,
@@ -3919,7 +3919,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::SubmitOrderResult>(),
-        description = "Submit a buy/sell order. DRY RUN unless execute is the confirmation_code from its own dry run: call once without execute, show the preview to the user, then re-call quoting the code only after they explicitly confirm. order_type: LO (Limit) / ELO (Enhanced Limit, HK) / MO (Market) / AO (At-auction, HK) / ALO (At-auction Limit, HK) / ODD (Odd Lots, HK) / LIT (Limit If Touched) / MIT (Market If Touched) / TSLPAMT (Trailing Limit by Amount) / TSLPPCT (Trailing Limit by Percent) / SLO (Special Limit, HK). side: Buy/Sell. time_in_force: Day/GTC/GTD. To attach a take-profit/stop-loss leg, set attached_order_type (PROFIT_TAKER / STOP_LOSS / BRACKET) with attached_profit_taker_price and/or attached_stop_loss_price; the legs are echoed in the dry-run preview and are part of what the confirmation_code covers When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        description = "Place a buy or sell order, optionally with take-profit/stop-loss legs (attached_order_type plus leg prices; covered by the preview and code). Option strategies: submit_multileg_order. Price fields follow order_type. After a timeout, check today_orders before resending. Returns {dry_run, order_id}. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
     )]
     async fn submit_order(
         &self,
@@ -3968,7 +3968,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::SubmitOrderResult>(),
-        description = "Submit a multi-leg option combination order; all legs fill or rest together as one strategy order. strategy: CoveredCall / CoveredPut / VerticalCallSpread / VerticalPutSpread / Collar / Straddle / Strangle / CalendarCallSpread / CalendarPutSpread. side: Buy/Sell (direction of the whole strategy). order_type: LO (needs submitted_price, a net price for the combination) or MO. legs[]: {symbol, ratio_quantity} in strategy order, option symbols only; ratio_quantity is always positive — each leg's buy/sell direction is implied by strategy plus side. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        description = "Place a multi-leg option strategy (spreads, straddles, strangles, collars, covered calls/puts) as one order whose legs fill or rest together. side is the strategy's direction; legs[] list option symbols in strategy order with a positive ratio_quantity. LO needs submitted_price, the net price. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
     )]
     async fn submit_multileg_order(
         &self,
@@ -3995,7 +3995,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Modify an open order's quantity, price, trigger_price, or trailing params. Returns \"order replaced\" on success. Only open/pending orders can be modified. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed that exact order. The code is derived from the order itself, so it applies only to that exact order. Never quote it back on your own initiative, and never in the same turn the user first asks. The dry run echoes the current order alongside the requested change. Attached take-profit/stop-loss legs are changed here too: attached_order_type with the new attached_profit_taker_price / attached_stop_loss_price adds or reprices a leg, attached_profit_taker_id / attached_stop_loss_id target an existing leg, and attached_cancel_all=true removes every leg while leaving the order in place. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        description = "Modify an open order's quantity, price, trigger, trailing params, or its take-profit/stop-loss legs (attached_order_type with prices adds or reprices one, attached_profit_taker_id / attached_stop_loss_id target one, attached_cancel_all=true drops all). The preview shows the current order beside it. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
     )]
     async fn replace_order(
         &self,
@@ -4234,7 +4234,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::ValuationHistoryResponse>(),
-        description = "Get PE valuation history for long-term percentile analysis. Returns overview{indicator, metrics.pe{metric, desc, industry_median}, range, date, ccy_symbol}, history{range, metrics.pe{low, median, high, desc, list[]{timestamp, value}}} (low/high are the fair-value band's lower/upper bounds, not the period's min/max; take extremes from list), peers.pe{industry_median, list[]{symbol, name, value}}, and stocks (industry stocks keyed by counter id, e.g. \"ST/US/AMD\", each {name, market_cap}). PE only; no PB/PS or dividend-yield series. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
+        description = "Get a stock's PE valuation in long-term context: current PE with a summary, the fair-value band and series over a lookback of range years, and industry peers. Use it for percentile and peer comparison over years; for the 1-year daily PE series use valuation, for the current PE TTM calc_indexes. Returns overview{indicator, metrics.pe, range, date}, history{range, metrics.pe{low, median, high, list[]}}, peers.pe{industry_median, list[]}, stocks. low/high bound the band, not the series. PE only: no PB, PS or dividend yield."
     )]
     async fn valuation_history(
         &self,
@@ -4638,7 +4638,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get the constituents of an index or the asset allocation of an ETF. For an index (e.g. HSI.HK, .DJI.US) returns {total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, balance, amount, total_shares, circulating_shares, tags[]}}. For an ETF (e.g. QQQ.US, 2800.HK) returns the asset allocation as info[] grouped by asset_type: 1=Holdings (top constituents with code, symbol, holding_detail), 2=Regional (country/region breakdown), 3=AssetClass (stock/bond/cash etc.), 4=Industry (sector breakdown). Each group has report_date and lists[]{name, position_ratio, name_locales_map}; Holdings groups additionally include code, symbol and holding_detail{industry_name, index_name, holding_type_name}."
+        description = "List the members of an index, or the asset allocation of an ETF. Index (e.g. HSI.HK, .DJI.US): {total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, total_shares, ...}}. ETF (e.g. QQQ.US, 2800.HK): info[] grouped by asset_type 1 holdings, 2 region, 3 asset class, 4 industry, each {report_date, lists[]{name, position_ratio}}; holdings add symbol. The ETF form is tried first. For the funds that hold a stock use fund_holder."
     )]
     async fn constituent(
         &self,
@@ -4684,7 +4684,8 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::fund::FundHotItem>>(),
         description = "List hot-selling funds in the fund channel. Each row carries the fund counter_id (e.g. UT/FD/HK0000384492) used by every other fund_* tool. No parameters. Returns a top-level array of {counter_id, name, currency, asset_class_name, risk_level_name, earning_rate, time_interval, purchase_amount, recommendation_text, fund_performances: [{date, last_done}], …}."
@@ -4700,7 +4701,8 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::fund::FundListItem>>(),
         description = "Browse/screen funds. Filter with asset_class, currency and risk_level (keys or names from fund_filters, e.g. asset_class [\"Equity\"]); time_interval picks the earning-rate windows to fill in. Each row carries the fund counter_id used by other fund_* tools. Returns a top-level array of {counter_id, name, code, isin, currency, asset_class_name, risk_level_name, earning_rate, time_interval, unit_value, holding, purchase_amount, …}."
@@ -4720,7 +4722,8 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<output::fund::FundFiltersResponse>(),
         description = "Get the fund filter options. No parameters. Returns {asset_class, company, currency, industry_category_name, risk_level}, each a list of options {key, value}; pass a key or value of asset_class, currency or risk_level to fund_list. company and industry_category_name are for display: fund_list cannot filter on them."
@@ -4739,7 +4742,8 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<output::fund::FundDetailResponse>(),
         description = "Get a single fund's profile and key figures. counter_id (e.g. UT/FD/HK0000384492) comes from fund_hot / fund_list. Returns a flat object: name, code, isin, currency, manager, asset_class_name, risk_level/risk_level_name, purchasable, redeemable, purchase_amount, manage_rate, purchase_rate, year_to_date_yield, profile, asset_allocation: {asset_type, report_date, lists: [{name, code, counter_id, position_ratio}]}, …"
@@ -4762,7 +4766,8 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<output::fund::FundAnalysisResponse>(),
         description = "Get a fund's top-level analysis (risk/return summary). counter_id from fund_hot / fund_list; optional period selector. Returns {visible, actual_period, updated_at, return_ability, risk_ability, cost_level, value_for_money}, each dimension {visible, score_pct, level}."
@@ -4785,7 +4790,8 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<output::fund::FundAnalysisResponse>(),
         description = "Get a fund's detailed analysis (deeper metrics behind fund_analysis). counter_id from fund_hot / fund_list; optional period selector. Returns the fund_analysis shape plus available_periods, and each dimension also carries items: [ … ] (per-metric breakdown)."
@@ -4808,7 +4814,8 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<output::fund::FundTrendResponse>(),
         description = "Get a fund's trend chart series. counter_id from fund_hot / fund_list; optional period selector. Returns {actual_period, available_periods, fund_performances: [ … ], category_average_performances: [ … ], contrast_performances: {benchmark_name, performances: [ … ]} or null}."
@@ -4831,10 +4838,11 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::fund::FundAnnualReturn>>(),
-        description = "Get a fund's per-year returns (paged). counter_id from fund_hot / fund_list; optional page / size."
+        description = "Get a fund's return for each calendar year. Use fund_quarterly_returns for per-quarter returns, fund_performance for trailing windows (1 month, 1 year, year to date) with peer ranks, and fund_nav_history for the daily net value. counter_id comes from fund_hot or fund_list. Returns a top-level array of {year, change_percent}, where change_percent is a decimal string; page and page_size page through the years."
     )]
     async fn fund_annual_returns(
         &self,
@@ -4854,10 +4862,11 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::fund::FundQuarterlyReturn>>(),
-        description = "Get a fund's per-quarter returns (paged). counter_id from fund_hot / fund_list; optional page / size."
+        description = "Get a fund's return for each calendar quarter. Use fund_annual_returns for per-year returns, fund_performance for trailing windows (1 month, 1 year, year to date) with peer ranks, and fund_nav_history for the daily net value. counter_id comes from fund_hot or fund_list. Returns a top-level array of {year, quarter (1 to 4), change_percent}, where change_percent is a decimal string; page and page_size page through the quarters."
     )]
     async fn fund_quarterly_returns(
         &self,
@@ -4877,7 +4886,8 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::fund::FundPerformanceRow>>(),
         description = "Get a fund's daily performance figures. counter_id from fund_hot / fund_list. Returns a top-level array of {counter_id, fund_name, performance_return_<period>, performance_rank_<period>, performance_total_<period> (period: one_day … ten_years, ytd), annualized_return_<one…ten>, seven_days_annualized, update_time, …}."
@@ -4900,7 +4910,8 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<output::fund::FundPerformanceComparisonResponse>(),
         description = "Compare a fund's performance against its benchmark/peers. counter_id from fund_hot / fund_list; optional period selector. Returns {fund_performances: [ … ], contrast_performances: [{name, performances: [ … ]}]}."
@@ -4923,7 +4934,8 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::fund::FundNavRow>>(),
         description = "Get a fund's latest net asset value (NAV). counter_id from fund_hot / fund_list. Returns a top-level array of {counter_id, counter_name, isin, currency, value, change, change_percent, date_format, last_update_time, …}."
@@ -4943,10 +4955,11 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::fund::FundNavRow>>(),
-        description = "Get a fund's historical NAV series, paged. counter_id from fund_hot / fund_list; optional page / size. Returns a top-level array of {value, change, change_percent, date_format, last_update_time, …} (same row shape as fund_nav)."
+        description = "Get a fund's historical NAV series, paged. counter_id from fund_hot / fund_list; optional page / page_size. Returns a top-level array of {value, change, change_percent, date_format, last_update_time, …} (same row shape as fund_nav)."
     )]
     async fn fund_nav_history(
         &self,
@@ -4966,7 +4979,8 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::fund::FundNavRow>>(),
         description = "Get a fund's historical NAV over a relative window. counter_id from fund_hot / fund_list; set month_before or year_before. Returns a top-level array of {value, change, change_percent, date_format, last_update_time, …} (same row shape as fund_nav)."
@@ -4989,7 +5003,8 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<output::fund::FundHoldingsResponse>(),
         description = "Get a fund's top-10 holdings. counter_id from fund_hot / fund_list; optional scene selector. Returns {report_date, weighting, holdings: [{name, holding_type, weighting, shares, market_value, share_change, share_change_percent, industry_name, country_name, …}]}."
@@ -5012,7 +5027,8 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::fund::FundStockHolding>>(),
         description = "Reverse-lookup the individual stocks a fund holds. counter_id from fund_hot / fund_list; optional limit. Returns a top-level array of {counter_id, code, name, currency, position_ratio, report_date}."
@@ -5035,7 +5051,8 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<output::account::FundPositionOverviewResponse>(),
         description = "Get the signed-in user's fund positions overview (all held funds). Requires an authenticated token. No parameters. Returns {account_channel, recent_trading_day, pending_buy_orders, sold_pending_credit_orders, list: [{counter_id, name, currency, holding_units, amount, holding_profit, recent_profit, …}]}."
@@ -5057,10 +5074,11 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<output::account::FundPositionResponse>(),
-        description = "Get one held fund's position detail. Requires auth. counter_id from fund_position_overview / fund_hot / fund_list; optional start / end (YYYY-MM-DD). Returns {detail_values: {currency, holding_units, holding_value, holding_cost, holding_profit, holding_profit_rate, recent_profit, recent_unit_value, pending_buy_value, pending_sell_value, …}, sum_profit: [{date, value}], ut_value: [{date, unit_value, total_value, day_increase_rate}]}."
+        description = "Get one held fund's position detail. Requires auth. counter_id from fund_position_overview / fund_hot / fund_list; optional start_date / end_date (YYYY-MM-DD). Returns {detail_values: {currency, holding_units, holding_value, holding_cost, holding_profit, holding_profit_rate, recent_profit, recent_unit_value, pending_buy_value, pending_sell_value, …}, sum_profit: [{date, value}], ut_value: [{date, unit_value, total_value, day_increase_rate}]}."
     )]
     async fn fund_position(
         &self,
@@ -5080,7 +5098,8 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::account::FundPositionPerformanceRow>>(),
         description = "Get a held fund's performance figures. Requires auth. counter_id from fund_position_overview / fund_hot / fund_list. Returns a top-level array of {counter_id, fund_name, performance_return_<period> (one_day … ten_years, ytd), annualized_return_<one…ten>, update_time}."
@@ -5103,10 +5122,11 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<output::account::FundPositionProfitsResponse>(),
-        description = "Get a held fund's cumulative-profit detail (paged). Requires auth. counter_id from fund_position_overview; optional start / end (YYYY-MM-DD), page / size. Returns {currency, sum_profit, last_update_time, history_value: [{date, value}]}."
+        description = "Get a held fund's cumulative-profit detail (paged). Requires auth. counter_id from fund_position_overview; optional start_date / end_date (YYYY-MM-DD), page / page_size. Returns {currency, sum_profit, last_update_time, history_value: [{date, value}]}."
     )]
     async fn fund_position_profits(
         &self,
@@ -5126,7 +5146,8 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::account::FundPositionNavRow>>(),
         description = "Get a held fund's NAV history over a relative window. Requires auth. counter_id from fund_position_overview; set month_before or year_before. Returns a top-level array of {counter_id, counter_name, value, change, change_percent, last_update_time}."
@@ -5149,10 +5170,11 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<output::account::FundPositionDividendsResponse>(),
-        description = "Get a held fund's dividend records (paged). Requires auth. counter_id from fund_position_overview; optional currency, start / end (unix seconds), page / size. Returns {currency, total_div_cash, lastest_date, div_cash_infos: [{counter_id, name, amount, currency, date, div_method}]}."
+        description = "Get a held fund's dividend records (paged). Requires auth. counter_id from fund_position_overview; optional currency, start_time / end_time (unix seconds), page / page_size. Returns {currency, total_div_cash, lastest_date, div_cash_infos: [{counter_id, name, amount, currency, date, div_method}]}."
     )]
     async fn fund_position_dividends(
         &self,
@@ -5172,10 +5194,11 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::account::FundOrderRow>>(),
-        description = "List the user's fund orders / execution records. Requires auth. Optional counter_ids, actions, states, currency, start / end (unix seconds), page / size. Returns a top-level array of {id, counter_id, fund_name, action, state, state_desc, amount, units, net_worth, currency, created_at, is_auto, product_type}."
+        description = "List the user's fund orders / execution records. Requires auth. Optional counter_ids, actions, states, currency, start_time / end_time (unix seconds), page / page_size. Returns a top-level array of {id, counter_id, fund_name, action, state, state_desc, amount, units, net_worth, currency, created_at, is_auto, product_type}."
     )]
     async fn fund_orders(
         &self,
@@ -5195,7 +5218,8 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<output::account::FundOrderResponse>(),
         description = "Get one fund order's detail by order_id (from fund_orders). Requires auth. Returns {order: {id, counter_id, fund_name, action, state, state_desc, amount, units, net_worth, fee, currency, created_at, …}, stages: [{stage, desc, progress, …}], keywords: [{title, content, …}]}."
@@ -5218,10 +5242,11 @@ impl Longbridge {
         annotations(
             read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::account::FundTransactionRow>>(),
-        description = "List the user's fund cash-flow records. Requires auth. Optional business_type, category, currencies, start / end (unix seconds), page / size. Returns a top-level array of {type_name, tx_type, category, description, amount, currency, stock_quantity, quantity_description, ref_no, created_at, done_at, …}."
+        description = "List the user's fund cash-flow records. Requires auth. Optional business_type, category, currencies, start_time / end_time (unix seconds), page / page_size. Returns a top-level array of {type_name, tx_type, category, description, amount, currency, stock_quantity, quantity_description, ref_no, created_at, done_at, …}."
     )]
     async fn fund_transactions(
         &self,
@@ -5239,9 +5264,10 @@ impl Longbridge {
     #[tool(
         title = "Validate Fund Order",
         annotations(
-            read_only_hint = false,
+            read_only_hint = true,
             destructive_hint = false,
-            idempotent_hint = true
+            idempotent_hint = true,
+            open_world_hint = true
         ),
         output_schema = schema_for::<output::account::FundValidateOrderResponse>(),
         description = "Pre-trade validation for a fund buy/sell order. Places NO order — it only checks the request against the fund channel and returns the validation result (fees, limits, estimated units/amount). Requires auth. counter_id from fund_hot / fund_list; action is buy or sell; currency e.g. HKD/USD; give either amount (cash) or units (shares)."
@@ -5366,7 +5392,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::account::ProfitAnalysisResponse>(),
-        description = "Get portfolio profit and loss analysis summary. start/end: optional date range in yyyy-mm-dd format. Both must be provided together — passing only one returns empty results."
+        description = "Get portfolio profit and loss analysis summary. start_date/end_date: optional date range in yyyy-mm-dd format. Both must be provided together — passing only one returns empty results."
     )]
     async fn profit_analysis(
         &self,
@@ -5390,7 +5416,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::account::ProfitAnalysisDetailResponse>(),
-        description = "Get detailed profit and loss analysis for a specific symbol. start/end: optional date range in yyyy-mm-dd format. Both must be provided together — passing only one returns empty results."
+        description = "Get detailed profit and loss analysis for a specific symbol. start_date/end_date: optional date range in yyyy-mm-dd format. Both must be provided together — passing only one returns empty results."
     )]
     async fn profit_analysis_detail(
         &self,
@@ -5438,7 +5464,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::social::AlertListResponse>(),
-        description = "Get all configured price alerts. Returns {lists[]{symbol, name, market, price, chg, indicators[]{id, indicator_id, text (the condition, e.g. \"价格涨到 250\"), value_map{price}, frequency, enabled, state}}}."
+        description = "List every price alert on the account, grouped by security. Use it to find the alert_id that alert_delete, alert_enable and alert_disable take: indicators[].id. Returns {lists[]{symbol, name, market, price, chg, indicators[]{id, indicator_id, text, value_map, frequency, enabled, state}}}; text is the condition as a readable label (not always English), value_map holds the threshold (price, or chg for percent alerts). Read-only."
     )]
     async fn alert_list(
         &self,
@@ -5457,7 +5483,7 @@ impl Longbridge {
             idempotent_hint = false,
             open_world_hint = true
         ),
-        description = "Add a price alert. condition: price_rise/price_fall (absolute price) or percent_rise/percent_fall (relative %). frequency: once/daily/every. Returns created alert object. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        description = "Create a price alert on one security. price_rise/price_fall compare the last price with price; percent_rise/percent_fall compare the day's change in %. To pause or resume an existing alert use alert_disable/alert_enable. DRY RUN unless execute carries the confirmation_code this exact request's dry run returned: call without execute, show the preview, and call again with execute only after the user explicitly confirms, never on your own initiative or in the turn they first ask. Clients that can ask the user show a confirmation form instead and ignore execute."
     )]
     async fn alert_add(
         &self,
@@ -5484,7 +5510,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Delete a price alert by alert_id (numeric string from alert_list). Returns upstream API response on success; errors if alert_id is invalid. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        description = "Delete one price alert by alert_id (numeric indicators[].id from alert_list). To pause it instead, use alert_disable. DRY RUN unless execute carries the confirmation_code this exact request's dry run returned: call without execute, show the preview, and call again with execute only after the user explicitly confirms, never on your own initiative or in the turn they first ask. Clients that can ask the user show a confirmation form instead and ignore execute."
     )]
     async fn alert_delete(
         &self,
@@ -5512,7 +5538,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::social::AlertToggleResponse>(),
-        description = "Enable a price alert by alert_id. Returns {dry_run: false, alert_id, enabled: true} on success. Use alert_list to find the numeric alert_id. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        description = "Turn a paused price alert back on by alert_id (indicators[].id from alert_list), keeping its condition and threshold; alert_add creates a new one. Returns {dry_run: false, alert_id, enabled: true}. DRY RUN unless execute carries the confirmation_code this exact request's dry run returned: call without execute, show the preview, and call again with execute only after the user explicitly confirms, never on your own initiative or in the turn they first ask. Clients that can ask the user show a confirmation form instead and ignore execute."
     )]
     async fn alert_enable(
         &self,
@@ -5540,7 +5566,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::social::AlertToggleResponse>(),
-        description = "Disable a price alert by alert_id. Returns {dry_run: false, alert_id, enabled: false} on success. Use alert_list to find the numeric alert_id. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        description = "Pause a price alert by alert_id (indicators[].id from alert_list) without deleting it; alert_enable resumes it. Returns {dry_run: false, alert_id, enabled: false}. DRY RUN unless execute carries the confirmation_code this exact request's dry run returned: call without execute, show the preview, and call again with execute only after the user explicitly confirms, never on your own initiative or in the turn they first ask. Clients that can ask the user show a confirmation form instead and ignore execute."
     )]
     async fn alert_disable(
         &self,
@@ -5589,7 +5615,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::signal::SignalItem>(),
-        description = "Get one signal by ID (from `signals`). Same fields as the list, plus `analysis` — the full strategy analysis: fit scores, valuation scenarios, evidence sources and related fact IDs. Returns {id, symbol, company_name, market, title, summary, strategy_id, strategy_name, key_fact_id, key_catalyst, outlook, outlook_desc, analysis_price, conservative_price, benchmark_price, optimistic_price, status, created_at, updated_at, analysis: {confidence, signal: {core_conclusion, evidence_sources, quick_takeaways, releated_facts_ids, …}, strategy_fit_score: {total_score, key_takeaways, …}, strategy_notes, …}}."
+        description = "Get one strategy signal in full by signal_id from signals. Use it after signals, which omits the analysis; for the catalyst events behind a signal use security_facts. Returns the signal's fields (symbol, title, summary, strategy, key catalyst, outlook, conservative/benchmark/optimistic target prices, status, timestamps) plus analysis: confidence, core conclusion, evidence sources, takeaways, related fact ids, strategy fit score and notes. One signal is several KB."
     )]
     async fn signal_detail(
         &self,
@@ -5751,7 +5777,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::social::TopicCreateResponse>(),
-        description = "Create a new discussion topic. topic_type=\"post\" (default) is plain text; \"article\" requires a non-empty title and accepts Markdown body."
+        description = "Publish a new community discussion topic under the user's name, visible to other users. topic_type post (default) takes a plain-text body and an optional title; article requires a non-empty title and takes a Markdown body. symbols tags up to 10 related securities. To answer an existing topic use topic_create_reply. Returns {id} of the new topic, for topic_detail. Publishes at once, with no dry run."
     )]
     async fn topic_create(
         &self,
@@ -5775,7 +5801,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::social::TopicCreateReplyResponse>(),
-        description = "Create a reply to a discussion topic. Pass reply_to_id to nest under another reply; omit for a top-level reply."
+        description = "Post a reply to a community topic by topic_id, visible to other users. body is plain text. reply_to_id nests it under another reply (ids from topic_replies); omit it for a top-level reply. To start a new topic use topic_create. Returns the created reply {id, topic_id, body, reply_to_id, author, likes_count, comments_count, created_at}. Posts at once, with no dry run."
     )]
     async fn topic_create_reply(
         &self,
@@ -5818,7 +5844,7 @@ impl Longbridge {
         title = "Export Statement",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true),
         output_schema = schema_for::<output::StatementUrlResponse>(),
-        description = "Get a pre-signed download URL for a statement data file (obtained from statement_list). Returns {url}; fetch that URL to get the statement JSON."
+        description = "Get a short-lived pre-signed download URL for one account statement file. file_key comes from statement_list, which lists the daily or monthly statements; call it first. Returns {url}; fetch it promptly to get the statement JSON."
     )]
     async fn statement_export(
         &self,
@@ -5866,7 +5892,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get real-time option call/put volume stats for a US stock. Returns {c, p}: today's total call (c) and put (p) contract volume, as strings."
+        description = "Get today's total option contract volume for one US underlying, split into calls (c) and puts (p), as strings. Use it for a same-day put/call read; for a daily history with open interest and put/call ratios use option_volume_daily, and for single contracts option_quote. US stocks only, e.g. AAPL.US. Returns {c, p}."
     )]
     async fn option_volume(
         &self,
@@ -5935,7 +5961,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::account::DcaWriteResponse>(),
-        description = "Create a DCA recurring investment plan. frequency: Daily/Weekly/Monthly. day_of_week (Weekly): Mon/Tue/Wed/Thu/Fri. day_of_month (Monthly): 1-28. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        description = "Create a DCA plan that invests a fixed amount in one symbol on a schedule and buys on its own once created; check the symbol with dca_check first. day_of_week is for Weekly plans, day_of_month (1-28) for Monthly; allow_margin defaults to false. AP accounts only. Returns the new plan_id. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
     )]
     async fn dca_create(
         &self,
@@ -5963,7 +5989,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::account::DcaWriteResponse>(),
-        description = "Update an existing DCA plan by plan_id. Can change amount, frequency (Daily/Weekly/Monthly), day_of_week (Mon-Fri), or day_of_month (1-28). Returns updated plan. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        description = "Change a DCA plan by plan_id (from dca_list): amount, frequency, day_of_week (Weekly), day_of_month (1-28, Monthly) or margin use; omitted fields stay unchanged. To pause, resume or end it use dca_pause, dca_resume or dca_stop. AP accounts only. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
     )]
     async fn dca_update(
         &self,
@@ -5990,7 +6016,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Pause (suspend) a DCA plan by plan_id. The plan stops executing until resumed. Returns upstream API response. Use dca_resume to restart. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        description = "Pause a DCA plan by plan_id: it stops investing until dca_resume. To end it for good use dca_stop. AP accounts only. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
     )]
     async fn dca_pause(
         &self,
@@ -6017,7 +6043,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Resume a suspended DCA plan by plan_id. Resumes automated execution on the configured schedule. Returns upstream API response. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        description = "Resume a paused DCA plan by plan_id: it invests again on its configured schedule, on its own. AP accounts only. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
     )]
     async fn dca_resume(
         &self,
@@ -6044,7 +6070,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Permanently stop a DCA plan by plan_id. This cannot be undone. To temporarily pause, use dca_pause instead. Returns upstream API response. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        description = "Permanently stop a DCA plan by plan_id. This cannot be undone; to pause temporarily use dca_pause. AP accounts only. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
     )]
     async fn dca_stop(
         &self,
@@ -6072,7 +6098,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::social::DcaHistoryResponse>(),
-        description = "Get execution history records for a DCA plan by plan_id. Returns executions[]{date, quantity, amount, price, status, order_id}."
+        description = "List the executions of one DCA plan by plan_id: time, symbol, order_id, status, executed quantity, price and amount, and any rejection reason. The plans themselves are in dca_list, totals in dca_stats. page counts from 1; limit defaults to 20. Returns {records[], has_more}. AP accounts only."
     )]
     async fn dca_history(
         &self,
@@ -6131,7 +6157,12 @@ impl Longbridge {
     /// Pre-trade grid setup info for a symbol (lot sizes, price steps, authorization).
     #[tool(
         title = "Grid Symbol Info",
-        annotations(read_only_hint = true, open_world_hint = true),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        ),
         output_schema = schema_for::<output::grid::GridSymbolInfoResponse>(),
         description = "Pre-trade grid setup info for a security (takes a symbol, not an order_id): security name, last price, board lot sizes (buy/sell), price-step (bid_size) table, and channel/authorization info (strategy grant flag, RTH support, supported settlement currencies). Use before grid_submit to learn the symbol's grid constraints. Returns {name, last_done, lot_size, buy_lot_size, sell_lot_size, bid_sizes: [{str_proceed, end_proceed, bid_size}], channel_info: {strategy_granted, support_rth, currency, settlement_currency: [ … ]}}."
     )]
@@ -6150,7 +6181,12 @@ impl Longbridge {
     /// List grid trading orders.
     #[tool(
         title = "List Grid Orders",
-        annotations(read_only_hint = true, open_world_hint = true),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        ),
         output_schema = schema_for::<output::grid::GridListResponse>(),
         description = "List grid trading orders. Filter by symbol or comma-joined status (e.g. \"Performing,Suspended\"); supports page/limit and sort_by/sort_order. Returns grid_order[] summaries + has_more."
     )]
@@ -6166,9 +6202,14 @@ impl Longbridge {
     /// Fetch grid orders by IDs.
     #[tool(
         title = "Get Grid Orders By IDs",
-        annotations(read_only_hint = true, open_world_hint = true),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        ),
         output_schema = schema_for::<output::grid::GridOrdersResponse>(),
-        description = "Fetch specific grid orders by their IDs. Returns grid_orders[] summaries."
+        description = "Fetch specific grid orders by order ID as summaries: symbol, status, grid status, base and bound prices, quantities bought and sold, realized profit and settlement currency. Use it when the IDs are known; to browse or filter use grid_list, for one order's rule and child orders use grid_detail. Returns {grid_orders[]}."
     )]
     async fn grid_list_by_ids(
         &self,
@@ -6185,7 +6226,12 @@ impl Longbridge {
     /// Grid order detail.
     #[tool(
         title = "Grid Order Detail",
-        annotations(read_only_hint = true, open_world_hint = true),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        ),
         output_schema = schema_for::<output::grid::GridOrderDetailResponse>(),
         description = "Full detail for one grid order: rule parameters, status, embedded child orders (grid_sub_orders) and lifecycle history (grid_order_history). Supports history_id cursor + limit paging. Returns {order_id, symbol, stock_name, status, grid_status, suspend_reason, submitted_base_price, current_base_price, upper_limit_price, lower_limit_price, trigger_* rule fields, settlement_currency, expire_time, …, grid_sub_orders: [{id, price, quantity, executed_qty, action, status, submitted_at, …}], sub_has_more, grid_order_history: [{history_id, status, reason, created_at, …}], history_has_more}."
     )]
@@ -6204,7 +6250,12 @@ impl Longbridge {
     /// Grid order trigger history.
     #[tool(
         title = "Grid Trigger History",
-        annotations(read_only_hint = true, open_world_hint = true),
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = true
+        ),
         output_schema = schema_for::<output::grid::GridTriggerHistoryResponse>(),
         description = "Trigger history for one grid order: each triggered child order with price, quantity, executed price/qty, and trigger time. Supports page/limit. Returns {trigger_orders: [{id, symbol, status, action, price, quantity, executed_price, executed_qty, trigger_price, trigger_at, …}], has_more}."
     )]
@@ -6230,7 +6281,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::grid::GridSubmitResponse>(),
-        description = "Submit a grid trading order. DRY RUN unless execute is the confirmation_code from its own dry run: call once without execute, show the preview, then re-call quoting the code only after the user confirms. A live grid keeps trading on its own. Requires symbol, settlement_currency, and the grid rule: base/upper/lower price, trigger_price_type (spread or percent) with the matching spread/percent up/down, trigger_quantity, upper/lower_limit_quantity, time_in_force, grid_order_type_up/down, and the boundary events (ignore or close_at_last). Prices/quantities are decimal strings. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        description = "Start a grid strategy on one symbol; once live it trades on its own. Check its constraints with grid_symbol_info first. Needs settlement_currency and the whole rule (prices, trigger_price_type with matching spread or percent steps, quantities, order types, boundary events) as decimal strings. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
     )]
     async fn grid_submit(
         &self,
@@ -6257,7 +6308,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Replace an existing grid order's rule by order_id. Accepts the same grid rule fields as grid_submit. Overwrites the order's entire rule. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code is derived from the order itself, so it applies only to that exact request. Never quote it back on your own initiative. The dry run echoes the rule that would replace the current one. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        description = "Replace a grid order's rule by order_id with the same rule fields as grid_submit; it overwrites the entire rule. The preview echoes the new rule. Returns the text grid order replaced. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
     )]
     async fn grid_replace(
         &self,
@@ -6311,7 +6362,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Suspend (pause) a running grid order by order_id. Resume with grid_restart. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code is derived from the order itself, so it applies only to that exact request. Never quote it back on your own initiative. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        description = "Pause a running grid order by order_id: it places no orders until grid_restart. To end it use grid_cancel. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
     )]
     async fn grid_suspend(
         &self,
@@ -6338,7 +6389,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Restart (resume) a suspended grid order by order_id. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code is derived from the order itself, so it applies only to that exact request. Never quote it back on your own initiative. A restarted grid resumes placing orders on its own. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        description = "Resume a suspended grid order by order_id: it then places orders again on its own. To pause it use grid_suspend. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
     )]
     async fn grid_restart(
         &self,
@@ -6414,7 +6465,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::discovery::SharelistCreateResponse>(),
-        description = "Create a new community sharelist with a name and optional description. Returns the created sharelist object including its id, name, and description."
+        description = "Create a community sharelist, a named stock list other users can view and subscribe to, owned by the user. description defaults to name. Add stocks afterwards with sharelist_add; for a private grouping use create_watchlist_group. Returns the new list {id, name, description}. Runs at once, with no dry run."
     )]
     async fn sharelist_create(
         &self,
@@ -6437,7 +6488,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Delete a community sharelist by id (own lists only; subscribed lists cannot be deleted). Returns upstream API response on success."
+        description = "Delete a community sharelist by id. Only lists the user created can be deleted; a list the user merely subscribes to cannot (sharelist_list separates the two). To drop only some stocks use sharelist_remove. Returns the upstream acknowledgement. Runs at once, with no dry run."
     )]
     async fn sharelist_delete(
         &self,
@@ -6460,7 +6511,7 @@ impl Longbridge {
             idempotent_hint = false,
             open_world_hint = true
         ),
-        description = "Add securities to a community sharelist by id. Provide symbols (e.g. [\"AAPL.US\", \"700.HK\"]) to add. Returns upstream API response."
+        description = "Add securities to a community sharelist by list id (from sharelist_list or sharelist_create). symbols use the CODE.MARKET form, e.g. AAPL.US. For the user's private watchlist use update_watchlist_group with mode=add instead. Returns the upstream acknowledgement. Runs at once, with no dry run."
     )]
     async fn sharelist_add(
         &self,
@@ -6483,7 +6534,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Remove securities from a community sharelist by id. Provide symbols to remove. Returns upstream API response on success."
+        description = "Remove securities from a community sharelist by list id (from sharelist_list). Only the listed symbols leave; the list itself stays (sharelist_delete removes it). For the user's private watchlist use update_watchlist_group with mode=remove instead. Returns the upstream acknowledgement. Runs at once, with no dry run."
     )]
     async fn sharelist_remove(
         &self,
@@ -6506,7 +6557,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Reorder securities in a community sharelist by id. Provide symbols in the desired new order. Returns upstream API response on success."
+        description = "Reorder the securities of a community sharelist by list id: pass the symbols in the new display order (read the current members with sharelist_detail). It changes only the order; sharelist_add and sharelist_remove change the members. Returns the upstream acknowledgement. Runs at once, with no dry run."
     )]
     async fn sharelist_sort(
         &self,
@@ -6602,7 +6653,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::social::TopicSearchItem>>(),
-        description = "Search community topics/posts by keyword. Returns id, author, time, and excerpt."
+        description = "Search community discussion topics and posts by keyword. Use it to find what users discuss about a theme or company; for one security's topic feed use topic, for news articles news_search, and for a full post topic_detail. Returns a top-level array of {id, title, excerpt (first 80 characters), creator_name, time (RFC3339 UTC), comments_count, likes_count, url}. limit defaults to 20; the upstream returns at most 30."
     )]
     async fn topic_search(
         &self,
@@ -6814,7 +6865,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::account::BankCardsResponse>(),
-        description = "List the current account's linked bank cards and their review state. Returns cards[]{id, bank, bank_en, bank_code, account (last 4 digits), account_type, region, region_name, country, verification (unverified: covers \"not verified\" and \"reviewed, awaiting a deposit\"; a deposit from this card or an eDDA / bank-securities authorization verifies it; under_review: manual review after binding, card unusable meanwhile; verified), witness (not_required/pending/witnessed), binding (binding/bound/failed), review_days (days since the card was added, only while under_review), bind_tip, bind_fail_reason, remark, created_at, auth_list[]{flow_id (hk_edda/hk_sdda: eDDA, hk_bank_sec: bank-securities transfer, hk_fps: FPS), name, currency, authorization (unauthorized/authorized/authorizing/failed), failure_reason, max_amount, max_amount_unlimited, daily_max_count, daily_max_count_unlimited, expiry_date, long_term_valid, is_support, doc_reviewing, no_prior_deposit_reviewing}}. Unlabelled codes stay raw: status, witness_state, bind_state, auth_list[].status. For eDDA alone use edda_authorizations instead (same upstream call; do not call both in one turn). Times are Hong Kong time (+08:00)."
+        description = "List the account's linked bank cards with verification, witness and binding state, and each card's payment authorizations (eDDA, bank-securities transfer, FPS) with limits and expiry. Account numbers show the last 4 digits; unlabelled codes stay raw. For eDDA alone use edda_authorizations (same upstream data; do not call both in one turn). Returns {cards[]}. Times are Hong Kong time (+08:00). AP accounts only."
     )]
     async fn bank_cards(
         &self,
@@ -6834,7 +6885,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::account::WithdrawalsResponse>(),
-        description = "List withdrawal history for the current account, newest first. Returns {list[]{id, order_id, created_at, currency, amount (amount applied for), fee (withdrawal fee; empty on old records), settlement_amount (amount actually paid out), state, state_label (submitted/processing/rejected/cancelled/remitted/failed/refunded/approved_awaiting_payout/large_amount_review/awaiting_confirmation/…), state_description (status text as the app shows it; prefer it when present), status (Pending / Finished / Failed: remitted is Finished, every code that ends without a payout is Failed, the rest Pending), bank_account (last 4 digits; matches cards[].account from bank_cards), account_number (the same masked account), bank_name (the payee bank, from the linked card with the same last 4 digits; absent when none or several match), display_bank_account, user_bank_swift_code}, total, has_more (a full page came back; ask for the next page)}. start/end: yyyy-mm-dd (a Hong Kong date) or RFC3339 on the application time. An estimated processing time and a back-office remark are not available. Times are Hong Kong time (+08:00)."
+        description = "List the account's withdrawal applications, newest first, filtered by application time. Use deposits for money in and cash_flow for every booked cash movement. start_time/end_time take yyyy-mm-dd (a Hong Kong day) or RFC3339. Returns {list[]{id, created_at, currency, amount, fee, settlement_amount (paid out), state_label, state_description, status (Pending/Finished/Failed), bank_account (last 4 digits), bank_name, ...}, total, has_more}. No estimated processing time or back-office remark. AP accounts only; times are Hong Kong time."
     )]
     async fn withdrawals(
         &self,
@@ -6858,7 +6909,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::account::DepositsResponse>(),
-        description = "List deposit history for the current account, newest first. Returns {items[]{id, created_at, updated_at, currency, amount (amount the user notified/applied for), receivable_amount (amount actually received by Longbridge's bank; 0 means not received yet), state (status text), state_code, state_label (processing/credited/failed/cancelled/invalidated/rejected), status (Pending / Finished / Failed: credited is Finished, every state that ends without the money arriving is Failed), sub_state_code, bank_operation_type_name (deposit method, e.g. eDDA, FPS, bank transfer), reference_no, can_cancel, voucher_count (receipts uploaded)}, has_more (a full page came back)}. size is at most 20 and there is no total count: to list or add up all deposits, call again with page + 1 while has_more is true. states: status values (Failed covers every state that ends without the money arriving) or state_label values. currencies: comma-separated codes. start/end: yyyy-mm-dd (a Hong Kong date) or RFC3339 on the application time. A back-office remark is not available. Times are Hong Kong time (+08:00)."
+        description = "List the account's deposit applications, newest first, filtered by state, currency and application time. Use withdrawals for money out and cash_flow for every booked cash movement. start_time/end_time take yyyy-mm-dd (a Hong Kong day) or RFC3339. Returns {items[]{id, created_at, currency, amount, receivable_amount (0 until received), state_label, status (Pending/Finished/Failed), bank_operation_type_name, ...}, has_more}; there is no total, so page on while has_more is true (at most 20 per page). AP accounts only; times are Hong Kong time."
     )]
     async fn deposits(
         &self,
@@ -6879,7 +6930,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::account::EddaAuthorizationsResponse>(),
-        description = "List the current account's eDDA (electronic direct debit) authorizations across its linked bank cards. Returns authorizations[]{card_id, bank, bank_en, account (last 4 digits only), card_binding (binding/bound/failed; an unlabelled code comes back raw as bind_state instead), flow (hk_edda: authorized at the bank, hk_sdda: authorized in the app), name, currency, authorization (unauthorized/authorized/authorizing/failed; an unlabelled code comes back raw as status instead), failure_reason (the bank's message), max_amount (deposit limit), max_amount_unlimited, daily_max_count, daily_max_count_unlimited, expiry_date, long_term_valid, is_support (1: the bank supports this flow), doc_reviewing (documents under review), no_prior_deposit_reviewing (under review because the card has no prior deposit)}. An empty list means no card has an eDDA authorization. This is the current state; edda_status only lists the applications filed for one card. Times are Hong Kong time (+08:00)."
+        description = "List the current eDDA (electronic direct debit) authorizations across all linked bank cards: bank, card, flow, currency, authorization state, failure reason, limits and expiry. Use it for eDDA status questions; edda_status only lists applications filed for one card. An empty list means no card has an eDDA authorization. Returns {authorizations[]}. Times are Hong Kong time (+08:00). AP accounts only."
     )]
     async fn edda_authorizations(
         &self,
@@ -6902,7 +6953,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::account::EddaStatusResponse>(),
-        description = "List the eDDA authorization applications filed for one linked bank card in one currency. Most eDDA authorizations (e.g. pushed by the bank) have no application, so this is usually empty: answer eDDA questions from edda_authorizations first and use this only to look up an application. card_id: cards[].id from bank_cards (or authorizations[].card_id from edda_authorizations). Returns {applications[]{id, flow_id, name, currency, authorization (unauthorized/authorized/authorizing/failed; an unlabelled code comes back raw as status instead), failure_reason, created_at, updated_at}}: the eDDA authorization applications filed for that card. An empty list means no application was filed (an eDDA pushed by the bank, or one never applied for); the card's current eDDA state is then in edda_authorizations. Times are Hong Kong time (+08:00)."
+        description = "List the eDDA applications filed for one bank card in one currency. Most authorizations (e.g. pushed by the bank) have no application, so this is usually empty: answer eDDA questions from edda_authorizations first. card_id is the numeric id from bank_cards or edda_authorizations. Returns {applications[]}; an empty list means none was filed. Times are Hong Kong time (+08:00). AP accounts only."
     )]
     async fn edda_status(
         &self,
@@ -6926,7 +6977,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::account::StockTransfersInResponse>(),
-        description = "List the current account's stock transfer-in applications (shares moving from another broker into this account), newest first. state filters by state_label: submitted, processing, completed (shares received), partially_completed, failed or cancelled. start/end: yyyy-mm-dd (a Hong Kong date) or RFC3339, on the creation time. Returns {records[]{id, order_id, market, broker, broker_en, code (broker code), account (the user's account at the other broker, last 4 digits), state (status text), state_code, state_label (submitted/cancelled/completed/processing/partially_completed/failed), can_modify (1: can still be cancelled or changed in the app), app_state, user_notified_broker (the user tapped \"I have notified the broker\" in the app; their own confirmation, not a Longbridge action), stocks[]{code, name, amount, state, state_label (processing/succeeded/failed)}, created_at, updated_at, process_at, exec_at, days_in_process (days from creation until execution; for a cancelled or failed one until it ended; for an open one until today), remark, reason}, total}. A failure or cancellation reason, when there is one, is in remark/reason. Times are Hong Kong time (+08:00)."
+        description = "List the account's stock transfer-in applications (shares moving from another broker into this account), newest first, filtered by market, state and creation time. Use stock_transfers_out for shares leaving. start_time/end_time take yyyy-mm-dd (a Hong Kong day) or RFC3339. Returns {records[]{id, broker, market, state_label, stocks[]{code, name, amount, state_label}, created_at, exec_at, days_in_process, user_notified_broker, remark, reason, ...}, total}; a failure reason is in remark/reason. AP accounts only; times are Hong Kong time."
     )]
     async fn stock_transfers_in(
         &self,
@@ -6950,7 +7001,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::account::StockTransfersOutResponse>(),
-        description = "List the current account's stock transfer-out applications (shares moving from this account to another broker), newest first. state filters by state_label: submitted, processing, executing, completed, partially_completed, failed, rejected or cancelled. start/end: yyyy-mm-dd (a Hong Kong date) or RFC3339, on the creation time. Returns {records[]{id, broker, broker_en, code (broker code), account (the user's account at the other broker, last 4 digits), state (status text), state_code, state_label (submitted/processing/executing/completed/cancelled/partially_completed/failed/rejected; only submitted can still be cancelled), app_state, user_notified_broker (as for transfers in), stocks[]{code, name, amount, state, state_label (processing/succeeded/failed)}, created_at, updated_at, agree_at, refuse_at, cancel_at, process_at, exec_at, days_in_process (as for transfers in), reason}}. A rejection or cancellation reason, when there is one, is in reason. Times are Hong Kong time (+08:00)."
+        description = "List the account's stock transfer-out applications (shares moving from this account to another broker), newest first, filtered by market, state and creation time. Use stock_transfers_in for shares arriving. start_time/end_time take yyyy-mm-dd (a Hong Kong day) or RFC3339. Returns {records[]{id, broker, state_label (only submitted can still be cancelled), stocks[]{code, name, amount, state_label}, created_at, exec_at, days_in_process, reason, ...}}; a rejection or cancellation reason is in reason. AP accounts only; times are Hong Kong time."
     )]
     async fn stock_transfers_out(
         &self,
@@ -6974,7 +7025,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::account::RewardRecordsResponse>(),
-        description = "List the current account's activity reward records (cash, coupon cards, prizes), newest first. kind filters by type (cash/gift/coupon/task). start/end (yyyy-mm-dd as a Hong Kong date, or RFC3339) filter by send_time: the tool then pages through up to 300 records and returns searched_all instead of total (false: older records were not read, so a missing reward may be among them); records not issued yet (no send_time) are always included. Returns {rewards[]{reward_type, reward_type_label (cash/gift/coupon/task, as the kind filter), record_id, activity_title, title, description, card_type, card_status, prize_type, prize_type_label (physical: shipped goods), amount, currency, status, status_label (upcoming/cancelled/exited_activity/unclaimed/issuing/issued/failed/exchanged/expired/refunded), deliver_status, deliver_status_label (issued prizes only: not_activated/activated_or_shipping/consumed/address_missing/shipping/…), send_time, start_time, end_time, effective_time, receive_deadline}, total (all records of this type; only without start/end)}. A reward is identified by activity_title and send_time; coupon cards it granted are listed by coupons. Times are Hong Kong time (+08:00)."
+        description = "List the account's activity rewards (cash, gifts, coupon cards, task rewards), newest first. Use coupons for the cards themselves and their validity. kind filters by type. start_time/end_time (yyyy-mm-dd as a Hong Kong day, or RFC3339) filter by issue time: the tool then reads up to 300 records itself, ignores page, and returns searched_all instead of total (false: older records were not read). Returns {rewards[]{reward_type_label, activity_title, title, amount, currency, status_label, send_time, ...}, total}. AP accounts only; times are Hong Kong time."
     )]
     async fn reward_records(
         &self,
@@ -6998,7 +7049,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::account::CouponsResponse>(),
-        description = "List the current account's coupon cards (commission-free cards, platform-fee deduction cards, stock cards, quote/fundamental data cards, cash cards, IPO cards, …). status: \"valid\" (default, not expired: unused, in use or used) or \"expired\". description is shortened and detail omitted unless with_terms is true; set it when the terms of use are needed. Returns {cards[]{card_id, card_type, title, title_sec, description, detail, card_status, card_status_label (unused/used/expired/redeeming/in_use/processing), start_time, end_time (validity; absent with no_expiry: true for a card that never expires), activate_time, amount, currency, available_trade_session, trade_sessions (sessions the card can be used in), commission{markets, targets (instruments the card applies to: stocks/options/warrants/ETF/LOF), rebate_rate, bz_types, commission_balance, commission_expired_time}, quote{markets, quote_market, current_end_time}, stock{…}, platform_fee_deduct{…}, …}, total, expired_count}. Which orders a card was applied to: coupon_orders. Times are Hong Kong time (+08:00)."
+        description = "List the account's coupon cards (commission-free, platform-fee deduction, stock, quote data, cash and IPO cards), valid ones by default or expired ones with status. Use coupon_orders for the orders a card was applied to and reward_records for the rewards that granted cards. Set with_terms only when the terms of use are needed. Returns {cards[]{card_id, card_type, title, card_status_label, start_time, end_time, amount, currency, ...}, total, expired_count}; a card that never expires has no_expiry: true. AP accounts only; times are Hong Kong time."
     )]
     async fn coupons(
         &self,

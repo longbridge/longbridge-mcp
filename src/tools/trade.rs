@@ -433,9 +433,11 @@ pub struct HistoryOrdersParam {
     /// Filter by symbol (optional)
     pub symbol: Option<String>,
     /// Start time: RFC3339 (e.g. 2026-09-01T00:00:00Z), or a date (yyyy-mm-dd) for the start of that day in UTC (US accounts: in New York time)
-    pub start_at: String,
+    #[serde(alias = "start_at")]
+    pub start_time: String,
     /// End time: RFC3339 (e.g. 2026-09-30T23:59:59Z), or a date (yyyy-mm-dd) for the end of that day in UTC (US accounts: in New York time)
-    pub end_at: String,
+    #[serde(alias = "end_at")]
+    pub end_time: String,
     #[serde(flatten)]
     pub page: OrderPageParam,
 }
@@ -445,17 +447,21 @@ pub struct HistoryExecutionsParam {
     /// Filter by symbol (optional)
     pub symbol: Option<String>,
     /// Start time: RFC3339 (e.g. 2026-09-01T00:00:00Z), or a date (yyyy-mm-dd) for the start of that day in UTC (US accounts: in New York time)
-    pub start_at: String,
+    #[serde(alias = "start_at")]
+    pub start_time: String,
     /// End time: RFC3339 (e.g. 2026-09-30T23:59:59Z), or a date (yyyy-mm-dd) for the end of that day in UTC (US accounts: in New York time)
-    pub end_at: String,
+    #[serde(alias = "end_at")]
+    pub end_time: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CashFlowParam {
     /// Start time: RFC3339 (e.g. 2026-09-01T00:00:00Z), or a date (yyyy-mm-dd) for the start of that day in UTC
-    pub start_at: String,
+    #[serde(alias = "start_at")]
+    pub start_time: String,
     /// End time: RFC3339 (e.g. 2026-09-30T23:59:59Z), or a date (yyyy-mm-dd) for the end of that day in UTC
-    pub end_at: String,
+    #[serde(alias = "end_at")]
+    pub end_time: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -945,7 +951,7 @@ pub async fn history_orders(
 ) -> Result<CallToolResult, McpError> {
     let (ctx, _) = TradeContext::new(mctx.create_config());
     let region = mctx.dc_region().await;
-    let (start, end) = history_range(region, &p.start_at, &p.end_at)?;
+    let (start, end) = history_range(region, &p.start_time, &p.end_time)?;
     if region == DcRegion::Us {
         // A bare date is a New York (US-market) day. today_orders' window
         // opens at 20:00 ET on the previous day, so a range ending yesterday
@@ -981,7 +987,7 @@ pub async fn history_orders(
     )
 }
 
-/// Parse a history tool's `start_at`/`end_at` for the account's region.
+/// Parse a history tool's `start_time`/`end_time` for the account's region.
 ///
 /// A bare `yyyy-mm-dd` is a New York (US-market) day for US accounts and a
 /// UTC day otherwise; full RFC3339 timestamps are taken as given.
@@ -1028,7 +1034,7 @@ pub async fn history_executions(
     p: HistoryExecutionsParam,
 ) -> Result<CallToolResult, McpError> {
     let region = mctx.dc_region().await;
-    let (start, end) = history_range(region, &p.start_at, &p.end_at)?;
+    let (start, end) = history_range(region, &p.start_time, &p.end_time)?;
 
     let (ctx, _) = TradeContext::new(mctx.create_config());
     let executions = match executions_source(region) {
@@ -1384,8 +1390,8 @@ pub async fn cash_flow(
     mctx: &crate::tools::McpContext,
     p: CashFlowParam,
 ) -> Result<CallToolResult, McpError> {
-    let start = parse::parse_rfc3339(&p.start_at)?;
-    let end = parse::parse_rfc3339_end(&p.end_at)?;
+    let start = parse::parse_rfc3339(&p.start_time)?;
+    let end = parse::parse_rfc3339_end(&p.end_time)?;
     let (ctx, _) = TradeContext::new(mctx.create_config());
     if mctx.dc_region().await == DcRegion::Us {
         // The AP cash-flow endpoint is not deployed in the US data center (it
@@ -3247,7 +3253,7 @@ mod tests {
             .expect("schema must have properties");
         let mut keys: Vec<&str> = props.keys().map(String::as_str).collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["end_at", "start_at", "symbol"]);
+        assert_eq!(keys, ["end_time", "start_time", "symbol"]);
     }
 
     /// Drive `collect_us_pages` over a fake endpoint holding `total` records,

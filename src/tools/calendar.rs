@@ -38,7 +38,7 @@ pub const CATEGORY_VALUES: &[&str] = &["report", "macrodata", "dividend", "ipo",
 /// `markets[]` filter; wider than the quote markets.
 pub const CALENDAR_MARKET_VALUES: &[&str] = &["US", "HK", "CN", "SG", "JP", "UK", "DE", "AU"];
 
-/// Window length used when the caller supplies `start` but omits `end`.
+/// Window length used when the caller supplies `start_date` but omits `end_date`.
 const DEFAULT_RANGE_DAYS: i64 = 7;
 
 const DATE_FORMAT: &[time::format_description::FormatItem<'_>] =
@@ -53,10 +53,14 @@ pub struct FinanceCalendarParam {
     #[schemars(extend("enum" = CATEGORY_VALUES))]
     pub category: String,
     /// Start date in YYYY-MM-DD format (inclusive). Defaults to today (UTC).
-    pub start: Option<String>,
-    /// End date in YYYY-MM-DD format (inclusive). Defaults to 7 days after `start`.
+    // Published as `start` before the parameter dictionary.
+    #[serde(alias = "start")]
+    pub start_date: Option<String>,
+    /// End date in YYYY-MM-DD format (inclusive). Defaults to 7 days after `start_date`.
     /// One call covers at most 31 days.
-    pub end: Option<String>,
+    // Published as `end` before the parameter dictionary.
+    #[serde(alias = "end")]
+    pub end_date: Option<String>,
     /// Market filter. Omit to include all markets.
     #[schemars(extend("enum" = CALENDAR_MARKET_VALUES))]
     pub market: Option<String>,
@@ -291,8 +295,8 @@ fn normalize_category(raw: &str) -> Result<String, McpError> {
     }
 }
 
-/// Resolve the requested window: `start` defaults to today (UTC), `end` to
-/// [`DEFAULT_RANGE_DAYS`] after `start`.
+/// Resolve the requested window: `start_date` defaults to today (UTC),
+/// `end_date` to [`DEFAULT_RANGE_DAYS`] after `start_date`.
 fn resolve_range(start: Option<&str>, end: Option<&str>) -> Result<(String, String), McpError> {
     let start_date = match start {
         Some(s) => parse::parse_date(s)?,
@@ -304,7 +308,7 @@ fn resolve_range(start: Option<&str>, end: Option<&str>) -> Result<(String, Stri
     };
     if end_date < start_date {
         return Err(McpError::invalid_params(
-            format!("end date {end_date} is earlier than start date {start_date}"),
+            format!("end_date {end_date} is earlier than start_date {start_date}"),
             None,
         ));
     }
@@ -321,7 +325,7 @@ pub async fn finance_calendar(
     p: FinanceCalendarParam,
 ) -> Result<CallToolResult, McpError> {
     let category = normalize_category(&p.category)?;
-    let (start, end) = resolve_range(p.start.as_deref(), p.end.as_deref())?;
+    let (start, end) = resolve_range(p.start_date.as_deref(), p.end_date.as_deref())?;
     let market_upper = p.market.as_deref().map(str::to_uppercase);
 
     let (days, rest) = days_between(&start, &end)?;
@@ -414,6 +418,18 @@ pub async fn finance_calendar(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finance_calendar_accepts_start_and_end_for_the_date_range() {
+        let p: FinanceCalendarParam = serde_json::from_value(serde_json::json!({
+            "category": "report",
+            "start": "2026-01-01",
+            "end": "2026-01-05",
+        }))
+        .expect("start/end must still deserialize");
+        assert_eq!(p.start_date.as_deref(), Some("2026-01-01"), "start");
+        assert_eq!(p.end_date.as_deref(), Some("2026-01-05"), "end");
+    }
 
     fn merge_pages_all(pages: impl IntoIterator<Item = serde_json::Value>) -> serde_json::Value {
         merge_pages(pages, "0000-00-00", "9999-99-99")

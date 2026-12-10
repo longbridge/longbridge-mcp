@@ -146,9 +146,13 @@ pub struct HistoryCandlesticksByDateParam {
     #[serde(default, deserialize_with = "tolerant_bool")]
     pub forward_adjust: bool,
     /// Start date (yyyy-mm-dd), optional
-    pub start: Option<String>,
+    // Published as `start` before the parameter dictionary.
+    #[serde(alias = "start")]
+    pub start_date: Option<String>,
     /// End date (yyyy-mm-dd), optional
-    pub end: Option<String>,
+    // Published as `end` before the parameter dictionary.
+    #[serde(alias = "end")]
+    pub end_date: Option<String>,
     /// Trade sessions: `intraday` is regular hours only; `all` adds pre-market and post-market.
     #[serde(default = "default_trade_sessions")]
     #[schemars(extend("enum" = TRADE_SESSIONS_VALUES, "default" = "all"))]
@@ -168,9 +172,13 @@ pub struct MarketDateRangeParam {
     #[schemars(extend("enum" = MARKET_VALUES))]
     pub market: String,
     /// Start date (yyyy-mm-dd)
-    pub start: String,
+    // Published as `start` before the parameter dictionary.
+    #[serde(alias = "start")]
+    pub start_date: String,
     /// End date (yyyy-mm-dd)
-    pub end: String,
+    // Published as `end` before the parameter dictionary.
+    #[serde(alias = "end")]
+    pub end_date: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1032,12 +1040,12 @@ pub async fn history_candlesticks_by_date(
     let adjust = parse::parse_adjust_type(p.forward_adjust);
     let sessions = parse::parse_trade_sessions(&p.trade_sessions)?;
     let ymd = |d: time::Date| format!("{:04}{:02}{:02}", d.year(), d.month() as u8, d.day());
-    let unbounded = p.start.is_none() && p.end.is_none();
-    let start_s = match p.start {
+    let unbounded = p.start_date.is_none() && p.end_date.is_none();
+    let start_s = match p.start_date {
         Some(ref s) => ymd(parse::parse_date(s)?),
         None => String::new(),
     };
-    let end_s = match p.end {
+    let end_s = match p.end_date {
         Some(ref s) => ymd(parse::parse_date(s)?),
         None => String::new(),
     };
@@ -1127,11 +1135,11 @@ pub async fn trading_days(
     // `trade_day`/`half_trade_day` (singular, YYYYMMDD) → rename to the SDK's
     // `trade_days`/`half_trade_days` and reformat each date to YYYY-MM-DD.
     let market = parse::parse_market(&p.market)?;
-    let start = parse::parse_date(&p.start)?;
-    let end = parse::parse_date(&p.end)?;
+    let start = parse::parse_date(&p.start_date)?;
+    let end = parse::parse_date(&p.end_date)?;
     if end < start {
         return Err(McpError::invalid_params(
-            format!("end ({end}) is before start ({start})"),
+            format!("end_date ({end}) is before start_date ({start})"),
             None,
         ));
     }
@@ -1451,8 +1459,8 @@ pub async fn history_market_temperature(
     p: MarketDateRangeParam,
 ) -> Result<CallToolResult, McpError> {
     let market = parse::parse_market(&p.market)?;
-    let start = parse::parse_date(&p.start)?;
-    let end = parse::parse_date(&p.end)?;
+    let start = parse::parse_date(&p.start_date)?;
+    let end = parse::parse_date(&p.end_date)?;
     let ctx = mctx.get_quote_context().await;
     let result = ctx
         .history_market_temperature(market, start, end)
@@ -2569,7 +2577,7 @@ mod tests {
         assert_eq!(p.period, "day");
         assert_eq!(p.trade_sessions, "all");
         assert!(!p.forward_adjust);
-        assert!(p.start.is_none() && p.end.is_none());
+        assert!(p.start_date.is_none() && p.end_date.is_none());
     }
 
     #[test]
@@ -2592,13 +2600,33 @@ mod tests {
             "period": "week",
             "forward_adjust": "true",
             "trade_sessions": "intraday",
-            "start": "2026-01-01",
+            "start_date": "2026-01-01",
         }))
         .expect("explicit values should deserialize");
         assert_eq!(p.period, "week");
         assert_eq!(p.trade_sessions, "intraday");
         assert!(p.forward_adjust);
-        assert_eq!(p.start.as_deref(), Some("2026-01-01"));
+        assert_eq!(p.start_date.as_deref(), Some("2026-01-01"));
+    }
+
+    #[test]
+    fn date_range_params_accept_their_previous_names() {
+        let p: super::HistoryCandlesticksByDateParam = serde_json::from_value(json!({
+            "symbol": "700.HK",
+            "start": "2026-01-01",
+            "end": "2026-02-01",
+        }))
+        .expect("start/end must still deserialize");
+        assert_eq!(p.start_date.as_deref(), Some("2026-01-01"));
+        assert_eq!(p.end_date.as_deref(), Some("2026-02-01"));
+        let p: super::MarketDateRangeParam = serde_json::from_value(json!({
+            "market": "HK",
+            "start": "2026-01-01",
+            "end": "2026-02-01",
+        }))
+        .expect("start/end must still deserialize");
+        assert_eq!(p.start_date, "2026-01-01");
+        assert_eq!(p.end_date, "2026-02-01");
     }
 
     fn count_out_of_limit_error() -> longbridge::Error {

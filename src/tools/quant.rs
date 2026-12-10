@@ -19,9 +19,13 @@ pub struct RunScriptParam {
     #[schemars(extend("enum" = PERIOD_VALUES, "default" = "day"))]
     pub period: String,
     /// Start date (YYYY-MM-DD) for the K-line range
-    pub start: String,
+    // Published as `start` before the parameter dictionary.
+    #[serde(alias = "start")]
+    pub start_date: String,
     /// End date (YYYY-MM-DD) for the K-line range
-    pub end: String,
+    // Published as `end` before the parameter dictionary.
+    #[serde(alias = "end")]
+    pub end_date: String,
     /// Indicator script source, in the language named by `language`. Navi
     /// example: `indicator("RSI"); let length = input.int(14, "Length",
     /// minval: 1); plot(ta.rsi(close, length), "RSI");` (statements end with
@@ -96,11 +100,11 @@ pub async fn run_script(
     let line_type = period_to_line_type(&p.period)?;
     let language = language_code(&p.language)?;
 
-    let start_dt = parse::parse_date(&p.start)?
+    let start_dt = parse::parse_date(&p.start_date)?
         .with_time(Time::MIDNIGHT)
         .assume_utc();
     let end_time_of_day = Time::from_hms(23, 59, 59).expect("23:59:59 is a valid time-of-day");
-    let end_dt = parse::parse_date(&p.end)?
+    let end_dt = parse::parse_date(&p.end_date)?
         .with_time(end_time_of_day)
         .assume_utc();
     let start_time = start_dt.unix_timestamp();
@@ -148,6 +152,18 @@ pub async fn run_script(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn run_script_accepts_start_and_end_for_the_date_range() {
+        let p: RunScriptParam = serde_json::from_value(serde_json::json!({
+            "symbol": "700.HK",
+            "start": "2026-01-01",
+            "end": "2026-02-01",
+        }))
+        .expect("start/end must still deserialize");
+        assert_eq!(p.start_date, "2026-01-01", "start fills start_date");
+        assert_eq!(p.end_date, "2026-02-01", "end fills end_date");
+    }
 
     #[test]
     fn every_advertised_quant_period_maps_to_a_line_type() {

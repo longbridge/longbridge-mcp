@@ -221,15 +221,18 @@ pub struct RewardRecordsParam {
     /// Reward type filter. Omit for all types.
     #[schemars(extend("enum" = KIND_VALUES))]
     pub kind: Option<String>,
-    /// Issued on or after this date (yyyy-mm-dd or RFC3339); with start/end the tool pages through the history itself
-    pub start: Option<String>,
+    /// Issued on or after this date (yyyy-mm-dd or RFC3339); with start_time/end_time the tool pages through the history itself
+    #[serde(alias = "start")]
+    pub start_time: Option<String>,
     /// Issued on or before this date (yyyy-mm-dd or RFC3339)
-    pub end: Option<String>,
-    /// Page number (default: 1; ignored when start or end is given)
+    #[serde(alias = "end")]
+    pub end_time: Option<String>,
+    /// Page number (default: 1; ignored when start_time or end_time is given)
     pub page: Option<u32>,
     /// Page size (default: 20, max 50)
     #[schemars(range(min = 1, max = 50))]
-    pub size: Option<u32>,
+    #[serde(alias = "size")]
+    pub page_size: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -246,7 +249,8 @@ pub struct CouponsParam {
     pub page: Option<u32>,
     /// Page size (default: 20, max 50)
     #[schemars(range(min = 1, max = 50))]
-    pub size: Option<u32>,
+    #[serde(alias = "size")]
+    pub page_size: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -366,12 +370,12 @@ pub async fn reward_records(
     let ctx = mctx.create_asset_context();
     let reward_type = reward_type_code(p.kind.as_deref())?;
     let start = p
-        .start
+        .start_time
         .as_deref()
         .map(parse::parse_rfc3339_hong_kong)
         .transpose()?;
     let end = p
-        .end
+        .end_time
         .as_deref()
         .map(parse::parse_rfc3339_end_hong_kong)
         .transpose()?;
@@ -381,7 +385,7 @@ pub async fn reward_records(
     } else {
         (
             p.page.unwrap_or(1).max(1),
-            p.size.unwrap_or(20).clamp(1, 50),
+            p.page_size.unwrap_or(20).clamp(1, 50),
         )
     };
     let page_size_i32 = i32::try_from(page_size).unwrap_or(50);
@@ -560,7 +564,7 @@ pub async fn coupons(
     let page = p.page.unwrap_or(1).max(1);
     let mut options = GetCouponsOptions::new()
         .page(page as i32)
-        .page_size(p.size.unwrap_or(20).clamp(1, 50) as i32)
+        .page_size(p.page_size.unwrap_or(20).clamp(1, 50) as i32)
         .expired(expired);
     if let Some(t) = p
         .card_type
