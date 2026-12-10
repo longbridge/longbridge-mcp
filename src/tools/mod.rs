@@ -7623,6 +7623,15 @@ impl ServerHandler for Longbridge {
             // enum spellings so the call succeeds the first time.
             if let Some(tool) = cached_router().get(request.name.as_ref()) {
                 support::enum_args::normalize_arguments(&tool.input_schema, arguments);
+                // A size or list over its published bound is refused with the
+                // bound named, instead of being clamped somewhere unseen.
+                if let Err(err) = support::arg_bounds::check(&tool.input_schema, arguments) {
+                    let label = tool_label(request.name.as_ref());
+                    crate::metrics::CURRENT_CLIENT.sync_scope(client, || {
+                        crate::metrics::record_tool_call(label, 0.0, true);
+                    });
+                    return Ok(CallToolResponse::from(tool_error(&request.name, &err)));
+                }
             }
         }
         // Execution-layer gate for a restricted endpoint: a tool hidden from

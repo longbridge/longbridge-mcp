@@ -5,6 +5,7 @@
 //! modules alongside this one.
 
 pub mod account;
+pub mod arg_bounds;
 pub mod confirm;
 pub mod dry_run;
 pub mod enum_args;

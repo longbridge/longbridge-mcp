@@ -34,9 +34,12 @@ const DESCRIPTION_CHARS: std::ops::RangeInclusive<usize> = 150..=600;
 /// `_meta` keys every tool must carry, so all clients read the same business
 /// and compliance labels instead of each keeping its own table.
 const REQUIRED_META_KEYS: &[&str] = &[
-    "longbridge/domain",
-    "longbridge/risk_tier",
-    "longbridge/regions",
+    "domain",
+    "risk_tier",
+    "scope",
+    "regions",
+    "requires_account",
+    "confirmation",
 ];
 
 /// Parameter names replaced by the parameter dictionary. Each concept has one
