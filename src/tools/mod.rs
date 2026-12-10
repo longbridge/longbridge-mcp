@@ -2814,12 +2814,16 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get current UTC time as an RFC3339 string (e.g. \"2025-01-15T08:30:00Z\"). Use to determine current date/time before making date-based queries. Returns a bare JSON string, not an object."
+        output_schema = schema_for::<output::NowResponse>(),
+        description = "Get the current UTC time. Returns {now} with an RFC3339 timestamp (e.g. \"2025-01-15T08:30:00Z\"). Use to determine current date/time before making date-based queries."
     )]
-    async fn now(&self) -> String {
-        time::OffsetDateTime::now_utc()
+    async fn now(&self) -> Result<CallToolResult, McpError> {
+        let now = time::OffsetDateTime::now_utc()
             .format(&time::format_description::well_known::Rfc3339)
-            .expect("failed to format current time")
+            .map_err(|e| {
+                McpError::internal_error(format!("failed to format the time: {e}"), None)
+            })?;
+        tool_json(&output::NowResponse { now })
     }
 
     /// Identify the trading account the bearer token is bound to.
@@ -3666,7 +3670,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Cancel an open order by order_id. Returns plain text \"order cancelled\" on success; errors if the order is already filled or cancelled. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed that exact order. The code is derived from the order itself, so it applies only to that exact order. Never quote it back on your own initiative, and never in the same turn the user first asks. The dry run also echoes the order being targeted so the user can verify it is the right one. Set is_attached=true to cancel a single take-profit/stop-loss leg by its own order_id; cancelling a parent order cancels its legs along with it. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        output_schema = schema_for::<output::OrderActionResult>(),
+        description = "Cancel an open order by order_id. Once executed, returns {dry_run: false, order_id, status: \"cancelled\", is_attached}; errors if the order is already filled or cancelled. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed that exact order. The code is derived from the order itself, so it applies only to that exact order. Never quote it back on your own initiative, and never in the same turn the user first asks. The dry run also echoes the order being targeted so the user can verify it is the right one. Set is_attached=true to cancel a single take-profit/stop-loss leg by its own order_id; cancelling a parent order cancels its legs along with it. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn cancel_order(
         &self,
@@ -3863,7 +3868,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Modify an open order's quantity, price, trigger_price, or trailing params. Returns \"order replaced\" on success. Only open/pending orders can be modified. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed that exact order. The code is derived from the order itself, so it applies only to that exact order. Never quote it back on your own initiative, and never in the same turn the user first asks. The dry run echoes the current order alongside the requested change. Attached take-profit/stop-loss legs are changed here too: attached_order_type with the new attached_profit_taker_price / attached_stop_loss_price adds or reprices a leg, attached_profit_taker_id / attached_stop_loss_id target an existing leg, and attached_cancel_all=true removes every leg while leaving the order in place. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        output_schema = schema_for::<output::OrderActionResult>(),
+        description = "Modify an open order's quantity, price, trigger_price, or trailing params. Once executed, returns {dry_run: false, order_id, status: \"replaced\"}. Only open/pending orders can be modified. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed that exact order. The code is derived from the order itself, so it applies only to that exact order. Never quote it back on your own initiative, and never in the same turn the user first asks. The dry run echoes the current order alongside the requested change. Attached take-profit/stop-loss legs are changed here too: attached_order_type with the new attached_profit_taker_price / attached_stop_loss_price adds or reprices a leg, attached_profit_taker_id / attached_stop_loss_id target an existing leg, and attached_cancel_all=true removes every leg while leaving the order in place. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn replace_order(
         &self,
@@ -5325,7 +5331,8 @@ impl Longbridge {
             idempotent_hint = false,
             open_world_hint = true
         ),
-        description = "Add a price alert. condition: price_rise/price_fall (absolute price) or percent_rise/percent_fall (relative %). frequency: once/daily/every. Returns created alert object. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        output_schema = schema_for::<output::social::AlertAddResult>(),
+        description = "Add a price alert. condition: price_rise/price_fall (absolute price) or percent_rise/percent_fall (relative %). frequency: once/daily/every. Once executed, returns {dry_run: false, alert_id (when the service returns one; otherwise find it in alert_list), symbol, condition, price, frequency, status: \"added\"}. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn alert_add(
         &self,
@@ -5352,7 +5359,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Delete a price alert by alert_id (numeric string from alert_list). Returns upstream API response on success; errors if alert_id is invalid. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        output_schema = schema_for::<output::social::AlertDeleteResult>(),
+        description = "Delete a price alert by alert_id (numeric string from alert_list). Once executed, returns {dry_run: false, alert_id, status: \"deleted\"}; errors if alert_id is invalid. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn alert_delete(
         &self,
@@ -5858,7 +5866,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Pause (suspend) a DCA plan by plan_id. The plan stops executing until resumed. Returns upstream API response. Use dca_resume to restart. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        output_schema = schema_for::<output::account::DcaStatusResult>(),
+        description = "Pause (suspend) a DCA plan by plan_id. The plan stops executing until resumed. Once executed, returns {dry_run: false, plan_id, status: \"Suspended\"}. Use dca_resume to restart. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn dca_pause(
         &self,
@@ -5885,7 +5894,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Resume a suspended DCA plan by plan_id. Resumes automated execution on the configured schedule. Returns upstream API response. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        output_schema = schema_for::<output::account::DcaStatusResult>(),
+        description = "Resume a suspended DCA plan by plan_id. Resumes automated execution on the configured schedule. Once executed, returns {dry_run: false, plan_id, status: \"Active\"}. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn dca_resume(
         &self,
@@ -5912,7 +5922,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Permanently stop a DCA plan by plan_id. This cannot be undone. To temporarily pause, use dca_pause instead. Returns upstream API response. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        output_schema = schema_for::<output::account::DcaStatusResult>(),
+        description = "Permanently stop a DCA plan by plan_id. This cannot be undone. To temporarily pause, use dca_pause instead. Once executed, returns {dry_run: false, plan_id, status: \"Finished\"}. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code applies only to that exact request. Never quote it back on your own initiative, and never in the same turn the user first asks. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn dca_stop(
         &self,
@@ -6125,7 +6136,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Replace an existing grid order's rule by order_id. Accepts the same grid rule fields as grid_submit. Overwrites the order's entire rule. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code is derived from the order itself, so it applies only to that exact request. Never quote it back on your own initiative. The dry run echoes the rule that would replace the current one. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        output_schema = schema_for::<output::grid::GridActionResult>(),
+        description = "Replace an existing grid order's rule by order_id. Accepts the same grid rule fields as grid_submit. Overwrites the order's entire rule. Once executed, returns {dry_run: false, order_id, status: \"replaced\"}. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code is derived from the order itself, so it applies only to that exact request. Never quote it back on your own initiative. The dry run echoes the rule that would replace the current one. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn grid_replace(
         &self,
@@ -6152,7 +6164,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Cancel (terminate) a grid order by order_id. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code is derived from the order itself, so it applies only to that exact request. Never quote it back on your own initiative. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        output_schema = schema_for::<output::grid::GridActionResult>(),
+        description = "End a grid order by order_id; returns {dry_run, order_id, status}. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code is derived from the order itself, so it applies only to that exact request. Never quote it back on your own initiative. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn grid_cancel(
         &self,
@@ -6179,7 +6192,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Suspend (pause) a running grid order by order_id. Resume with grid_restart. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code is derived from the order itself, so it applies only to that exact request. Never quote it back on your own initiative. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        output_schema = schema_for::<output::grid::GridActionResult>(),
+        description = "Suspend (pause) a running grid order by order_id. Resume with grid_restart. Once executed, returns {dry_run: false, order_id, status: \"suspended\"}. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code is derived from the order itself, so it applies only to that exact request. Never quote it back on your own initiative. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn grid_suspend(
         &self,
@@ -6206,7 +6220,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Restart (resume) a suspended grid order by order_id. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code is derived from the order itself, so it applies only to that exact request. Never quote it back on your own initiative. A restarted grid resumes placing orders on its own. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        output_schema = schema_for::<output::grid::GridActionResult>(),
+        description = "Restart (resume) a suspended grid order by order_id. Once executed, returns {dry_run: false, order_id, status: \"restarted\"}. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code is derived from the order itself, so it applies only to that exact request. Never quote it back on your own initiative. A restarted grid resumes placing orders on its own. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn grid_restart(
         &self,
@@ -6305,7 +6320,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Delete a community sharelist by id (own lists only; subscribed lists cannot be deleted). Returns upstream API response on success."
+        output_schema = schema_for::<output::discovery::SharelistDeleteResult>(),
+        description = "Delete a community sharelist by id (own lists only; subscribed lists cannot be deleted). Returns {id, status: \"deleted\"}."
     )]
     async fn sharelist_delete(
         &self,
@@ -6328,7 +6344,8 @@ impl Longbridge {
             idempotent_hint = false,
             open_world_hint = true
         ),
-        description = "Add securities to a community sharelist by id. Provide symbols (e.g. [\"AAPL.US\", \"700.HK\"]) to add. Returns upstream API response."
+        output_schema = schema_for::<output::discovery::SharelistItemsResult>(),
+        description = "Add securities to a community sharelist by id. Provide symbols (e.g. [\"AAPL.US\", \"700.HK\"]) to add. Returns {id, symbols, status: \"added\"}."
     )]
     async fn sharelist_add(
         &self,
@@ -6351,7 +6368,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Remove securities from a community sharelist by id. Provide symbols to remove. Returns upstream API response on success."
+        output_schema = schema_for::<output::discovery::SharelistItemsResult>(),
+        description = "Remove securities from a community sharelist by id. Provide symbols to remove. Returns {id, symbols, status: \"removed\"}."
     )]
     async fn sharelist_remove(
         &self,
@@ -6374,7 +6392,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Reorder securities in a community sharelist by id. Provide symbols in the desired new order. Returns upstream API response on success."
+        output_schema = schema_for::<output::discovery::SharelistItemsResult>(),
+        description = "Reorder securities in a community sharelist by id. Provide symbols in the desired new order. Returns {id, symbols, status: \"sorted\"}."
     )]
     async fn sharelist_sort(
         &self,
@@ -11701,5 +11720,110 @@ mod output_contract_fixture_tests {
             "fixtures fail their schema:\n{}",
             problems.join("\n")
         );
+    }
+}
+
+#[cfg(test)]
+mod write_result_contract_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// A representative executed result of each write tool (and `now`), as
+    /// the tool builds it, by tool name.
+    fn executed_results() -> Vec<(&'static str, serde_json::Value)> {
+        vec![
+            (
+                "cancel_order",
+                json!({"dry_run": false, "order_id": "1269569447752900608", "status": "cancelled", "is_attached": false}),
+            ),
+            (
+                "replace_order",
+                json!({"dry_run": false, "order_id": "1269569447752900608", "status": "replaced"}),
+            ),
+            (
+                "grid_cancel",
+                json!({"dry_run": false, "order_id": "1029", "status": "cancelled"}),
+            ),
+            (
+                "grid_replace",
+                json!({"dry_run": false, "order_id": "1029", "status": "replaced"}),
+            ),
+            (
+                "grid_suspend",
+                json!({"dry_run": false, "order_id": "1029", "status": "suspended"}),
+            ),
+            (
+                "grid_restart",
+                json!({"dry_run": false, "order_id": "1029", "status": "restarted"}),
+            ),
+            (
+                "dca_pause",
+                json!({"dry_run": false, "plan_id": "2051", "status": "Suspended"}),
+            ),
+            (
+                "dca_resume",
+                json!({"dry_run": false, "plan_id": "2051", "status": "Active"}),
+            ),
+            (
+                "dca_stop",
+                json!({"dry_run": false, "plan_id": "2051", "status": "Finished"}),
+            ),
+            (
+                "alert_add",
+                json!({"dry_run": false, "symbol": "700.HK", "condition": "price_rise", "price": "500", "frequency": "once", "status": "added"}),
+            ),
+            (
+                "alert_add",
+                json!({"dry_run": false, "alert_id": "88123", "symbol": "700.HK", "condition": "price_rise", "price": "500", "frequency": "once", "status": "added"}),
+            ),
+            (
+                "alert_delete",
+                json!({"dry_run": false, "alert_id": "88123", "status": "deleted"}),
+            ),
+            (
+                "sharelist_add",
+                json!({"id": "4711", "symbols": ["AAPL.US", "700.HK"], "status": "added"}),
+            ),
+            (
+                "sharelist_remove",
+                json!({"id": "4711", "symbols": ["AAPL.US"], "status": "removed"}),
+            ),
+            (
+                "sharelist_sort",
+                json!({"id": "4711", "symbols": ["700.HK", "AAPL.US"], "status": "sorted"}),
+            ),
+            (
+                "sharelist_delete",
+                json!({"id": "4711", "status": "deleted"}),
+            ),
+            ("now", json!({"now": "2025-01-15T08:30:00Z"})),
+        ]
+    }
+
+    #[test]
+    fn executed_write_results_match_their_output_schema() {
+        let schemas = output_schema_map();
+        for (tool, value) in executed_results() {
+            let schema = schemas
+                .get(tool)
+                .unwrap_or_else(|| panic!("{tool} publishes no output schema"));
+            let (_, violation) = support::output_contract::structured(schema, value, false);
+            assert!(violation.is_none(), "{tool}: {violation:?}");
+        }
+    }
+
+    #[test]
+    fn grid_and_order_results_need_an_order_id() {
+        let schemas = output_schema_map();
+        for tool in ["cancel_order", "grid_cancel"] {
+            let schema = schemas.get(tool).expect("schema");
+            let (_, violation) = support::output_contract::structured(
+                schema,
+                json!({"dry_run": false, "status": "cancelled"}),
+                false,
+            );
+            assert!(violation.is_some(), "{tool}: order_id is required");
+        }
     }
 }

@@ -6,7 +6,9 @@ use rmcp::serde::Deserialize;
 use crate::error::Error;
 use crate::tools::support::confirm::{Confirmer, Decision};
 use crate::tools::support::dry_run::Scope;
-use crate::tools::support::http_client::{http_delete_tool, http_get_tool, http_post_tool};
+use crate::tools::support::http_client::{
+    http_delete_value, http_get_tool, http_post_tool, http_post_value,
+};
 use crate::tools::tool_json;
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -140,7 +142,31 @@ pub async fn alert_add(
         return Ok(r);
     }
     let client = mctx.create_http_client();
-    http_post_tool(&client, "/v1/notify/reminders", body).await
+    let resp = http_post_value(&client, "/v1/notify/reminders", body, None, &[], &[], &[]).await?;
+    // Built here rather than passed through, so it always validates against
+    // `output::social::AlertAddResult`; only the new id is taken from the
+    // response, when it carries one.
+    let mut result = serde_json::json!({
+        "dry_run": false,
+        "symbol": p.symbol,
+        "condition": p.condition,
+        "price": p.price,
+        "frequency": p.frequency.as_deref().unwrap_or("once"),
+        "status": "added",
+    });
+    if let Some(id) = created_id(&resp) {
+        result["alert_id"] = id.into();
+    }
+    tool_json(&result)
+}
+
+/// The id of a created alert in the add response, if it names one.
+fn created_id(resp: &serde_json::Value) -> Option<String> {
+    match resp.get("id")? {
+        serde_json::Value::String(s) if !s.is_empty() => Some(s.clone()),
+        serde_json::Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
 }
 
 pub async fn alert_delete(
@@ -162,7 +188,13 @@ pub async fn alert_delete(
     }
     let client = mctx.create_http_client();
     let body = serde_json::json!({ "ids": [id_num] });
-    http_delete_tool(&client, "/v1/notify/reminders", body).await
+    http_delete_value(&client, "/v1/notify/reminders", body).await?;
+    // Validates against `output::social::AlertDeleteResult`.
+    tool_json(&serde_json::json!({
+        "dry_run": false,
+        "alert_id": p.alert_id,
+        "status": "deleted",
+    }))
 }
 
 pub async fn alert_enable(

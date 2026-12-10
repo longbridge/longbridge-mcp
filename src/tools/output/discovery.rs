@@ -975,6 +975,27 @@ pub struct SharelistDetailResponse {
     pub group: Option<serde_json::Value>,
 }
 
+/// Returned by `sharelist_add` / `sharelist_remove` / `sharelist_sort`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SharelistItemsResult {
+    /// The sharelist ID, as passed in.
+    pub id: String,
+    /// The symbols sent, in the order given.
+    pub symbols: Vec<String>,
+    /// What was done: `added`, `removed` or `sorted`. Read the list back with
+    /// `sharelist_detail`.
+    pub status: String,
+}
+
+/// Returned by `sharelist_delete`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SharelistDeleteResult {
+    /// The deleted sharelist's ID, as passed in.
+    pub id: String,
+    /// Always `deleted`.
+    pub status: String,
+}
+
 /// Returned by `sharelist_create`. The created sharelist object; documented
 /// fields are `id`, `name`, and `description`.
 #[derive(Debug, Serialize, JsonSchema)]

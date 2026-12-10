@@ -1541,6 +1541,19 @@ pub struct DcaWriteResponse {
     pub plan_id: Option<String>,
 }
 
+/// Returned by `dca_pause` / `dca_resume` / `dca_stop` once executed. Their
+/// dry run returns `{dry_run: true, confirmation_code, preview}` instead.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DcaStatusResult {
+    /// `false`: the request was sent and accepted.
+    pub dry_run: bool,
+    /// The plan acted on, as passed in.
+    pub plan_id: String,
+    /// The plan's new status, as `dca_list` reports it: `Suspended`
+    /// (dca_pause), `Active` (dca_resume) or `Finished` (dca_stop).
+    pub status: String,
+}
+
 /// Returned by `bank_cards`. Times are RFC3339 with `+08:00` (Hong Kong).
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct BankCardsResponse {

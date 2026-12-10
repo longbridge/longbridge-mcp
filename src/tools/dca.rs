@@ -7,10 +7,13 @@ use rmcp::serde::Deserialize;
 
 use crate::tools::support::confirm::{Confirmer, Decision};
 use crate::tools::support::dry_run::Scope;
-use crate::tools::support::http_client::{http_get_tool, http_get_tool_unix, http_post_tool};
+use crate::tools::support::http_client::{
+    http_get_tool, http_get_tool_unix, http_post_tool, http_post_value,
+};
 use crate::tools::support::tolerant::{
     tolerant_option_bool, tolerant_option_u32, tolerant_vec_string,
 };
+use crate::tools::tool_json;
 
 /// The plan statuses the upstream API takes, as the SDK's `DCAStatus` spells
 /// them. Sent unchanged.
@@ -283,7 +286,14 @@ async fn toggle(
     }
     let client = mctx.create_http_client();
     let body = serde_json::json!({ "plan_id": p.plan_id, "status": status });
-    http_post_tool(&client, "/v1/dailycoins/toggle", body).await
+    http_post_value(&client, "/v1/dailycoins/toggle", body, None, &[], &[], &[]).await?;
+    // Built here rather than passed through, so it always validates against
+    // `output::account::DcaStatusResult`.
+    tool_json(&serde_json::json!({
+        "dry_run": false,
+        "plan_id": p.plan_id,
+        "status": status,
+    }))
 }
 
 /// A plan request body with the tool's own parameter names, for the preview a

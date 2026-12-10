@@ -879,12 +879,19 @@ pub async fn cancel_order(
     {
         return Ok(r);
     }
-    let mut opts = CancelOrderOptions::new(p.order_id);
+    let mut opts = CancelOrderOptions::new(p.order_id.clone());
     if is_attached {
         opts = opts.is_attached();
     }
     ctx.cancel_order(opts).await.map_err(Error::longbridge)?;
-    Ok(tool_result("order cancelled".to_string()))
+    // Same envelope as the dry run (`dry_run` tells them apart); validates
+    // against `output::OrderActionResult`.
+    tool_json(&serde_json::json!({
+        "dry_run": false,
+        "order_id": p.order_id,
+        "status": "cancelled",
+        "is_attached": is_attached,
+    }))
 }
 
 pub async fn today_executions(
@@ -2173,7 +2180,13 @@ pub async fn replace_order(
         return Ok(r);
     }
     ctx.replace_order(opts).await.map_err(Error::longbridge)?;
-    Ok(tool_result("order replaced".to_string()))
+    // Same envelope as the dry run (`dry_run` tells them apart); validates
+    // against `output::OrderActionResult`.
+    tool_json(&serde_json::json!({
+        "dry_run": false,
+        "order_id": p.order_id,
+        "status": "replaced",
+    }))
 }
 
 pub async fn estimate_max_purchase_quantity(

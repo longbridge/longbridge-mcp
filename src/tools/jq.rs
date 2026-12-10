@@ -1365,7 +1365,7 @@ mod tests {
             let instructions = init["result"]["instructions"].as_str().unwrap();
             assert_eq!(instructions.matches("_jq").count(), 1);
             writer.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n").await.unwrap();
-            for (id, jq, expected) in [(2, ". | {kind: type}", json!({"kind":"string"})), (3, "empty", json!([]))] {
+            for (id, jq, expected) in [(2, ". | {kind: type}", json!({"kind":"object"})), (3, "empty", json!([]))] {
                 let call = json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"now","arguments":{"_jq":jq}}});
                 writer.write_all(format!("{call}\n").as_bytes()).await.unwrap();
                 line.clear();
@@ -1375,9 +1375,9 @@ mod tests {
                 let result = &response["result"];
                 assert_eq!(result["isError"], false, "{response}");
                 assert_eq!(serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap(), expected);
-                // The text JSON is the whole result: no outputSchema is listed, so
-                // `call_tool` drops the structured copy (see `finish_result`).
-                assert!(result.get("structuredContent").is_none(), "{response}");
+                // A filtered result carries its structured copy under `jq_result`
+                // (see `support::output_contract::structured`).
+                assert_eq!(result["structuredContent"], json!({"jq_result": expected}), "{response}");
             }
             drop(writer);
             drop(reader);

@@ -207,6 +207,42 @@ pub struct TopicCreateReplyResponse {
     pub created_at: String,
 }
 
+/// Returned by `alert_add` once executed. Its dry run returns
+/// `{dry_run: true, confirmation_code, preview}` instead.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AlertAddResult {
+    /// `false`: the alert was created.
+    pub dry_run: bool,
+    /// ID of the new alert, when the service returns one. Otherwise find it
+    /// in `alert_list`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alert_id: Option<String>,
+    /// Security symbol, as passed in.
+    pub symbol: String,
+    /// Condition, as passed in: price_rise / price_fall / percent_rise /
+    /// percent_fall.
+    pub condition: String,
+    /// Threshold, as passed in: a price, or a percentage for `percent_*`
+    /// (decimal string).
+    pub price: String,
+    /// How often it fires: once / daily / every.
+    pub frequency: String,
+    /// Always `added`.
+    pub status: String,
+}
+
+/// Returned by `alert_delete` once executed. Its dry run returns
+/// `{dry_run: true, confirmation_code, preview}` instead.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AlertDeleteResult {
+    /// `false`: the alert was deleted.
+    pub dry_run: bool,
+    /// The deleted alert's ID, as passed in.
+    pub alert_id: String,
+    /// Always `deleted`.
+    pub status: String,
+}
+
 /// Returned by `alert_list`: the upstream price-alert payload after the
 /// standard transform. Field meanings follow the SDK's `AlertList` model of
 /// the same endpoint; every field is optional.
