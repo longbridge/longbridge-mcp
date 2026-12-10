@@ -14,8 +14,9 @@ use crate::tools::support::parse;
 pub struct RunScriptParam {
     /// Symbol in <CODE>.<MARKET> format, e.g. TSLA.US, 700.HK
     pub symbol: String,
-    /// K-line period: 1m, 5m, 15m, 30m, 1h, day, week, month, year (default: day)
+    /// K-line period. `60m` is one hour.
     #[serde(default = "default_period")]
+    #[schemars(extend("enum" = PERIOD_VALUES, "default" = "day"))]
     pub period: String,
     /// Start date (YYYY-MM-DD) for the K-line range
     pub start: String,
@@ -31,6 +32,12 @@ fn default_period() -> String {
     "day".to_string()
 }
 
+/// The canonical `period` values [`period_to_line_type`] accepts, most used
+/// first. Aliases such as `1h` or `1d` are still accepted but not advertised.
+pub const PERIOD_VALUES: &[&str] = &[
+    "day", "week", "month", "1m", "5m", "15m", "30m", "60m", "year",
+];
+
 /// Map CLI period string to the numeric `line_type` expected by the API.
 fn period_to_line_type(period: &str) -> Result<i32, McpError> {
     match period {
@@ -44,7 +51,7 @@ fn period_to_line_type(period: &str) -> Result<i32, McpError> {
         "month" | "m" | "1mo" => Ok(3000),
         "year" | "y" => Ok(4000),
         _ => Err(McpError::invalid_params(
-            format!("Unknown period '{period}'. Use: 1m 5m 15m 30m 1h day week month year"),
+            format!("Unknown period '{period}'. Use: 1m 5m 15m 30m 60m day week month year"),
             None,
         )),
     }
@@ -103,4 +110,24 @@ pub async fn run_script(
 
     let client = mctx.create_http_client();
     http_post_tool(&client, "/v1/quant/run_script", body).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_advertised_quant_period_maps_to_a_line_type() {
+        for value in PERIOD_VALUES {
+            assert!(
+                period_to_line_type(value).is_ok(),
+                "advertised period {value} must map to a line type"
+            );
+        }
+        assert_eq!(
+            period_to_line_type("1h").ok(),
+            period_to_line_type("60m").ok(),
+            "1h is still accepted as 60m"
+        );
+    }
 }

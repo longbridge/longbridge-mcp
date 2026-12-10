@@ -214,6 +214,25 @@ pub fn parse_adjust_type(forward_adjust: bool) -> AdjustType {
     }
 }
 
+/// The `sort_by` values [`parse_warrant_sort_by`] accepts, most used first.
+pub const WARRANT_SORT_BY_VALUES: &[&str] = &[
+    "Volume",
+    "Turnover",
+    "ChangeRate",
+    "LastDone",
+    "ExpiryDate",
+    "Premium",
+    "ImpliedVolatility",
+    "Delta",
+    "StrikePrice",
+    "ChangeValue",
+    "OutstandingRatio",
+    "OutstandingQuantity",
+    "ItmOtm",
+    "UpperStrikePrice",
+    "LowerStrikePrice",
+];
+
 pub fn parse_warrant_sort_by(s: &str) -> Result<WarrantSortBy, McpError> {
     match s {
         "LastDone" => Ok(WarrantSortBy::LastDone),
@@ -237,6 +256,9 @@ pub fn parse_warrant_sort_by(s: &str) -> Result<WarrantSortBy, McpError> {
         )),
     }
 }
+
+/// The `sort_order` values [`parse_sort_order_type`] accepts.
+pub const SORT_ORDER_VALUES: &[&str] = &["Descending", "Ascending"];
 
 pub fn parse_sort_order_type(s: &str) -> Result<SortOrderType, McpError> {
     match s {
@@ -293,8 +315,51 @@ const CALC_INDEXES: &[(&str, CalcIndex)] = &[
     ("Rho", CalcIndex::Rho),
 ];
 
-/// Parse a calc index name. Case, `_`, `-` and spaces are ignored, so
-/// "pe_ttm_ratio" and "peTtmRatio" both mean `PeTtmRatio`.
+/// The canonical calc index names [`parse_calc_index`] accepts: the default
+/// set first, then the rest. Every name in [`CALC_INDEXES`] appears once.
+pub const CALC_INDEX_VALUES: &[&str] = &[
+    "LastDone",
+    "ChangeValue",
+    "ChangeRate",
+    "Volume",
+    "PeTtmRatio",
+    "PbRatio",
+    "DividendRatioTtm",
+    "TurnoverRate",
+    "TotalMarketValue",
+    "Turnover",
+    "YtdChangeRate",
+    "CapitalFlow",
+    "Amplitude",
+    "VolumeRatio",
+    "FiveDayChangeRate",
+    "TenDayChangeRate",
+    "HalfYearChangeRate",
+    "FiveMinutesChangeRate",
+    "ExpiryDate",
+    "StrikePrice",
+    "UpperStrikePrice",
+    "LowerStrikePrice",
+    "OutstandingQty",
+    "OutstandingRatio",
+    "Premium",
+    "ItmOtm",
+    "ImpliedVolatility",
+    "WarrantDelta",
+    "CallPrice",
+    "ToCallPrice",
+    "EffectiveLeverage",
+    "LeverageRatio",
+    "ConversionRatio",
+    "BalancePoint",
+    "OpenInterest",
+    "Delta",
+    "Gamma",
+    "Theta",
+    "Vega",
+    "Rho",
+];
+
 /// The response field a calc index comes back under: its canonical name in
 /// snake_case (`PeTtmRatio` → `pe_ttm_ratio`).
 pub fn calc_index_field(index: CalcIndex) -> Option<String> {
@@ -309,6 +374,8 @@ pub fn calc_index_field(index: CalcIndex) -> Option<String> {
     Some(field)
 }
 
+/// Parse a calc index name. Case, `_`, `-` and spaces are ignored, so
+/// "pe_ttm_ratio" and "peTtmRatio" both mean `PeTtmRatio`.
 pub fn parse_calc_index(s: &str) -> Result<CalcIndex, McpError> {
     let wanted: String = s
         .chars()
@@ -331,6 +398,9 @@ pub fn parse_calc_index(s: &str) -> Result<CalcIndex, McpError> {
         })
 }
 
+/// The `category` values [`parse_security_list_category`] accepts.
+pub const SECURITY_LIST_CATEGORY_VALUES: &[&str] = &["Overnight"];
+
 pub fn parse_security_list_category(s: &str) -> Result<SecurityListCategory, McpError> {
     match s {
         "Overnight" => Ok(SecurityListCategory::Overnight),
@@ -340,6 +410,9 @@ pub fn parse_security_list_category(s: &str) -> Result<SecurityListCategory, Mcp
         )),
     }
 }
+
+/// The `warrant_type` values [`parse_warrant_type`] accepts.
+pub const WARRANT_TYPE_VALUES: &[&str] = &["Call", "Put", "Bull", "Bear", "Inline"];
 
 pub fn parse_warrant_type(s: &str) -> Result<WarrantType, McpError> {
     match s {
@@ -355,6 +428,10 @@ pub fn parse_warrant_type(s: &str) -> Result<WarrantType, McpError> {
     }
 }
 
+/// The `expiry_date` values [`parse_warrant_expiry_date`] accepts: under 3
+/// months, 3–6 months, 6–12 months, over 12 months.
+pub const WARRANT_EXPIRY_DATE_VALUES: &[&str] = &["LT_3", "Between_3_6", "Between_6_12", "GT_12"];
+
 pub fn parse_warrant_expiry_date(s: &str) -> Result<FilterWarrantExpiryDate, McpError> {
     match s {
         "LT_3" => Ok(FilterWarrantExpiryDate::LT_3),
@@ -368,6 +445,9 @@ pub fn parse_warrant_expiry_date(s: &str) -> Result<FilterWarrantExpiryDate, Mcp
     }
 }
 
+/// The `price_type` values [`parse_warrant_price_type`] accepts.
+pub const WARRANT_PRICE_TYPE_VALUES: &[&str] = &["In", "Out"];
+
 pub fn parse_warrant_price_type(s: &str) -> Result<FilterWarrantInOutBoundsType, McpError> {
     match s {
         "In" => Ok(FilterWarrantInOutBoundsType::In),
@@ -378,6 +458,9 @@ pub fn parse_warrant_price_type(s: &str) -> Result<FilterWarrantInOutBoundsType,
         )),
     }
 }
+
+/// The `status` values [`parse_warrant_status`] accepts.
+pub const WARRANT_STATUS_VALUES: &[&str] = &["Normal", "Suspend", "PrepareList"];
 
 pub fn parse_warrant_status(s: &str) -> Result<WarrantStatus, McpError> {
     match s {
@@ -664,6 +747,73 @@ mod tests {
             assert!(
                 parse_trade_sessions(value).is_ok(),
                 "advertised trade_sessions {value} must parse"
+            );
+        }
+    }
+
+    #[test]
+    fn every_advertised_calc_index_parses() {
+        for value in CALC_INDEX_VALUES {
+            assert!(
+                parse_calc_index(value).is_ok(),
+                "advertised calc index {value} must parse"
+            );
+        }
+        assert_eq!(
+            CALC_INDEX_VALUES.len(),
+            CALC_INDEXES.len(),
+            "every calc index must be advertised exactly once"
+        );
+        for (name, _) in CALC_INDEXES {
+            assert!(
+                CALC_INDEX_VALUES.contains(name),
+                "calc index {name} must be advertised"
+            );
+        }
+    }
+
+    #[test]
+    fn every_advertised_warrant_filter_parses() {
+        for value in WARRANT_SORT_BY_VALUES {
+            assert!(
+                parse_warrant_sort_by(value).is_ok(),
+                "advertised sort_by {value} must parse"
+            );
+        }
+        for value in SORT_ORDER_VALUES {
+            assert!(
+                parse_sort_order_type(value).is_ok(),
+                "advertised sort_order {value} must parse"
+            );
+        }
+        for value in WARRANT_TYPE_VALUES {
+            assert!(
+                parse_warrant_type(value).is_ok(),
+                "advertised warrant_type {value} must parse"
+            );
+        }
+        for value in WARRANT_EXPIRY_DATE_VALUES {
+            assert!(
+                parse_warrant_expiry_date(value).is_ok(),
+                "advertised expiry_date {value} must parse"
+            );
+        }
+        for value in WARRANT_PRICE_TYPE_VALUES {
+            assert!(
+                parse_warrant_price_type(value).is_ok(),
+                "advertised price_type {value} must parse"
+            );
+        }
+        for value in WARRANT_STATUS_VALUES {
+            assert!(
+                parse_warrant_status(value).is_ok(),
+                "advertised status {value} must parse"
+            );
+        }
+        for value in SECURITY_LIST_CATEGORY_VALUES {
+            assert!(
+                parse_security_list_category(value).is_ok(),
+                "advertised category {value} must parse"
             );
         }
     }

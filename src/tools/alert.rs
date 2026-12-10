@@ -13,11 +13,15 @@ use crate::tools::tool_json;
 pub struct AlertAddParam {
     /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
     pub symbol: String,
-    /// Alert condition: "price_rise", "price_fall", "percent_rise", "percent_fall"
+    /// Alert condition: `price_*` compares the last price with `price`;
+    /// `percent_*` compares the day's change (in %) with it.
+    #[schemars(extend("enum" = CONDITION_VALUES))]
     pub condition: String,
     /// Threshold price or percentage value
     pub price: String,
-    /// Alert frequency: "once" (trigger once then disable), "daily" (once per day), "every" (alert every time condition is met)
+    /// How often the alert fires: `once` fires once then disables the alert,
+    /// `daily` at most once per day, `every` each time the condition is met.
+    #[schemars(extend("enum" = FREQUENCY_VALUES, "default" = "once"))]
     pub frequency: Option<String>,
     /// The `confirmation_code` from this request's dry run. WITHOUT IT NOTHING
     /// IS SENT.
@@ -47,6 +51,50 @@ pub struct AlertIdParam {
     pub execute: Option<String>,
 }
 
+/// The `condition` values `indicator_id` maps, most used first.
+pub const CONDITION_VALUES: &[&str] = &["price_rise", "price_fall", "percent_rise", "percent_fall"];
+
+/// The `frequency` values `frequency_code` maps.
+pub const FREQUENCY_VALUES: &[&str] = &["once", "daily", "every"];
+
+/// The upstream indicator id of an alert `condition`. An unknown condition is
+/// rejected: guessing one would create an alert the user did not ask for.
+fn indicator_id(condition: &str) -> Result<i32, McpError> {
+    match condition.trim().to_ascii_lowercase().as_str() {
+        "price_rise" => Ok(1),
+        "price_fall" => Ok(2),
+        "percent_rise" => Ok(3),
+        "percent_fall" => Ok(4),
+        _ => Err(McpError::invalid_params(
+            format!(
+                "invalid condition: {condition:?}, expected one of: {}",
+                CONDITION_VALUES.join(", ")
+            ),
+            None,
+        )),
+    }
+}
+
+/// The upstream frequency code of an alert `frequency`. Omitted is `once`; an
+/// unknown frequency is rejected.
+fn frequency_code(frequency: Option<&str>) -> Result<i32, McpError> {
+    let Some(frequency) = frequency else {
+        return Ok(3);
+    };
+    match frequency.trim().to_ascii_lowercase().as_str() {
+        "once" => Ok(3),
+        "daily" => Ok(1),
+        "every" => Ok(2),
+        _ => Err(McpError::invalid_params(
+            format!(
+                "invalid frequency: {frequency:?}, expected one of: {}",
+                FREQUENCY_VALUES.join(", ")
+            ),
+            None,
+        )),
+    }
+}
+
 pub async fn alert_list(mctx: &crate::tools::McpContext) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
     http_get_tool(&client, "/v1/notify/reminders", &[]).await
@@ -57,17 +105,8 @@ pub async fn alert_add(
     confirm: &Confirmer,
     p: AlertAddParam,
 ) -> Result<CallToolResult, McpError> {
-    let indicator_id: i32 = match p.condition.as_str() {
-        "percent_fall" => 4,
-        "percent_rise" => 3,
-        "price_fall" => 2,
-        _ => 1,
-    };
-    let freq: i32 = match p.frequency.as_deref() {
-        Some("daily") => 1,
-        Some("every") => 2,
-        _ => 3,
-    };
+    let indicator_id = indicator_id(&p.condition)?;
+    let freq = frequency_code(p.frequency.as_deref())?;
     let setting_key = if indicator_id == 3 || indicator_id == 4 {
         "chg"
     } else {
@@ -219,4 +258,45 @@ async fn alert_set_enabled(
         format!("alert id {alert_id} not found"),
         None,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_advertised_condition_and_frequency_maps_to_its_own_code() {
+        let ids: Vec<i32> = CONDITION_VALUES
+            .iter()
+            .map(|c| indicator_id(c).expect("advertised condition maps"))
+            .collect();
+        assert_eq!(ids, [1, 2, 3, 4], "each condition must map to its own id");
+        let codes: Vec<i32> = FREQUENCY_VALUES
+            .iter()
+            .map(|f| frequency_code(Some(f)).expect("advertised frequency maps"))
+            .collect();
+        assert_eq!(codes, [3, 1, 2], "each frequency must map to its own code");
+        assert_eq!(
+            frequency_code(None).expect("omitted frequency maps"),
+            3,
+            "an omitted frequency must be `once`, the advertised default"
+        );
+    }
+
+    #[test]
+    fn unknown_condition_or_frequency_is_rejected_not_guessed() {
+        assert!(
+            indicator_id("rsi_cross").is_err(),
+            "an unknown condition must not become a price alert"
+        );
+        assert!(
+            frequency_code(Some("hourly")).is_err(),
+            "an unknown frequency must not become `once`"
+        );
+        assert_eq!(
+            indicator_id(" Price_Fall ").expect("case and spaces are tolerated"),
+            2,
+            "condition matching stays lenient about case"
+        );
+    }
 }

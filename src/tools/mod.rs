@@ -5982,7 +5982,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::grid::GridSubmitResponse>(),
-        description = "Submit a grid trading order. DRY RUN unless execute is the confirmation_code from its own dry run: call once without execute, show the preview, then re-call quoting the code only after the user confirms. A live grid keeps trading on its own. Requires symbol, settlement_currency, and the grid rule: base/upper/lower price, trigger_price_type (1=spread, 2=percent) with the matching spread/percent up/down, trigger_quantity, upper/lower_limit_quantity, time_in_force (0=Day, 1=GTC, 6=GTD), grid_order_type_up/down (GMO/GLO/GTG), and boundary events (1=ignore, 2=close-at-last). Prices/quantities are decimal strings. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        description = "Submit a grid trading order. DRY RUN unless execute is the confirmation_code from its own dry run: call once without execute, show the preview, then re-call quoting the code only after the user confirms. A live grid keeps trading on its own. Requires symbol, settlement_currency, and the grid rule: base/upper/lower price, trigger_price_type (spread or percent) with the matching spread/percent up/down, trigger_quantity, upper/lower_limit_quantity, time_in_force, grid_order_type_up/down, and the boundary events (ignore or close_at_last). Prices/quantities are decimal strings. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn grid_submit(
         &self,
@@ -6305,7 +6305,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Run a quant indicator script against historical K-line data on the server. Executes the script server-side and returns the computed indicator/plot values as JSON. Periods: 1m, 5m, 15m, 30m, 1h, day, week, month, year (default: day). The optional input parameter accepts a JSON array matching the order of input.*() calls in the script, e.g. \"[14,2.0]\"."
+        description = "Run a quant indicator script against historical K-line data on the server. Executes the script server-side and returns the computed indicator/plot values as JSON. The optional input parameter accepts a JSON array matching the order of input.*() calls in the script, e.g. \"[14,2.0]\"."
     )]
     async fn quant_run(
         &self,
@@ -6672,7 +6672,7 @@ impl Longbridge {
     async fn stock_transfers_in(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(p): Parameters<atm::StockTransferParam>,
+        Parameters(p): Parameters<atm::StockTransferInParam>,
     ) -> Result<CallToolResult, McpError> {
         let mctx = extract_context(&ctx)?;
         measured_tool_call("stock_transfers_in", format!("{p:?}"), || {
@@ -6695,7 +6695,7 @@ impl Longbridge {
     async fn stock_transfers_out(
         &self,
         ctx: RequestContext<RoleServer>,
-        Parameters(p): Parameters<atm::StockTransferParam>,
+        Parameters(p): Parameters<atm::StockTransferOutParam>,
     ) -> Result<CallToolResult, McpError> {
         let mctx = extract_context(&ctx)?;
         measured_tool_call("stock_transfers_out", format!("{p:?}"), || {
@@ -7004,7 +7004,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Industry ranking list by market (US/HK/CN/SG) and indicator (0=领涨/1=今日走势/2=人气/3=市值/4=营收/5=营收增长率/6=净利润/7=净利润增长率). sort_type: 0=单级 1=多层. Returns items[]{symbol(IN00258.US), name, chg, lists[]}. Pass a row's symbol directly to industry_peers."
+        description = "Industry ranking list for one market, ranked by an indicator (leading gainers, today's trend, popularity, market cap, revenue, revenue growth, net income or net income growth). sort_type picks one industry level or the whole hierarchy. Returns items[]{symbol(IN00258.US), name, chg, lists[]}. Pass a row's symbol directly to industry_peers."
     )]
     async fn industry_rank(
         &self,
@@ -7172,7 +7172,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::market::TopMoversResponse>(),
-        description = "Get stocks whose price fluctuation exceeds the 20-trading-day standard deviation, with correlated news reasons. markets: comma-separated HK/US/CN/SG (omit=all). sort: 0=time 1=change-magnitude 2=popularity/heat (default). limit: results per page (default 20). next_params: pass next_params from previous response to paginate. Returns events[]{timestamp(RFC3339), alert_reason, alert_type, stock{symbol, name, change(decimal ratio e.g. 0.0445=+4.45%), last_done, labels[], intro}}, updated_at, next_params. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
+        description = "Get stocks whose price fluctuation exceeds the 20-trading-day standard deviation, with correlated news reasons. markets: omit for all markets. sort: popularity (default), change (largest move first) or time (most recent first). limit: results per page (default 20). next_params: pass next_params from previous response to paginate. Returns events[]{timestamp(RFC3339), alert_reason, alert_type, stock{symbol, name, change(decimal ratio e.g. 0.0445=+4.45%), last_done, labels[], intro}}, updated_at, next_params. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
     )]
     async fn top_movers(
         &self,

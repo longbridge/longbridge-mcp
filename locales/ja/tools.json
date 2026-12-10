@@ -650,25 +650,25 @@
     },
     "grid_submit": {
       "title": "グリッド注文の発注",
-      "description": "グリッド取引注文を発注します。symbol、settlement_currency およびグリッドルールの指定が必要です：基準価格／上限価格／下限価格、trigger_price_type（1=値幅、2=パーセンテージ）と対応する値幅／パーセンテージの上下幅、trigger_quantity、上下限数量、time_in_force（0=当日、1=GTC、6=GTD）、grid_order_type_up/down（GMO/GLO/GTG）、境界イベント（1=無視、2=最新価格で決済）。価格／数量は文字列です。【2段階確認必須】今回のドライランで返された confirmation_code を渡さない場合、本ツールは ドライランとなり、リクエスト内容の検証とエコーバックのみを行い、取引所には送信しません。まず execute を付けずに一度呼び出し、返されたプレビューをすべてユーザーに提示してください。ユーザーが明示的に確認した後に限り、再度呼び出してその確認コードを execute に渡すことができます。確認コードは注文そのもの（コード、売買区分、数量、価格）から導出され、まったく同一のこの1件のリクエストにのみ有効です。確認コードを独断で入力することは絶対にしないでください。グリッドは一度有効になると自動的に取引を継続します。クライアントがユーザーに直接確認できる場合は、代わりに確認フォームが表示され、execute は無視されます",
+      "description": "グリッド取引注文を発注します。symbol、settlement_currency およびグリッドルールの指定が必要です：基準価格／上限価格／下限価格、trigger_price_type（spread=値幅、percent=パーセンテージ）と対応する値幅／パーセンテージの上下幅、trigger_quantity、上下限数量、time_in_force（Day/GTC/GTD）、grid_order_type_up/down（GMO/GLO/GTG）、境界イベント（ignore=無視、close_at_last=最新価格で決済）。価格／数量は文字列です。【2段階確認必須】今回のドライランで返された confirmation_code を渡さない場合、本ツールは ドライランとなり、リクエスト内容の検証とエコーバックのみを行い、取引所には送信しません。まず execute を付けずに一度呼び出し、返されたプレビューをすべてユーザーに提示してください。ユーザーが明示的に確認した後に限り、再度呼び出してその確認コードを execute に渡すことができます。確認コードは注文そのもの（コード、売買区分、数量、価格）から導出され、まったく同一のこの1件のリクエストにのみ有効です。確認コードを独断で入力することは絶対にしないでください。グリッドは一度有効になると自動的に取引を継続します。クライアントがユーザーに直接確認できる場合は、代わりに確認フォームが表示され、execute は無視されます",
       "properties": {
         "symbol": "銘柄コード（例：\"700.HK\"）",
         "settlement_currency": "決済通貨（例：\"HKD\"）",
         "submitted_base_price": "基準価格（グリッドのアンカー価格、小数文字列）",
         "upper_limit_price": "上限価格（小数文字列）",
         "lower_limit_price": "下限価格（小数文字列）",
-        "trigger_price_type": "トリガー方式：1=値幅、2=パーセンテージ",
+        "trigger_price_type": "トリガー方式：spread=値幅、percent=パーセンテージ",
         "trigger_spread_up": "上方向トリガー値幅（絶対値、type=1 と併用、小数文字列）",
         "trigger_spread_down": "下方向トリガー値幅（絶対値、type=1 と併用、小数文字列）",
         "trigger_percent_up": "上方向トリガーパーセンテージ（type=2 と併用、小数文字列）",
         "trigger_percent_down": "下方向トリガーパーセンテージ（type=2 と併用、小数文字列）",
         "multiple_trigger": "同一グリッドで複数回のトリガーを許可するか",
-        "time_in_force": "有効期限：0=当日、1=GTC、6=GTD",
+        "time_in_force": "有効期限：Day=当日、GTC=取消まで有効、GTD=expire_time まで",
         "upper_limit_quantity": "上限到達時に処理する数量（小数文字列）",
         "lower_limit_quantity": "下限到達時に処理する数量（小数文字列）",
         "expire_time": "有効期限日時（unix 秒、GTD と併用）",
-        "upper_limit_event": "上限到達時のアクション：1=無視（稼働継続）、2=最新価格で決済",
-        "lower_limit_event": "下限到達時のアクション：1=無視（稼働継続）、2=最新価格で決済",
+        "upper_limit_event": "上限到達時の動作：ignore=無視（継続）、close_at_last=最新価格で決済",
+        "lower_limit_event": "下限到達時の動作：ignore=無視（継続）、close_at_last=最新価格で決済",
         "trigger_sell_depth": "売り側の板の深さ（-5..5、0=grid_order_type_up を使用）",
         "trigger_buy_depth": "買い側の板の深さ（-5..5、0=grid_order_type_down を使用）",
         "trigger_quantity": "1回のトリガーあたりの数量（小数文字列）",
@@ -687,18 +687,18 @@
         "submitted_base_price": "基準価格（グリッドのアンカー価格、小数文字列）",
         "upper_limit_price": "上限価格（小数文字列）",
         "lower_limit_price": "下限価格（小数文字列）",
-        "trigger_price_type": "トリガー方式：1=値幅、2=パーセンテージ",
+        "trigger_price_type": "トリガー方式：spread=値幅、percent=パーセンテージ",
         "trigger_spread_up": "上方向トリガー値幅（絶対値、type=1 と併用、小数文字列）",
         "trigger_spread_down": "下方向トリガー値幅（絶対値、type=1 と併用、小数文字列）",
         "trigger_percent_up": "上方向トリガーパーセンテージ（type=2 と併用、小数文字列）",
         "trigger_percent_down": "下方向トリガーパーセンテージ（type=2 と併用、小数文字列）",
         "multiple_trigger": "同一グリッドで複数回のトリガーを許可するか",
-        "time_in_force": "有効期限：0=当日、1=GTC、6=GTD",
+        "time_in_force": "有効期限：Day=当日、GTC=取消まで有効、GTD=expire_time まで",
         "upper_limit_quantity": "上限到達時に処理する数量（小数文字列）",
         "lower_limit_quantity": "下限到達時に処理する数量（小数文字列）",
         "expire_time": "有効期限日時（unix 秒、GTD と併用）",
-        "upper_limit_event": "上限到達時のアクション：1=無視（稼働継続）、2=最新価格で決済",
-        "lower_limit_event": "下限到達時のアクション：1=無視（稼働継続）、2=最新価格で決済",
+        "upper_limit_event": "上限到達時の動作：ignore=無視（継続）、close_at_last=最新価格で決済",
+        "lower_limit_event": "下限到達時の動作：ignore=無視（継続）、close_at_last=最新価格で決済",
         "trigger_sell_depth": "売り側の板の深さ（-5..5、0=grid_order_type_up を使用）",
         "trigger_buy_depth": "買い側の板の深さ（-5..5、0=grid_order_type_down を使用）",
         "trigger_quantity": "1回のトリガーあたりの数量（小数文字列）",
@@ -1200,7 +1200,7 @@
       "properties": {
         "page": "ページ番号（デフォルト 1）",
         "size": "1 ページあたりの件数（デフォルト 20、最大 20。20 を超える値は 20 として扱います）",
-        "states": "ステータスで絞り込み（カンマ区切り）：ステータスコード（0 処理中、1 入金完了、2 失敗、3 取消、4 無効、5 却下）または status 値 Pending / Finished / Failed（Failed はコード 2–5）",
+        "states": "状態フィルター。配列で指定可：Pending / Finished / Failed（Failed は失敗・取消・無効・却下を含む）、または processing、credited、cancelled、invalidated、rejected。従来の状態コード 0–5 も使用可",
         "currencies": "通貨コードによるフィルター（カンマ区切り）。例：`\"USD,HKD\"`",
         "start": "申請日時の開始（yyyy-mm-dd または RFC3339）",
         "end": "申請日時の終了（yyyy-mm-dd または RFC3339）"
@@ -1346,11 +1346,11 @@
     },
     "industry_rank": {
       "title": "業界ランキング",
-      "description": "市場（US/HK/CN/SG）と指標で業界をランク付けします。indicator：0=上昇率上位 1=本日の値動き 2=人気 3=時価総額 4=売上高 5=売上高成長率 6=純利益 7=純利益成長率。sort_type：0=単一階層 1=多階層。items[]{symbol（例：IN00258.US）, name, chg, lists[]} を返し、行の symbol をそのまま industry_peers に渡せます",
+      "description": "市場（US/HK/CN/SG）と指標で業界をランク付けします。indicator はランキング指標（上昇率上位、本日の値動き、人気、時価総額、売上高、売上高成長率、純利益、純利益成長率）、sort_type は単一階層か多階層かを選びます。items[]{symbol（例：IN00258.US）, name, chg, lists[]} を返し、行の symbol をそのまま industry_peers に渡せます",
       "properties": {
         "market": "市場コード：US、HK、CN、SG",
-        "indicator": "ランキング指標：0=上昇率上位、1=本日の値動き、2=人気、3=時価総額、4=売上高、5=売上高成長率、6=純利益、7=純利益成長率",
-        "sort_type": "並べ替えタイプ：0=単一階層、1=多階層"
+        "indicator": "ランキング指標：leading=上昇率上位、trend=本日の値動き、popularity=人気、market_cap=時価総額、revenue=売上高、revenue_growth=売上高成長率、net_income=純利益、net_income_growth=純利益成長率",
+        "sort_type": "並べ替えタイプ：single_level=単一階層、multi_level=多階層"
       }
     },
     "industry_peers": {
@@ -1429,10 +1429,10 @@
     },
     "top_movers": {
       "title": "注目銘柄の急変動",
-      "description": "価格変動が直近 20 日の標準偏差を超えた急変動銘柄と、関連ニュースによる要因を取得します。markets: カンマ区切りの HK/US/CN/SG（省略 = 全市場）。sort: 0=時間 1=騰落率 2=注目度（デフォルト）。limit: 1 ページあたりの件数（デフォルト 20）。next_params: ページングカーソル。前回返された next_params オブジェクトを渡します。events[]{timestamp(RFC3339), alert_reason, alert_type, stock{symbol, name, change(小数。例：0.0445=+4.45%), last_done, labels[], intro}}, updated_at, next_params を返します。",
+      "description": "価格変動が直近 20 日の標準偏差を超えた急変動銘柄と、関連ニュースによる要因を取得します。markets：省略すると全市場。sort：popularity=注目度（デフォルト）、change=騰落率、time=時間。limit: 1 ページあたりの件数（デフォルト 20）。next_params: ページングカーソル。前回返された next_params オブジェクトを渡します。events[]{timestamp(RFC3339), alert_reason, alert_type, stock{symbol, name, change(小数。例：0.0445=+4.45%), last_done, labels[], intro}}, updated_at, next_params を返します。",
       "properties": {
-        "markets": "市場フィルター。カンマ区切りで HK/US/CN/SG に対応。省略すると全市場を返します",
-        "sort": "並べ替え方法：0=時間順（新しい順）1=騰落率順（変動幅の大きい順）2=注目度順（デフォルト）",
+        "markets": "市場フィルター。US/HK/CN/SG から選択。省略すると全市場を返します",
+        "sort": "並べ替え方法：popularity=注目度順（デフォルト）、change=騰落率順（変動幅の大きい順）、time=時間順（新しい順）",
         "date": "照会日。形式 YYYY-MM-DD、省略時は本日",
         "limit": "1 ページあたりの返却件数。デフォルト 10、最大 100",
         "next_params": "ページングカーソル。前回レスポンスの next_params をそのまま渡すと次のページを取得できます。最初のページでは省略"

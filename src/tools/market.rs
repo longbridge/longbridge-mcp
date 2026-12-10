@@ -13,6 +13,7 @@ use crate::tools::support::http_client::{
     http_get_tool, http_get_tool_dropping, http_get_tool_trimming_zeros, http_get_tool_unix,
     http_get_tool_unix_dropping,
 };
+use crate::tools::support::parse::MARKET_VALUES;
 use crate::tools::support::tolerant::{tolerant_option_csv, tolerant_option_usize};
 use crate::tools::tool_json;
 
@@ -58,7 +59,8 @@ fn top_broker_holdings(value: &mut serde_json::Value, count: usize) {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct AnomalyParam {
-    /// Market code: HK, US, CN, SG
+    /// Market code.
+    #[schemars(extend("enum" = MARKET_VALUES))]
     pub market: String,
     /// Filter to a specific symbol, e.g. "700.HK" or "AAPL.US"
     pub symbol: Option<String>,
@@ -78,7 +80,8 @@ pub struct BrokerHoldingDailyParam {
 pub struct BrokerHoldingParam {
     /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
     pub symbol: String,
-    /// Period: "rct_1" (1 day, default), "rct_5" (5 days), "rct_20" (20 days), "rct_60" (60 days)
+    /// Window: `rct_N` is the last N days.
+    #[schemars(extend("enum" = BROKER_HOLDING_PERIOD_VALUES, "default" = "rct_1"))]
     pub period: Option<String>,
 }
 
@@ -86,10 +89,34 @@ pub struct BrokerHoldingParam {
 pub struct AhPremiumParam {
     /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
     pub symbol: String,
-    /// K-line period: "1m", "5m", "15m", "30m", "60m", "day" (default), "week", "month", "year"
+    /// K-line period. `60m` is one hour.
+    #[schemars(extend("enum" = AH_PREMIUM_PERIOD_VALUES, "default" = "day"))]
     pub period: Option<String>,
     /// Number of K-lines to return (default: 100)
     pub count: Option<u32>,
+}
+
+/// The `period` values `broker_holding` forwards upstream as its `type`.
+pub const BROKER_HOLDING_PERIOD_VALUES: &[&str] = &["rct_1", "rct_5", "rct_20", "rct_60"];
+
+/// The `period` values [`ah_premium_line_type`] maps, most used first.
+pub const AH_PREMIUM_PERIOD_VALUES: &[&str] = &[
+    "day", "week", "month", "1m", "5m", "15m", "30m", "60m", "year",
+];
+
+/// The upstream `line_type` of an `ah_premium` period. Anything else is a day.
+fn ah_premium_line_type(period: &str) -> &'static str {
+    match period {
+        "1m" => "1",
+        "5m" => "5",
+        "15m" => "15",
+        "30m" => "30",
+        "60m" => "60",
+        "week" => "2000",
+        "month" => "3000",
+        "year" => "4000",
+        _ => "1000", // day
+    }
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -199,17 +226,7 @@ pub async fn ah_premium(
     p: AhPremiumParam,
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
-    let line_type = match p.period.as_deref().unwrap_or("day") {
-        "1m" => "1",
-        "5m" => "5",
-        "15m" => "15",
-        "30m" => "30",
-        "60m" => "60",
-        "week" => "2000",
-        "month" => "3000",
-        "year" => "4000",
-        _ => "1000", // day
-    };
+    let line_type = ah_premium_line_type(p.period.as_deref().unwrap_or("day"));
     let count_str = p.count.unwrap_or(100).to_string();
     let result = http_get_tool_unix_dropping(
         &client,
@@ -395,16 +412,47 @@ async fn etf_asset_allocation(
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct IndustryRankParam {
-    /// Market: "US" | "HK" | "SG" | "CN"
+    /// Market code.
+    #[schemars(extend("enum" = MARKET_VALUES))]
     pub market: String,
-    /// Ranking indicator (default: "0"):
-    ///   "0" = 领涨行业, "1" = 今日走势, "2" = 行业人气, "3" = 市值,
-    ///   "4" = 营收, "5" = 营收增长率, "6" = 净利润, "7" = 净利润增长率
+    /// What to rank industries by: `leading` is the top gainers, `trend` today's
+    /// move, `popularity` investor attention.
+    #[schemars(extend("enum" = INDUSTRY_RANK_INDICATOR_VALUES, "default" = "leading"))]
     pub indicator: Option<String>,
     /// Number of results to return (default: returns all)
     pub limit: Option<String>,
-    /// Sort type: "0" = 单级 (default) | "1" = 多层
+    /// `single_level` ranks one level of industries; `multi_level` ranks the
+    /// industry hierarchy.
+    #[schemars(extend("enum" = INDUSTRY_RANK_SORT_TYPE_VALUES, "default" = "single_level"))]
     pub sort_type: Option<String>,
+}
+
+/// The `indicator` names `industry_rank` advertises, in the order of their
+/// upstream codes `0`–`7`.
+pub const INDUSTRY_RANK_INDICATOR_VALUES: &[&str] = &[
+    "leading",
+    "trend",
+    "popularity",
+    "market_cap",
+    "revenue",
+    "revenue_growth",
+    "net_income",
+    "net_income_growth",
+];
+
+/// The `sort_type` names `industry_rank` advertises, in the order of their
+/// upstream codes `0`–`1`.
+pub const INDUSTRY_RANK_SORT_TYPE_VALUES: &[&str] = &["single_level", "multi_level"];
+
+/// The upstream code of a readable name: its position in `names`
+/// (case-insensitive). Anything else, such as the numeric code itself, is
+/// forwarded as given.
+fn upstream_code(names: &[&str], value: &str) -> String {
+    let wanted = value.trim().to_ascii_lowercase();
+    names
+        .iter()
+        .position(|name| *name == wanted)
+        .map_or_else(|| value.trim().to_string(), |code| code.to_string())
 }
 
 pub async fn industry_rank(
@@ -412,8 +460,14 @@ pub async fn industry_rank(
     p: IndustryRankParam,
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
-    let indicator = p.indicator.unwrap_or_else(|| "0".to_string());
-    let sort_type = p.sort_type.unwrap_or_else(|| "0".to_string());
+    let indicator = upstream_code(
+        INDUSTRY_RANK_INDICATOR_VALUES,
+        p.indicator.as_deref().unwrap_or("0"),
+    );
+    let sort_type = upstream_code(
+        INDUSTRY_RANK_SORT_TYPE_VALUES,
+        p.sort_type.as_deref().unwrap_or("0"),
+    );
     let mut params: Vec<(&str, &str)> = vec![
         ("market", p.market.as_str()),
         ("indicator", indicator.as_str()),
@@ -592,15 +646,18 @@ fn next_params_schema(_: &mut rmcp::schemars::SchemaGenerator) -> rmcp::schemars
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct StockEventsParam {
-    /// Market filter: markets to include, as a comma-separated string ("HK,US")
-    /// or an array (["HK", "US"]). Supported values: "HK", "US", "CN", "SG".
-    /// Omit to return all markets.
+    /// Markets to include. Omit to return all markets.
     #[serde(default, deserialize_with = "tolerant_option_csv")]
+    #[schemars(extend(
+        "type" = "array",
+        "items" = {"type": "string", "enum": MARKET_VALUES},
+        "maxItems" = 4,
+        "uniqueItems" = true
+    ))]
     pub markets: Option<String>,
-    /// Sort order (default: "2"):
-    ///   "0" = by time (most recent first)
-    ///   "1" = by price change magnitude (largest move first)
-    ///   "2" = by popularity (most-viewed first)
+    /// Sort order: `popularity` is most viewed first, `change` the largest price
+    /// move first, `time` the most recent first.
+    #[schemars(extend("enum" = TOP_MOVERS_SORT_VALUES, "default" = "popularity"))]
     pub sort: Option<String>,
     /// Date to query in "YYYY-MM-DD" format. Omit for today's movers.
     pub date: Option<String>,
@@ -614,6 +671,23 @@ pub struct StockEventsParam {
     pub next_params: Option<TopMoversNextParams>,
 }
 
+/// The `sort` names `top_movers` advertises.
+pub const TOP_MOVERS_SORT_VALUES: &[&str] = &["popularity", "change", "time"];
+
+/// The upstream sort code of a `top_movers` `sort`: a readable name or the
+/// numeric code itself. Anything else sorts by popularity.
+fn top_movers_sort(sort: Option<&str>) -> u32 {
+    let Some(sort) = sort.map(str::trim) else {
+        return 2;
+    };
+    match sort.to_ascii_lowercase().as_str() {
+        "popularity" => 2,
+        "change" => 1,
+        "time" => 0,
+        other => other.parse().unwrap_or(2),
+    }
+}
+
 pub async fn top_movers(
     mctx: &crate::tools::McpContext,
     p: StockEventsParam,
@@ -621,7 +695,7 @@ pub async fn top_movers(
     let client = mctx.create_http_client();
     // ~2.6KB per event: 20 was ~51KB, past one tool result.
     let limit = p.limit.unwrap_or(10);
-    let sort: u32 = p.sort.as_deref().unwrap_or("2").parse().unwrap_or(2);
+    let sort = top_movers_sort(p.sort.as_deref());
     let markets: Vec<serde_json::Value> = p
         .markets
         .as_deref()
@@ -709,8 +783,8 @@ pub struct RankListParam {
     /// The "ib_" prefix is stripped from rank_categories keys and added back automatically.
     /// A key without a market suffix (e.g. "hot_all") gets one from `market`.
     pub key: String,
-    /// Market override: "US" | "HK" | "CN" | "SG".
-    /// The key's market suffix wins (e.g. "hot_all-hk" → HK); otherwise defaults to "US".
+    /// Market override. The key's market suffix wins (e.g. "hot_all-hk" → HK).
+    #[schemars(extend("enum" = MARKET_VALUES, "default" = "US"))]
     pub market: Option<String>,
     /// Number of results to return (default: 20; capped by the board's own length, typically 50)
     pub size: Option<u32>,
@@ -834,8 +908,90 @@ fn trim_rank_list_rows(value: &mut serde_json::Value) {
 #[cfg(test)]
 mod tests {
     use super::{
-        hoist_intraday_prev_closes, rank_key_and_market, top_broker_holdings, trade_status_label,
+        AH_PREMIUM_PERIOD_VALUES, INDUSTRY_RANK_INDICATOR_VALUES, INDUSTRY_RANK_SORT_TYPE_VALUES,
+        TOP_MOVERS_SORT_VALUES, ah_premium_line_type, hoist_intraday_prev_closes,
+        rank_key_and_market, top_broker_holdings, top_movers_sort, trade_status_label,
+        upstream_code,
     };
+
+    #[test]
+    fn every_advertised_ah_premium_period_maps_to_its_line_type() {
+        let expected = ["1000", "2000", "3000", "1", "5", "15", "30", "60", "4000"];
+        assert_eq!(
+            AH_PREMIUM_PERIOD_VALUES.len(),
+            expected.len(),
+            "one line type per advertised period"
+        );
+        for (period, line_type) in AH_PREMIUM_PERIOD_VALUES.iter().zip(expected) {
+            assert_eq!(
+                ah_premium_line_type(period),
+                line_type,
+                "period {period} must map to line_type {line_type}"
+            );
+        }
+    }
+
+    #[test]
+    fn industry_rank_maps_readable_names_and_keeps_codes() {
+        let indicators: Vec<String> = INDUSTRY_RANK_INDICATOR_VALUES
+            .iter()
+            .map(|name| upstream_code(INDUSTRY_RANK_INDICATOR_VALUES, name))
+            .collect();
+        assert_eq!(
+            indicators,
+            ["0", "1", "2", "3", "4", "5", "6", "7"],
+            "indicator names must map to codes 0-7 in order"
+        );
+        assert_eq!(
+            upstream_code(INDUSTRY_RANK_INDICATOR_VALUES, "Market_Cap"),
+            "3",
+            "names are case-insensitive"
+        );
+        for code in ["0", "3", "7"] {
+            assert_eq!(
+                upstream_code(INDUSTRY_RANK_INDICATOR_VALUES, code),
+                code,
+                "a numeric indicator code is forwarded as given"
+            );
+        }
+        assert_eq!(
+            upstream_code(INDUSTRY_RANK_SORT_TYPE_VALUES, "single_level"),
+            "0",
+            "single_level is sort_type 0"
+        );
+        assert_eq!(
+            upstream_code(INDUSTRY_RANK_SORT_TYPE_VALUES, "multi_level"),
+            "1",
+            "multi_level is sort_type 1"
+        );
+        assert_eq!(
+            upstream_code(INDUSTRY_RANK_SORT_TYPE_VALUES, "1"),
+            "1",
+            "a numeric sort_type code is forwarded as given"
+        );
+    }
+
+    #[test]
+    fn top_movers_sort_maps_readable_names_and_keeps_codes() {
+        let codes: Vec<u32> = TOP_MOVERS_SORT_VALUES
+            .iter()
+            .map(|name| top_movers_sort(Some(name)))
+            .collect();
+        assert_eq!(codes, [2, 1, 0], "sort names must map to their codes");
+        assert_eq!(top_movers_sort(None), 2, "default is popularity");
+        assert_eq!(
+            top_movers_sort(Some("Time")),
+            0,
+            "names are case-insensitive"
+        );
+        for (code, expected) in [("0", 0), ("1", 1), ("2", 2)] {
+            assert_eq!(
+                top_movers_sort(Some(code)),
+                expected,
+                "numeric sort code {code} is still accepted"
+            );
+        }
+    }
 
     #[test]
     fn top_broker_holdings_keeps_the_largest_holders() {

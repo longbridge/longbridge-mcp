@@ -218,7 +218,8 @@ fn shape_coupon(card: &mut Value, with_terms: bool) {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct RewardRecordsParam {
-    /// Reward type filter: "cash", "gift", "coupon" or "task" (default: all)
+    /// Reward type filter. Omit for all types.
+    #[schemars(extend("enum" = KIND_VALUES))]
     pub kind: Option<String>,
     /// Issued on or after this date (yyyy-mm-dd or RFC3339); with start/end the tool pages through the history itself
     pub start: Option<String>,
@@ -232,7 +233,9 @@ pub struct RewardRecordsParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CouponsParam {
-    /// "valid" (not yet expired, default) or "expired"
+    /// Validity filter: `valid` is every card not yet expired (unused, in use
+    /// or used).
+    #[schemars(extend("enum" = COUPON_STATUS_VALUES, "default" = "valid"))]
     pub status: Option<String>,
     /// Card type filter, e.g. "commission", "platform_fee_deduct", "stock", "quote", "cash" (default: all)
     pub card_type: Option<String>,
@@ -315,6 +318,13 @@ fn shape_reward(record: &RewardRecord) -> Option<Value> {
     }
     Some(row)
 }
+
+/// The `kind` values `reward_type_code` maps. `prize` and `card` are
+/// accepted aliases of `gift` and `coupon`.
+pub const KIND_VALUES: &[&str] = &["cash", "coupon", "gift", "task"];
+
+/// The `status` values `expired_requested` maps.
+pub const COUPON_STATUS_VALUES: &[&str] = &["valid", "expired"];
 
 /// Map the `kind` parameter to the reward type filter.
 fn reward_type_code(kind: Option<&str>) -> Result<Option<RewardType>, McpError> {
@@ -868,6 +878,22 @@ mod tests {
             "real coupon id"
         );
         assert!(!is_coupon_id("493082"), "bank card id");
+    }
+
+    #[test]
+    fn every_advertised_kind_and_status_maps() {
+        for kind in KIND_VALUES {
+            assert!(
+                reward_type_code(Some(kind)).is_ok_and(|t| t.is_some()),
+                "advertised kind {kind} must map to a reward type"
+            );
+        }
+        for status in COUPON_STATUS_VALUES {
+            assert!(
+                expired_requested(Some(status)).is_ok(),
+                "advertised status {status} must parse"
+            );
+        }
     }
 
     #[test]

@@ -187,9 +187,13 @@ pub async fn profit_analysis_detail(
 pub struct ProfitAnalysisRealizedParam {
     /// Currency to report in, e.g. "USD" (default: "USD"). US accounts only.
     pub currency: Option<String>,
-    /// Filter by category: "STOCK", "OPTION", "CRYPTO", or omit for all.
+    /// Filter by asset category. Omit (or `ALL`) for all.
+    #[schemars(extend("enum" = CATEGORY_VALUES))]
     pub category: Option<String>,
 }
+
+/// The `category` names `map_realized_pl_category` maps to a backend code.
+pub const CATEGORY_VALUES: &[&str] = &["STOCK", "OPTION", "CRYPTO", "ALL"];
 
 /// Maps a friendly category name to the numeric-string code the backend
 /// actually accepts. The SDK's own doc comment on `GetUSRealizedPLOptions`
@@ -245,6 +249,19 @@ mod tests {
         assert_eq!(map_realized_pl_category("CRYPTO"), "3");
         assert_eq!(map_realized_pl_category("ALL"), "");
         assert_eq!(map_realized_pl_category(""), "");
+    }
+
+    #[test]
+    fn every_advertised_category_maps_to_a_backend_code() {
+        let codes: Vec<String> = CATEGORY_VALUES
+            .iter()
+            .map(|c| map_realized_pl_category(c))
+            .collect();
+        assert_eq!(
+            codes,
+            ["1", "2", "3", ""],
+            "each category must map to its code"
+        );
     }
 
     #[test]

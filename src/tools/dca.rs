@@ -12,9 +12,21 @@ use crate::tools::support::tolerant::{
     tolerant_option_bool, tolerant_option_u32, tolerant_vec_string,
 };
 
+/// The plan statuses the upstream API takes, as the SDK's `DCAStatus` spells
+/// them. Sent unchanged.
+pub const STATUS_VALUES: &[&str] = &["Active", "Suspended", "Finished"];
+
+/// The investment frequencies the upstream API takes, as the SDK's
+/// `DCAFrequency` spells them, most used first. Sent unchanged.
+pub const FREQUENCY_VALUES: &[&str] = &["Monthly", "Weekly", "Daily", "Fortnightly"];
+
+/// The trading days a weekly plan can invest on. Sent unchanged.
+pub const DAY_OF_WEEK_VALUES: &[&str] = &["Mon", "Tue", "Wed", "Thu", "Fri"];
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct DcaListParam {
-    /// Filter by status: Active, Suspended, Finished. Omit to return all.
+    /// Filter by plan status. Omit to return all.
+    #[schemars(extend("enum" = STATUS_VALUES))]
     pub status: Option<String>,
     /// Filter by symbol, e.g. "AAPL.US". Omit to return all plans.
     pub symbol: Option<String>,
@@ -32,9 +44,11 @@ pub struct DcaCreateParam {
     pub symbol: String,
     /// Amount to invest per cycle, e.g. "100"
     pub amount: String,
-    /// Investment frequency: Daily, Weekly, Monthly
+    /// Investment frequency. `Fortnightly` is every two weeks.
+    #[schemars(extend("enum" = FREQUENCY_VALUES))]
     pub frequency: String,
-    /// Day of week for Weekly frequency: Mon, Tue, Wed, Thu, Fri
+    /// Day of week for Weekly frequency.
+    #[schemars(extend("enum" = DAY_OF_WEEK_VALUES))]
     pub day_of_week: Option<String>,
     /// Day of month for Monthly frequency (1-28)
     #[serde(default, deserialize_with = "tolerant_option_u32")]
@@ -60,9 +74,11 @@ pub struct DcaUpdateParam {
     pub plan_id: String,
     /// New investment amount per cycle
     pub amount: Option<String>,
-    /// New investment frequency: Daily, Weekly, Monthly
+    /// New investment frequency. `Fortnightly` is every two weeks.
+    #[schemars(extend("enum" = FREQUENCY_VALUES))]
     pub frequency: Option<String>,
-    /// Day of week for Weekly frequency: Mon, Tue, Wed, Thu, Fri
+    /// Day of week for Weekly frequency.
+    #[schemars(extend("enum" = DAY_OF_WEEK_VALUES))]
     pub day_of_week: Option<String>,
     /// Day of month for Monthly frequency (1-28)
     #[serde(default, deserialize_with = "tolerant_option_u32")]
@@ -351,6 +367,22 @@ pub async fn dca_check(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The values are sent unchanged, so each must be a spelling the SDK's
+    /// own wire enums use.
+    #[test]
+    fn every_advertised_frequency_and_status_is_an_sdk_spelling() {
+        use longbridge::dca::{DCAFrequency, DCAStatus};
+
+        for value in FREQUENCY_VALUES {
+            serde_json::from_value::<DCAFrequency>(serde_json::json!(value))
+                .unwrap_or_else(|e| panic!("advertised frequency {value} must parse: {e}"));
+        }
+        for value in STATUS_VALUES {
+            serde_json::from_value::<DCAStatus>(serde_json::json!(value))
+                .unwrap_or_else(|e| panic!("advertised status {value} must parse: {e}"));
+        }
+    }
 
     fn body(amount: &str) -> serde_json::Value {
         serde_json::json!({

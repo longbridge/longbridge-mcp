@@ -25,6 +25,8 @@ use crate::tools::support::account::{
 };
 use crate::tools::support::http_client::{http_get_value, value_result_hong_kong};
 use crate::tools::support::parse;
+use crate::tools::support::parse::MARKET_VALUES;
+use crate::tools::support::tolerant::{tolerant_option_csv, tolerant_option_string};
 
 /// Bank-card fields passed through. This is an allowlist: the upstream card
 /// also carries the holder's name and postal address (`payee_*`), the storage
@@ -252,7 +254,16 @@ pub struct DepositParam {
     pub page: Option<u32>,
     /// Page size (default: 20, max 20; a larger value is treated as 20)
     pub size: Option<u32>,
-    /// Filter by state, comma-separated: state codes (e.g. "0,2": 0 processing, 1 credited, 2 failed, 3 cancelled, 4 invalidated, 5 rejected) or the `status` values Pending / Finished / Failed (Failed covers codes 2–5)
+    /// Filter by state: a `status` value (`Failed` covers failed, cancelled,
+    /// invalidated and rejected) or a single state. The state codes 0-5, also
+    /// as a comma-separated string, are still accepted.
+    #[serde(default, deserialize_with = "tolerant_option_csv")]
+    #[schemars(extend(
+        "type" = "array",
+        "items" = {"type": "string", "enum": DEPOSIT_STATES_VALUES},
+        "maxItems" = 8,
+        "uniqueItems" = true
+    ))]
     pub states: Option<String>,
     /// Filter by currencies (comma-separated, e.g. "USD,HKD")
     pub currencies: Option<String>,
@@ -271,11 +282,15 @@ pub struct EddaStatusParam {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-pub struct StockTransferParam {
-    /// Market filter: "HK", "US", "CN" or "SG" (default: all)
+pub struct StockTransferInParam {
+    /// Market filter. Omit for all markets.
+    #[schemars(extend("enum" = MARKET_VALUES))]
     pub market: Option<String>,
-    /// Status code filter (default: all); codes are listed in the tool description
-    pub state: Option<i32>,
+    /// State filter. Omit for all states. The numeric state codes are still
+    /// accepted.
+    #[serde(default, deserialize_with = "tolerant_option_string")]
+    #[schemars(extend("enum" = TRANSFER_IN_STATE_VALUES))]
+    pub state: Option<String>,
     /// Created on or after this date (yyyy-mm-dd or RFC3339)
     pub start: Option<String>,
     /// Created on or before this date (yyyy-mm-dd or RFC3339)
@@ -284,6 +299,88 @@ pub struct StockTransferParam {
     pub page: Option<u32>,
     /// Page size (default: 20, max 50)
     pub size: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct StockTransferOutParam {
+    /// Market filter. Omit for all markets.
+    #[schemars(extend("enum" = MARKET_VALUES))]
+    pub market: Option<String>,
+    /// State filter. Omit for all states. The numeric state codes are still
+    /// accepted.
+    #[serde(default, deserialize_with = "tolerant_option_string")]
+    #[schemars(extend("enum" = TRANSFER_OUT_STATE_VALUES))]
+    pub state: Option<String>,
+    /// Created on or after this date (yyyy-mm-dd or RFC3339)
+    pub start: Option<String>,
+    /// Created on or before this date (yyyy-mm-dd or RFC3339)
+    pub end: Option<String>,
+    /// Page number (default: 1)
+    pub page: Option<u32>,
+    /// Page size (default: 20, max 50)
+    pub size: Option<u32>,
+}
+
+/// The published `enum` of the deposit `states` filter: the coarse `status`
+/// values, then the state labels `deposit_states` maps. Code 2 (`failed`)
+/// has no name of its own here: `failed` in any case is the `Failed` status.
+pub const DEPOSIT_STATES_VALUES: &[&str] = &[
+    "Pending",
+    "Finished",
+    "Failed",
+    "processing",
+    "credited",
+    "cancelled",
+    "invalidated",
+    "rejected",
+];
+
+/// The published `enum` of `stock_transfers_in.state`: the labels of
+/// `TRANSFER_IN_STATE`, most used first.
+pub const TRANSFER_IN_STATE_VALUES: &[&str] = &[
+    "processing",
+    "completed",
+    "submitted",
+    "partially_completed",
+    "failed",
+    "cancelled",
+];
+
+/// The published `enum` of `stock_transfers_out.state`: the labels of
+/// `TRANSFER_OUT_STATE`, most used first.
+pub const TRANSFER_OUT_STATE_VALUES: &[&str] = &[
+    "processing",
+    "completed",
+    "submitted",
+    "executing",
+    "partially_completed",
+    "failed",
+    "rejected",
+    "cancelled",
+];
+
+/// The upstream code of a transfer `state` filter: one of the labels in
+/// `table` (any case) or, as earlier versions took it, the code itself.
+/// Codes are passed through for the caller to check.
+fn transfer_state_code(state: &str, table: &[(i64, &str)]) -> Result<i32, McpError> {
+    let state = state.trim();
+    if let Ok(code) = state.parse::<i32>() {
+        return Ok(code);
+    }
+    table
+        .iter()
+        .find(|(_, label)| label.eq_ignore_ascii_case(state))
+        .and_then(|(code, _)| i32::try_from(*code).ok())
+        .ok_or_else(|| {
+            let labels: Vec<&str> = table.iter().map(|(_, label)| *label).collect();
+            McpError::invalid_params(
+                format!(
+                    "invalid state `{state}`: expected one of {}",
+                    labels.join(", ")
+                ),
+                None,
+            )
+        })
 }
 
 /// Keep only the last four characters of an account number.
@@ -547,7 +644,7 @@ const TRANSFER_STATE_ALL: i32 = -1;
 
 /// Query parameters of the transfer-in record list.
 fn transfer_params(
-    p: &StockTransferParam,
+    p: &StockTransferInParam,
     channel: String,
 ) -> Result<Vec<(&'static str, String)>, McpError> {
     let mut params = vec![
@@ -558,7 +655,11 @@ fn transfer_params(
     if let Some(market) = &p.market {
         params.push(("market", market.trim().to_uppercase()));
     }
-    params.push(("state", p.state.unwrap_or(TRANSFER_STATE_ALL).to_string()));
+    let state = match p.state.as_deref() {
+        Some(state) => transfer_state_code(state, TRANSFER_IN_STATE)?,
+        None => TRANSFER_STATE_ALL,
+    };
+    params.push(("state", state.to_string()));
     if let Some(start) = &p.start {
         params.push((
             "start",
@@ -609,7 +710,7 @@ fn days_between(from: &str, to: Option<&str>) -> Option<i64> {
 /// application has been (or was) in progress.
 pub async fn stock_transfers_in(
     mctx: &crate::tools::McpContext,
-    p: StockTransferParam,
+    p: StockTransferInParam,
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
     let params = transfer_params(&p, mctx.account_channel())?;
@@ -789,15 +890,20 @@ fn transfer_out_state(code: i32) -> Result<StockTransferOutState, McpError> {
 }
 
 /// The transfer-out request options.
-fn transfer_out_options(p: &StockTransferParam) -> Result<GetStockTransfersOutOptions, McpError> {
+fn transfer_out_options(
+    p: &StockTransferOutParam,
+) -> Result<GetStockTransfersOutOptions, McpError> {
     let mut options = GetStockTransfersOutOptions::new()
         .page(to_i32(p.page.unwrap_or(1).max(1)))
         .size(to_i32(p.size.unwrap_or(20).clamp(1, 50)));
     if let Some(market) = &p.market {
         options = options.market(market.as_str());
     }
-    if let Some(state) = p.state {
-        options = options.state(transfer_out_state(state)?);
+    if let Some(state) = &p.state {
+        options = options.state(transfer_out_state(transfer_state_code(
+            state,
+            TRANSFER_OUT_STATE,
+        )?)?);
     }
     let (start, end) = date_range(p.start.as_deref(), p.end.as_deref())?;
     if let Some(start) = start {
@@ -817,7 +923,7 @@ fn to_i32(value: u32) -> i32 {
 /// List stock transfer-out applications (this account → another broker).
 pub async fn stock_transfers_out(
     mctx: &crate::tools::McpContext,
-    p: StockTransferParam,
+    p: StockTransferOutParam,
 ) -> Result<CallToolResult, McpError> {
     let options = transfer_out_options(&p)?;
     let records = sdk_call(mctx.create_asset_context().stock_transfers_out(options)).await?;
@@ -922,8 +1028,8 @@ fn deposit_states(states: &str) -> Result<Vec<DepositState>, McpError> {
     let invalid = |token: &str| {
         McpError::invalid_params(
             format!(
-                "invalid states value `{token}`: use state codes (0-5) or Pending / Finished / \
-                 Failed"
+                "invalid states value `{token}`: expected one of {} or a state code (0-5)",
+                DEPOSIT_STATES_VALUES.join(", ")
             ),
             None,
         )
@@ -931,8 +1037,11 @@ fn deposit_states(states: &str) -> Result<Vec<DepositState>, McpError> {
     let mut parsed: Vec<DepositState> = Vec::new();
     for token in states.split(',').map(str::trim).filter(|t| !t.is_empty()) {
         let mapped = match token.to_ascii_lowercase().as_str() {
-            "pending" => vec![DepositState::Processing],
-            "finished" => vec![DepositState::Credited],
+            "pending" | "processing" => vec![DepositState::Processing],
+            "finished" | "credited" => vec![DepositState::Credited],
+            "cancelled" => vec![DepositState::Cancelled],
+            "invalidated" => vec![DepositState::Invalidated],
+            "rejected" => vec![DepositState::Rejected],
             "failed" => vec![
                 DepositState::Failed,
                 DepositState::Cancelled,
@@ -1460,6 +1569,51 @@ mod tests {
         );
     }
 
+    /// Every published filter value is one the parsers take, and the
+    /// transfer-state enums are exactly the labelled codes.
+    #[test]
+    fn every_advertised_filter_value_parses() {
+        for value in DEPOSIT_STATES_VALUES {
+            assert!(
+                deposit_states(value).is_ok_and(|states| !states.is_empty()),
+                "advertised deposit state {value} must parse"
+            );
+        }
+        let labels = |table: &[(i64, &'static str)]| {
+            let mut labels: Vec<&str> = table.iter().map(|(_, label)| *label).collect();
+            labels.sort_unstable();
+            labels
+        };
+        let sorted = |values: &[&'static str]| {
+            let mut values = values.to_vec();
+            values.sort_unstable();
+            values
+        };
+        assert_eq!(sorted(TRANSFER_IN_STATE_VALUES), labels(TRANSFER_IN_STATE));
+        assert_eq!(
+            sorted(TRANSFER_OUT_STATE_VALUES),
+            labels(TRANSFER_OUT_STATE)
+        );
+        for (code, label) in TRANSFER_OUT_STATE {
+            let mapped = transfer_state_code(label, TRANSFER_OUT_STATE)
+                .unwrap_or_else(|e| panic!("label {label} must map: {}", e.message));
+            assert_eq!(i64::from(mapped), *code, "label {label} must map to {code}");
+            assert!(
+                transfer_out_state(mapped).is_ok(),
+                "label {label} must be a documented transfer-out state"
+            );
+        }
+        assert_eq!(
+            transfer_state_code("6", TRANSFER_OUT_STATE).ok(),
+            Some(6),
+            "a numeric code is still accepted"
+        );
+        assert!(
+            transfer_state_code("done", TRANSFER_OUT_STATE).is_err(),
+            "an unknown label is rejected"
+        );
+    }
+
     #[test]
     fn transfer_out_state_rejects_undocumented_codes() {
         assert_eq!(
@@ -1526,6 +1680,7 @@ mod cs_prd_tests {
         assert_eq!(codes("Pending"), "0");
         assert_eq!(codes("finished, Failed"), "1,2,3,4,5");
         assert_eq!(codes("2,Failed"), "2,3,4,5", "no duplicates");
+        assert_eq!(codes("credited,rejected"), "1,5", "state labels");
         assert!(deposit_states("Done").is_err());
         assert!(
             deposit_states("9").is_err(),
@@ -1586,10 +1741,10 @@ mod cs_prd_tests {
 
     #[test]
     fn transfer_params_ask_for_every_state_by_default() {
-        let state_of = |state: Option<i32>| {
-            let p = StockTransferParam {
+        let state_of = |state: Option<&str>| {
+            let p = StockTransferInParam {
                 market: None,
-                state,
+                state: state.map(str::to_string),
                 start: None,
                 end: None,
                 page: None,
@@ -1607,10 +1762,17 @@ mod cs_prd_tests {
             "no state filter must send -1, not leave upstream to read 0 (submitted)"
         );
         assert_eq!(
-            state_of(Some(3)).as_deref(),
+            state_of(Some("3")).as_deref(),
             Some("3"),
-            "a filter is sent as is"
+            "a code is sent as is"
         );
+        for (code, label) in TRANSFER_IN_STATE {
+            assert_eq!(
+                state_of(Some(label)),
+                Some(code.to_string()),
+                "label {label} must be sent as its code"
+            );
+        }
     }
 }
 

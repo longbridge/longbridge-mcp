@@ -13,7 +13,11 @@ use crate::tools::support::http_client::{
     http_post_tool_reshape, http_post_value,
 };
 use crate::tools::support::parse;
-use crate::tools::support::parse::{PERIOD_VALUES, TRADE_SESSIONS_VALUES};
+use crate::tools::support::parse::{
+    CALC_INDEX_VALUES, MARKET_VALUES, PERIOD_VALUES, SECURITY_LIST_CATEGORY_VALUES,
+    SORT_ORDER_VALUES, TRADE_SESSIONS_VALUES, WARRANT_EXPIRY_DATE_VALUES,
+    WARRANT_PRICE_TYPE_VALUES, WARRANT_SORT_BY_VALUES, WARRANT_STATUS_VALUES, WARRANT_TYPE_VALUES,
+};
 use crate::tools::support::tolerant::{
     tolerant_bool, tolerant_i64, tolerant_option_string, tolerant_option_usize,
     tolerant_option_vec_i32, tolerant_option_vec_string, tolerant_usize, tolerant_vec_string,
@@ -48,7 +52,8 @@ pub struct SymbolParam {
 pub struct IntradayParam {
     /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
     pub symbol: String,
-    /// Trade sessions to include: "intraday" (default, regular hours only) or "all" (include pre-market and post-market).
+    /// Trade sessions: `intraday` is regular hours only; `all` adds pre-market and post-market.
+    #[schemars(extend("enum" = TRADE_SESSIONS_VALUES, "default" = "intraday"))]
     pub trade_sessions: Option<String>,
 }
 
@@ -147,13 +152,15 @@ pub struct HistoryCandlesticksByDateParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct MarketParam {
-    /// Market code: HK, US, CN, SG
+    /// Market code.
+    #[schemars(extend("enum" = MARKET_VALUES))]
     pub market: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct MarketDateRangeParam {
-    /// Market code: HK, US, CN, SG
+    /// Market code.
+    #[schemars(extend("enum" = MARKET_VALUES))]
     pub market: String,
     /// Start date (yyyy-mm-dd)
     pub start: String,
@@ -178,23 +185,30 @@ pub struct OptionChainByDateParam {
 pub struct WarrantListParam {
     /// Underlying symbol, e.g. "700.HK"
     pub symbol: String,
-    /// Sort field (default Volume): LastDone, ChangeRate, ChangeValue, Volume, Turnover, ExpiryDate, StrikePrice, UpperStrikePrice, LowerStrikePrice, OutstandingQuantity, OutstandingRatio, Premium, ItmOtm, ImpliedVolatility, Delta
+    /// Field to sort by.
+    #[schemars(extend("enum" = WARRANT_SORT_BY_VALUES, "default" = "Volume"))]
     pub sort_by: Option<String>,
-    /// Sort order: Ascending or Descending (default Descending)
+    /// Sort order.
+    #[schemars(extend("enum" = SORT_ORDER_VALUES, "default" = "Descending"))]
     pub sort_order: Option<String>,
-    /// Filter by warrant type (optional): "Call", "Put", "Bull", "Bear", "Inline"
+    /// Filter by warrant type (optional).
+    #[schemars(extend("items" = {"type": "string", "enum": WARRANT_TYPE_VALUES}))]
     #[serde(default, deserialize_with = "tolerant_option_vec_string")]
     pub warrant_type: Option<Vec<String>>,
     /// Filter by issuer ID (optional), use issuer_id from warrant_issuers tool
     #[serde(default, deserialize_with = "tolerant_option_vec_i32")]
     pub issuer: Option<Vec<i32>>,
-    /// Filter by expiry date range (optional): "LT_3" (<3 months), "Between_3_6" (3-6 months), "Between_6_12" (6-12 months), "GT_12" (>12 months)
+    /// Filter by time to expiry (optional): `LT_3` is under 3 months,
+    /// `Between_3_6` 3–6 months, `Between_6_12` 6–12 months, `GT_12` over 12 months.
+    #[schemars(extend("items" = {"type": "string", "enum": WARRANT_EXPIRY_DATE_VALUES}))]
     #[serde(default, deserialize_with = "tolerant_option_vec_string")]
     pub expiry_date: Option<Vec<String>>,
-    /// Filter by in/out of bounds (optional): "In" (in bounds), "Out" (out of bounds). Only for Inline warrants.
+    /// Filter by whether the price is inside or outside the bounds (optional). Only for Inline warrants.
+    #[schemars(extend("items" = {"type": "string", "enum": WARRANT_PRICE_TYPE_VALUES}))]
     #[serde(default, deserialize_with = "tolerant_option_vec_string")]
     pub price_type: Option<Vec<String>>,
-    /// Filter by status (optional): "Suspend" (suspended), "PrepareList" (pending listing), "Normal" (normal trading)
+    /// Filter by trading status (optional): `PrepareList` is pending listing.
+    #[schemars(extend("items" = {"type": "string", "enum": WARRANT_STATUS_VALUES}))]
     #[serde(default, deserialize_with = "tolerant_option_vec_string")]
     pub status: Option<Vec<String>>,
 }
@@ -204,8 +218,12 @@ pub struct CalcIndexesParam {
     /// Security symbols, e.g. ["700.HK", "AAPL.US"]. Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
     #[serde(deserialize_with = "tolerant_vec_string")]
     pub symbols: Vec<String>,
-    /// Calc indexes (optional; defaults to LastDone, ChangeValue, ChangeRate, Volume, PeTtmRatio, PbRatio, DividendRatioTtm, TurnoverRate, TotalMarketValue): LastDone, ChangeValue, ChangeRate, Volume, Turnover, YtdChangeRate, TurnoverRate, TotalMarketValue, CapitalFlow, Amplitude, VolumeRatio, PeTtmRatio, PbRatio, DividendRatioTtm, FiveDayChangeRate, TenDayChangeRate, HalfYearChangeRate, FiveMinutesChangeRate, ExpiryDate, StrikePrice, UpperStrikePrice, LowerStrikePrice, OutstandingQty, OutstandingRatio, Premium, ItmOtm, ImpliedVolatility, WarrantDelta, CallPrice, ToCallPrice, EffectiveLeverage, LeverageRatio, ConversionRatio, BalancePoint, OpenInterest, Delta, Gamma, Theta, Vega, Rho
+    /// Calc indexes to return (optional; omitted or empty returns the default set).
     #[serde(default, deserialize_with = "tolerant_vec_string")]
+    #[schemars(extend(
+        "items" = {"type": "string", "enum": CALC_INDEX_VALUES},
+        "default" = DEFAULT_CALC_INDEXES
+    ))]
     pub indexes: Vec<String>,
 }
 
@@ -238,15 +256,19 @@ pub struct UpdateWatchlistGroupParam {
     /// Securities list (optional)
     #[serde(default, deserialize_with = "tolerant_option_vec_string")]
     pub securities: Option<Vec<String>>,
-    /// Update mode for securities: "add", "remove", or "replace" (default: "replace")
+    /// How `securities` changes the group: `add` and `remove` change only the listed
+    /// securities; `replace` makes the group hold exactly them.
+    #[schemars(extend("enum" = WATCHLIST_UPDATE_MODE_VALUES, "default" = "replace"))]
     pub mode: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SecurityListParam {
-    /// Market code: US, HK, CN, SG
+    /// Market code.
+    #[schemars(extend("enum" = MARKET_VALUES))]
     pub market: String,
-    /// Category filter. Currently only "Overnight" is supported; omitting defaults to Overnight.
+    /// Category filter.
+    #[schemars(extend("enum" = SECURITY_LIST_CATEGORY_VALUES, "default" = "Overnight"))]
     pub category: Option<String>,
     /// Page number, 1-based (default: 1)
     #[serde(default, deserialize_with = "tolerant_option_usize")]
@@ -1430,9 +1452,11 @@ pub struct WatchlistParam {
     /// Only securities in this group: its id or name (case-insensitive), from `groups`.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub group: Option<String>,
-    /// Only securities of this market: US, HK, CN (.SH / .SZ; SH, SZ and A also mean CN) or SG.
+    /// Only securities of this market. `CN` is the .SH and .SZ symbols.
+    #[schemars(extend("enum" = MARKET_VALUES))]
     pub market: Option<String>,
-    /// "full" (default) or "symbol" (only symbol, name and group_ids per security).
+    /// `symbol` returns only symbol, name and group_ids per security.
+    #[schemars(extend("enum" = WATCHLIST_FIELDS_VALUES, "default" = "full"))]
     pub fields: Option<String>,
     /// Securities to skip (default 0). Use `next_offset` from the previous call.
     #[serde(default, deserialize_with = "tolerant_option_usize")]
@@ -1441,6 +1465,9 @@ pub struct WatchlistParam {
     #[serde(default, deserialize_with = "tolerant_option_usize")]
     pub limit: Option<usize>,
 }
+
+/// The `fields` values `watchlist` accepts.
+pub const WATCHLIST_FIELDS_VALUES: &[&str] = &["full", "symbol"];
 
 /// Most securities one `watchlist` call returns. About 150 bytes each, so a
 /// full page stays well under the ~36 KB some clients cut tool results at.
@@ -1977,6 +2004,29 @@ pub async fn delete_watchlist_group(
     tool_json(&serde_json::json!({ "id": id, "deleted": true }))
 }
 
+/// The `mode` values [`parse_watchlist_update_mode`] accepts.
+pub const WATCHLIST_UPDATE_MODE_VALUES: &[&str] = &["add", "remove", "replace"];
+
+/// Parse `update_watchlist_group`'s `mode`, case-insensitively. Omitted or
+/// empty means replace.
+fn parse_watchlist_update_mode(mode: Option<&str>) -> Result<SecuritiesUpdateMode, McpError> {
+    // An unrecognized mode must not fall back to replace: "Add" used to
+    // wipe the group down to the securities meant to be added.
+    match mode.map(|m| m.trim().to_lowercase()).as_deref() {
+        Some("add") => Ok(SecuritiesUpdateMode::Add),
+        Some("remove") => Ok(SecuritiesUpdateMode::Remove),
+        // An empty string is how strict-schema clients fill an unused field.
+        None | Some("" | "replace") => Ok(SecuritiesUpdateMode::Replace),
+        Some(_) => Err(McpError::invalid_params(
+            format!(
+                "invalid mode: '{}', expected one of: add, remove, replace",
+                mode.unwrap_or_default()
+            ),
+            None,
+        )),
+    }
+}
+
 pub async fn update_watchlist_group(
     mctx: &crate::tools::McpContext,
     p: UpdateWatchlistGroupParam,
@@ -1988,29 +2038,7 @@ pub async fn update_watchlist_group(
     }
     if let Some(securities) = p.securities {
         req = req.securities(securities);
-        // An unrecognized mode must not fall back to replace: "Add" used to
-        // wipe the group down to the securities meant to be added.
-        let mode = match p
-            .mode
-            .as_deref()
-            .map(|m| m.trim().to_lowercase())
-            .as_deref()
-        {
-            Some("add") => SecuritiesUpdateMode::Add,
-            Some("remove") => SecuritiesUpdateMode::Remove,
-            // An empty string is how strict-schema clients fill an unused field.
-            None | Some("" | "replace") => SecuritiesUpdateMode::Replace,
-            Some(_) => {
-                return Err(McpError::invalid_params(
-                    format!(
-                        "invalid mode: '{}', expected one of: add, remove, replace",
-                        p.mode.as_deref().unwrap_or_default()
-                    ),
-                    None,
-                ));
-            }
-        };
-        req = req.mode(mode);
+        req = req.mode(parse_watchlist_update_mode(p.mode.as_deref())?);
     }
     let ctx = mctx.get_quote_context().await;
     ctx.update_watchlist_group(req).await.map_err(|e| {
@@ -2633,7 +2661,48 @@ mod tests {
 mod watchlist_tests {
     use serde_json::{Value, json};
 
-    use super::{WATCHLIST_MAX_LIMIT, WatchlistParam, shape_watchlist};
+    use super::{
+        MARKET_VALUES, WATCHLIST_FIELDS_VALUES, WATCHLIST_MAX_LIMIT, WATCHLIST_UPDATE_MODE_VALUES,
+        WatchlistParam, parse_watchlist_update_mode, shape_watchlist,
+    };
+
+    #[test]
+    fn every_advertised_watchlist_value_is_accepted() {
+        for market in MARKET_VALUES {
+            let p = WatchlistParam {
+                market: Some((*market).to_owned()),
+                ..WatchlistParam::default()
+            };
+            assert!(
+                shape_watchlist(groups(), &p).is_ok(),
+                "advertised market {market} must be accepted"
+            );
+        }
+        for fields in WATCHLIST_FIELDS_VALUES {
+            let p = WatchlistParam {
+                fields: Some((*fields).to_owned()),
+                ..WatchlistParam::default()
+            };
+            assert!(
+                shape_watchlist(groups(), &p).is_ok(),
+                "advertised fields {fields} must be accepted"
+            );
+        }
+        for mode in WATCHLIST_UPDATE_MODE_VALUES {
+            assert!(
+                parse_watchlist_update_mode(Some(mode)).is_ok(),
+                "advertised mode {mode} must parse"
+            );
+        }
+        assert!(
+            parse_watchlist_update_mode(Some("Add")).is_ok(),
+            "mode stays case-insensitive"
+        );
+        assert!(
+            parse_watchlist_update_mode(Some("append")).is_err(),
+            "an unknown mode must not fall back to replace"
+        );
+    }
 
     fn sec(symbol: &str) -> Value {
         json!({"symbol": symbol, "name": format!("Name of {symbol}"), "watched_price": "1.23",

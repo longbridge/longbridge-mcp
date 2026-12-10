@@ -64,9 +64,9 @@ pub struct TodayOrdersParam {
     /// carries that leg itself as an order entry. On its own it does nothing,
     /// and it has no effect for US accounts either.
     pub is_attached: Option<bool>,
-    /// US accounts only: filter by side, "Buy" or "Sell". Omit for
-    /// all. Ignored for AP accounts (the region is inferred from the
-    /// account — do not pass it).
+    /// US accounts only: filter by side. Omit for all. Ignored for AP
+    /// accounts (the region is inferred from the account — do not pass it).
+    #[schemars(extend("enum" = SIDE_VALUES))]
     pub us_action: Option<String>,
     /// US accounts only: return just this page (default: every page, up to
     /// 500 orders). Ignored for AP accounts.
@@ -88,10 +88,11 @@ pub struct TodayExecutionsParam {
 pub struct SubmitOrderParam {
     /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
     pub symbol: String,
-    /// Order type (HK supports all; US supports LO/MO/LIT/MIT/TSLPAMT/TSLPPCT only):
+    /// Order type. HK supports every type; US supports LO, MO, LIT, MIT,
+    /// TSLPAMT and TSLPPCT only.
     /// - LO (Limit Order): requires submitted_price
-    /// - ELO (Enhanced Limit Order, HK only): requires submitted_price
     /// - MO (Market Order): no price required
+    /// - ELO (Enhanced Limit Order, HK only): requires submitted_price
     /// - AO (At-auction Order, HK only): executed at auction price, no price required
     /// - ALO (At-auction Limit Order, HK only): requires submitted_price
     /// - ODD (Odd Lots Order, HK only): requires submitted_price, for non-standard lot sizes
@@ -99,14 +100,19 @@ pub struct SubmitOrderParam {
     /// - MIT (Market If Touched): requires trigger_price only; executes at market when trigger_price is touched
     /// - TSLPAMT (Trailing Limit If Touched by Amount): requires trailing_amount and limit_offset; trailing stop by fixed amount
     /// - TSLPPCT (Trailing Limit If Touched by Percent): requires trailing_percent (0-1) and limit_offset; trailing stop by percentage
+    /// - TSMAMT / TSMPCT (Trailing Market If Touched by Amount / Percent): trailing stop that executes at market
     /// - SLO (Special Limit Order, HK only): requires submitted_price; cannot be replaced after submission
+    #[schemars(extend("enum" = ORDER_TYPE_VALUES))]
     pub order_type: String,
-    /// Buy or Sell
+    /// Order side.
+    #[schemars(extend("enum" = SIDE_VALUES))]
     pub side: String,
     /// Order quantity (number of shares)
     #[serde(deserialize_with = "tolerant_string")]
     pub submitted_quantity: String,
-    /// Order validity: "Day" (Day Order, expires end of session), "GTC" (Good Til Canceled), "GTD" (Good Til Date, requires expire_date)
+    /// Order validity: `Day` expires at the end of the session, `GTC` is good
+    /// til canceled, `GTD` good til `expire_date`.
+    #[schemars(extend("enum" = TIME_IN_FORCE_VALUES))]
     pub time_in_force: String,
     /// Limit price. Required for: LO, ELO, ALO, ODD, LIT, SLO
     #[serde(default, deserialize_with = "tolerant_option_string")]
@@ -125,7 +131,10 @@ pub struct SubmitOrderParam {
     pub trailing_percent: Option<String>,
     /// Expiry date (yyyy-mm-dd). Required when time_in_force is GTD
     pub expire_date: Option<String>,
-    /// Outside regular trading hours: "RTH_ONLY" (regular trading hours only), "ANY_TIME" (any time including pre/post market), "OVERNIGHT" (overnight session, US only), "OPTION_PRE_MARKET" (US option pre-market session)
+    /// Sessions the order may trade in: `RTH_ONLY` is regular hours only,
+    /// `ANY_TIME` adds pre/post market, `OVERNIGHT` is the US overnight
+    /// session, `OPTION_PRE_MARKET` the US option pre-market session.
+    #[schemars(extend("enum" = OUTSIDE_RTH_VALUES))]
     pub outside_rth: Option<String>,
     /// Order remark (max 255 characters)
     pub remark: Option<String>,
@@ -135,10 +144,10 @@ pub struct SubmitOrderParam {
     /// dropped connection cannot double-fill. Set it whenever you may retry;
     /// generate a NEW value for a genuinely new order.
     pub client_request_id: Option<String>,
-    /// Attach a take-profit / stop-loss leg to this order: "PROFIT_TAKER"
-    /// (take-profit only), "STOP_LOSS" (stop-loss only) or "BRACKET" (both).
-    /// Omit for a plain order; every other attached_* field is ignored without
-    /// it.
+    /// Attach a take-profit / stop-loss leg to this order: `BRACKET` attaches
+    /// both. Omit for a plain order; every other attached_* field is ignored
+    /// without it.
+    #[schemars(extend("enum" = ATTACHED_ORDER_TYPE_VALUES))]
     pub attached_order_type: Option<String>,
     /// Take-profit trigger price. Required for PROFIT_TAKER and BRACKET.
     #[serde(default, deserialize_with = "tolerant_option_string")]
@@ -152,18 +161,20 @@ pub struct SubmitOrderParam {
     /// Limit price of the stop-loss leg, for an LO attached_activate_order_type.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub attached_stop_loss_submit_price: Option<String>,
-    /// Time-in-force of the attached leg: "Day" / "GTC" / "GTD". Defaults to
-    /// the parent order's setting when omitted.
+    /// Time-in-force of the attached leg. Defaults to the parent order's
+    /// setting when omitted.
+    #[schemars(extend("enum" = TIME_IN_FORCE_VALUES))]
     pub attached_time_in_force: Option<String>,
     /// Expiry of the attached leg as a unix timestamp in seconds (e.g.
     /// "1767139200"). Required when attached_time_in_force is GTD.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub attached_expire_time: Option<String>,
-    /// Order type the attached leg is submitted as once triggered, e.g. "LO"
-    /// (then set the matching attached_*_submit_price) or "MO".
+    /// Order type the attached leg is submitted as once triggered. With `LO`,
+    /// set the matching attached_*_submit_price.
+    #[schemars(extend("enum" = ATTACHED_ACTIVATE_ORDER_TYPE_VALUES))]
     pub attached_activate_order_type: Option<String>,
-    /// Outside-RTH setting of the triggered leg: "RTH_ONLY" / "ANY_TIME" /
-    /// "OVERNIGHT" / "OPTION_PRE_MARKET".
+    /// Outside-RTH setting of the triggered leg, as `outside_rth`.
+    #[schemars(extend("enum" = OUTSIDE_RTH_VALUES))]
     pub attached_outside_rth: Option<String>,
     /// The `confirmation_code` from this order's dry run. WITHOUT IT NOTHING IS
     /// SENT.
@@ -196,14 +207,15 @@ pub struct MultiLegParam {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SubmitMultiLegOrderParam {
     /// Strategy, which fixes how many legs are required and the direction of
-    /// each: CoveredCall / CoveredPut (stock + option) / VerticalCallSpread /
-    /// VerticalPutSpread / Collar / Straddle / Strangle / CalendarCallSpread /
-    /// CalendarPutSpread (the two calendar spreads pair the same strike across
-    /// two expiries)
+    /// each. CoveredCall and CoveredPut pair stock with an option; the two
+    /// calendar spreads pair the same strike across two expiries.
+    #[schemars(extend("enum" = MULTI_LEG_STRATEGY_VALUES))]
     pub strategy: String,
-    /// Buy or Sell — the direction of the strategy as a whole
+    /// The direction of the strategy as a whole.
+    #[schemars(extend("enum" = SIDE_VALUES))]
     pub side: String,
-    /// Order type: LO (Limit, requires submitted_price) or MO (Market)
+    /// Order type: `LO` (limit) requires submitted_price; `MO` is market.
+    #[schemars(extend("enum" = MULTI_LEG_ORDER_TYPE_VALUES))]
     pub order_type: String,
     /// Number of strategy units to trade (each unit is one set of legs in the
     /// ratios given by `legs`)
@@ -256,8 +268,9 @@ pub struct ReplaceOrderParam {
     /// Set to true to cancel every attached take-profit / stop-loss leg of this
     /// order, leaving the order itself in place.
     pub attached_cancel_all: Option<bool>,
-    /// Attached leg to add or update: "PROFIT_TAKER", "STOP_LOSS" or "BRACKET".
-    /// Required unless the only attached change is attached_cancel_all.
+    /// Attached leg to add or update; `BRACKET` is both. Required unless the
+    /// only attached change is attached_cancel_all.
+    #[schemars(extend("enum" = ATTACHED_ORDER_TYPE_VALUES))]
     pub attached_order_type: Option<String>,
     /// ID of the existing take-profit leg to update (from
     /// order_detail's attached_orders[]). Omit to add a new leg.
@@ -279,16 +292,19 @@ pub struct ReplaceOrderParam {
     /// New limit price for the stop-loss leg.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub attached_stop_loss_submit_price: Option<String>,
-    /// New time-in-force for the attached leg: "Day" / "GTC" / "GTD".
+    /// New time-in-force for the attached leg.
+    #[schemars(extend("enum" = TIME_IN_FORCE_VALUES))]
     pub attached_time_in_force: Option<String>,
     /// New expiry for the attached leg as a unix timestamp in seconds.
     /// Required when attached_time_in_force is GTD.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub attached_expire_time: Option<String>,
-    /// New order type for the triggered leg, e.g. "LO" or "MO".
+    /// New order type for the triggered leg.
+    #[schemars(extend("enum" = ATTACHED_ACTIVATE_ORDER_TYPE_VALUES))]
     pub attached_activate_order_type: Option<String>,
-    /// New outside-RTH setting for the triggered leg: "RTH_ONLY" / "ANY_TIME"
-    /// / "OVERNIGHT" / "OPTION_PRE_MARKET".
+    /// New outside-RTH setting for the triggered leg, as submit_order's
+    /// `outside_rth`.
+    #[schemars(extend("enum" = OUTSIDE_RTH_VALUES))]
     pub attached_outside_rth: Option<String>,
     /// ID of the parent order that owns the attached leg, when the leg is
     /// modified on its own rather than through its parent.
@@ -405,11 +421,13 @@ pub struct CashFlowParam {
 pub struct EstimateMaxQtyParam {
     /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
     pub symbol: String,
-    /// Buy or Sell (case-insensitive; default: Buy)
+    /// Order side.
     #[serde(default = "default_order_side")]
+    #[schemars(extend("enum" = SIDE_VALUES, "default" = "Buy"))]
     pub side: String,
-    /// Order type, case-insensitive (default: LO): LO (Limit Order) / ELO (Enhanced Limit Order) / MO (Market Order) / AO (At-auction) / ALO (At-auction Limit Order)
+    /// Order type, as submit_order's `order_type`.
     #[serde(default = "default_order_type")]
+    #[schemars(extend("enum" = ORDER_TYPE_VALUES, "default" = "LO"))]
     pub order_type: String,
     /// Limit price for limit-style orders. Omit for market orders.
     pub price: Option<String>,
@@ -1694,14 +1712,44 @@ fn with_present(mut scope: dry_run::Scope, fields: &[(&str, &Option<String>)]) -
     scope
 }
 
-/// Order types `submit_order` accepts, as the SDK spells them.
-const ORDER_TYPES: &[&str] = &[
-    "LO", "ELO", "MO", "AO", "ALO", "ODD", "LIT", "MIT", "TSLPAMT", "TSLPPCT", "TSMAMT", "TSMPCT",
+/// Order types `submit_order` accepts, as the SDK spells them, most used
+/// first: the published `enum` of every full `order_type`.
+pub const ORDER_TYPE_VALUES: &[&str] = &[
+    "LO", "MO", "ELO", "AO", "ALO", "ODD", "LIT", "MIT", "TSLPAMT", "TSLPPCT", "TSMAMT", "TSMPCT",
     "SLO",
 ];
 
+/// Order sides, as the SDK spells them.
+pub const SIDE_VALUES: &[&str] = &["Buy", "Sell"];
+
+/// Time-in-force values, as the SDK spells them.
+pub const TIME_IN_FORCE_VALUES: &[&str] = &["Day", "GTC", "GTD"];
+
 /// `outside_rth` values, as the SDK spells them.
-const OUTSIDE_RTH: &[&str] = &["RTH_ONLY", "ANY_TIME", "OVERNIGHT", "OPTION_PRE_MARKET"];
+pub const OUTSIDE_RTH_VALUES: &[&str] = &["RTH_ONLY", "ANY_TIME", "OVERNIGHT", "OPTION_PRE_MARKET"];
+
+/// Attached take-profit / stop-loss leg types, as the SDK spells them.
+pub const ATTACHED_ORDER_TYPE_VALUES: &[&str] = &["BRACKET", "STOP_LOSS", "PROFIT_TAKER"];
+
+/// Order types a triggered attached leg is submitted as: a limit or a market
+/// order.
+pub const ATTACHED_ACTIVATE_ORDER_TYPE_VALUES: &[&str] = &["LO", "MO"];
+
+/// Multi-leg option strategies, as the SDK spells them.
+pub const MULTI_LEG_STRATEGY_VALUES: &[&str] = &[
+    "VerticalCallSpread",
+    "VerticalPutSpread",
+    "CoveredCall",
+    "CoveredPut",
+    "Straddle",
+    "Strangle",
+    "Collar",
+    "CalendarCallSpread",
+    "CalendarPutSpread",
+];
+
+/// Order types a multi-leg order can be placed as.
+pub const MULTI_LEG_ORDER_TYPE_VALUES: &[&str] = &["LO", "MO"];
 
 /// The canonical spelling of `value` among `choices`, ignoring case, `_`, `-`
 /// and spaces; an unknown value lists the choices.
@@ -1776,11 +1824,11 @@ pub async fn submit_order(
     // Normalize the enum spellings up front ("buy" → "Buy", "lo" → "LO") so
     // the preview, the confirmation scope and the order all use one form.
     let mut p = p;
-    p.order_type = canonical_choice("order_type", &p.order_type, ORDER_TYPES)?;
-    p.side = canonical_choice("side", &p.side, &["Buy", "Sell"])?;
-    p.time_in_force = canonical_choice("time_in_force", &p.time_in_force, &["Day", "GTC", "GTD"])?;
+    p.order_type = canonical_choice("order_type", &p.order_type, ORDER_TYPE_VALUES)?;
+    p.side = canonical_choice("side", &p.side, SIDE_VALUES)?;
+    p.time_in_force = canonical_choice("time_in_force", &p.time_in_force, TIME_IN_FORCE_VALUES)?;
     if let Some(rth) = p.outside_rth.take() {
-        p.outside_rth = Some(canonical_choice("outside_rth", &rth, OUTSIDE_RTH)?);
+        p.outside_rth = Some(canonical_choice("outside_rth", &rth, OUTSIDE_RTH_VALUES)?);
     }
     let order_type = p
         .order_type
@@ -2527,9 +2575,9 @@ mod tests {
     use time::macros::datetime;
 
     use super::{
-        ExecutionsSource, HistoryExecutionsParam, ORDER_TYPES, ReplaceOrderParam, SubmitOrderParam,
-        UsPages, canonical_choice, collect_us_pages, executions_source, history_range,
-        missing_order_fields, replace_scope, submit_scope,
+        ExecutionsSource, HistoryExecutionsParam, ORDER_TYPE_VALUES, ReplaceOrderParam,
+        SubmitOrderParam, UsPages, canonical_choice, collect_us_pages, executions_source,
+        history_range, missing_order_fields, replace_scope, submit_scope,
     };
 
     use std::collections::HashMap;
@@ -3284,6 +3332,60 @@ mod tests {
         );
     }
 
+    /// Every value an order parameter's `enum` publishes is one the server
+    /// takes: the SDK parses it, and `submit_order`'s normalization keeps it.
+    #[test]
+    fn every_advertised_order_value_parses() {
+        use longbridge::trade::{
+            AttachedOrderType, MultiLegStrategy, OrderSide, OrderType, OutsideRTH, TimeInForceType,
+        };
+
+        use super::{
+            ATTACHED_ACTIVATE_ORDER_TYPE_VALUES, ATTACHED_ORDER_TYPE_VALUES,
+            MULTI_LEG_ORDER_TYPE_VALUES, MULTI_LEG_STRATEGY_VALUES, OUTSIDE_RTH_VALUES,
+            SIDE_VALUES, TIME_IN_FORCE_VALUES,
+        };
+
+        fn parses<T>(field: &str, values: &[&str])
+        where
+            T: std::str::FromStr + std::fmt::Display,
+        {
+            for value in values {
+                let parsed = value
+                    .parse::<T>()
+                    .unwrap_or_else(|_| panic!("advertised {field} {value} must parse"));
+                assert_eq!(
+                    parsed.to_string(),
+                    *value,
+                    "{field} {value} must parse to its own variant"
+                );
+            }
+        }
+
+        for (field, values) in [
+            ("order_type", ORDER_TYPE_VALUES),
+            ("side", SIDE_VALUES),
+            ("time_in_force", TIME_IN_FORCE_VALUES),
+            ("outside_rth", OUTSIDE_RTH_VALUES),
+        ] {
+            for value in values {
+                assert_eq!(
+                    canonical_choice(field, value, values).as_deref().ok(),
+                    Some(*value),
+                    "advertised {field} {value} must normalize to itself"
+                );
+            }
+        }
+        parses::<OrderType>("order_type", ORDER_TYPE_VALUES);
+        parses::<OrderType>("activate order type", ATTACHED_ACTIVATE_ORDER_TYPE_VALUES);
+        parses::<OrderType>("multi-leg order type", MULTI_LEG_ORDER_TYPE_VALUES);
+        parses::<OrderSide>("side", SIDE_VALUES);
+        parses::<TimeInForceType>("time_in_force", TIME_IN_FORCE_VALUES);
+        parses::<OutsideRTH>("outside_rth", OUTSIDE_RTH_VALUES);
+        parses::<AttachedOrderType>("attached_order_type", ATTACHED_ORDER_TYPE_VALUES);
+        parses::<MultiLegStrategy>("strategy", MULTI_LEG_STRATEGY_VALUES);
+    }
+
     #[test]
     fn canonical_choice_ignores_case_and_lists_choices() {
         assert_eq!(
@@ -3292,12 +3394,12 @@ mod tests {
             "case must not matter"
         );
         assert_eq!(
-            canonical_choice("order_type", "lo", ORDER_TYPES).expect("lo is an order type"),
+            canonical_choice("order_type", "lo", ORDER_TYPE_VALUES).expect("lo is an order type"),
             "LO",
             "order types are upper-cased"
         );
         assert_eq!(
-            canonical_choice("outside_rth", "any time", super::OUTSIDE_RTH)
+            canonical_choice("outside_rth", "any time", super::OUTSIDE_RTH_VALUES)
                 .expect("any time is valid"),
             "ANY_TIME",
             "separators must not matter"

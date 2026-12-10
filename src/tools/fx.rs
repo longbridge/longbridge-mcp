@@ -42,14 +42,20 @@ const MAX_SERIES_CURRENCIES: usize = 5;
 const MIN_DATE: Date = date!(1999 - 01 - 04);
 
 /// Currencies the ECB currently publishes reference rates for (Frankfurter's
-/// `/currencies`). Checked locally because the upstream answers an unknown code
+/// `/currencies`), most used first: the published `enum` of `base` and
+/// `currencies`. Checked locally because the upstream answers an unknown code
 /// with a bare `not found`, which gives a caller nothing to correct. Retired
 /// codes (e.g. RUB, HRK) are left out even though old dates carry them.
-const SUPPORTED_CURRENCIES: &[&str] = &[
-    "AUD", "BRL", "CAD", "CHF", "CNY", "CZK", "DKK", "EUR", "GBP", "HKD", "HUF", "IDR", "ILS",
-    "INR", "ISK", "JPY", "KRW", "MXN", "MYR", "NOK", "NZD", "PHP", "PLN", "RON", "SEK", "SGD",
-    "THB", "TRY", "USD", "ZAR",
+pub const CURRENCY_VALUES: &[&str] = &[
+    "USD", "HKD", "CNY", "EUR", "JPY", "GBP", "SGD", "AUD", "CAD", "CHF", "KRW", "INR", "BRL",
+    "CZK", "DKK", "HUF", "IDR", "ILS", "ISK", "MXN", "MYR", "NOK", "NZD", "PHP", "PLN", "RON",
+    "SEK", "THB", "TRY", "ZAR",
 ];
+
+/// The `items` schema of `currencies`: one of [`CURRENCY_VALUES`].
+fn currencies_items_schema() -> serde_json::Value {
+    serde_json::json!({"type": "string", "enum": CURRENCY_VALUES})
+}
 
 /// Cache lifetime for answers that can still change: `latest`, and any date
 /// or series touching the last few days (the ECB may not have published yet).
@@ -184,10 +190,12 @@ impl Drop for Gate {
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct FxRateParam {
-    /// Base currency, ISO 4217 code (default "USD"). Rates are the amount of each quote currency worth 1 base unit.
+    /// Base currency, ISO 4217 code. Rates are the amount of each quote currency worth 1 base unit.
+    #[schemars(extend("enum" = CURRENCY_VALUES, "default" = "USD"))]
     pub base: Option<String>,
-    /// Quote currencies as ISO 4217 codes, e.g. ["HKD", "CNY"] (not security symbols like "700.HK"). Omit for all 30 supported currencies. Required with `start`, at most 5. CNH, TWD and crypto are not covered.
+    /// Quote currencies as ISO 4217 codes, e.g. ["HKD", "CNY"] (not security symbols like "700.HK"). Omit for all supported currencies. Required with `start`, at most 5. CNH, TWD and crypto are not covered.
     #[serde(alias = "symbols")]
+    #[schemars(extend("items" = currencies_items_schema()))]
     pub currencies: Option<Vec<String>>,
     /// Historical date (yyyy-mm-dd, from 1999-01-04). Returns the rate published on that day, or the closest prior business day. Mutually exclusive with `start`/`end`.
     pub date: Option<String>,
@@ -220,7 +228,7 @@ fn currency_code(raw: &str) -> Result<String, McpError> {
             "invalid currency code '{raw}': expected a 3-letter ISO 4217 code such as USD"
         )));
     }
-    if SUPPORTED_CURRENCIES.contains(&code.as_str()) {
+    if CURRENCY_VALUES.contains(&code.as_str()) {
         return Ok(code);
     }
     let hint = if code == "CNH" {
@@ -230,7 +238,7 @@ fn currency_code(raw: &str) -> Result<String, McpError> {
     };
     Err(invalid(format!(
         "{code} is not covered by ECB reference rates.{hint} Supported: {}",
-        SUPPORTED_CURRENCIES.join(", ")
+        CURRENCY_VALUES.join(", ")
     )))
 }
 
@@ -588,7 +596,7 @@ mod tests {
             "{}",
             err.message
         );
-        assert!(err.message.contains("HKD, HUF"), "{}", err.message);
+        assert!(err.message.contains("USD, HKD, CNY"), "{}", err.message);
 
         let err = build_query(FxRateParam {
             base: Some("cnh".into()),
@@ -652,11 +660,17 @@ mod tests {
     }
 
     #[test]
-    fn supported_list_is_sorted_and_unique() {
-        assert!(
-            SUPPORTED_CURRENCIES.windows(2).all(|w| w[0] < w[1]),
-            "SUPPORTED_CURRENCIES must stay sorted and free of duplicates"
-        );
+    fn every_advertised_currency_is_accepted_once() {
+        let mut seen = std::collections::HashSet::new();
+        for value in CURRENCY_VALUES {
+            assert!(seen.insert(value), "currency {value} is listed twice");
+            assert_eq!(
+                currency_code(value).expect("advertised currency must be accepted"),
+                *value,
+                "currency {value} must be accepted as is"
+            );
+        }
+        assert_eq!(CURRENCY_VALUES.len(), 30, "the ECB publishes 30 currencies");
     }
 
     #[test]

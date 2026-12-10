@@ -14,6 +14,11 @@ use crate::tools::support::parse::{parse_rfc3339, parse_rfc3339_end, path_segmen
 use crate::tools::support::tolerant::tolerant_option_i32;
 use crate::tools::tool_json;
 
+/// The `catalyst_type` values: the SDK's known
+/// [`FactType`](longbridge::signal::FactType) labels (its
+/// `Unknown` fallback is not a filter). Forwarded to the upstream unchanged.
+pub const CATALYST_TYPE_VALUES: &[&str] = &["News", "Fundamental", "Technical"];
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SignalsParam {
     /// Filter by security symbol, e.g. "AAPL.US" or "700.HK". If omitted, returns signals for all symbols.
@@ -29,7 +34,8 @@ pub struct SignalsParam {
     pub strategy_name: Option<String>,
     /// Filter by the name of the factor that triggered the signal, e.g. "EARNINGS_RELEASED" or "macd_12_26_9" — not the display label returned in key_catalyst. If omitted, signals with any catalyst name are returned.
     pub catalyst_name: Option<String>,
-    /// Filter by the catalyst type that triggered the signal, e.g. "News", "Fundamental", "Technical". If omitted, signals with any catalyst type are returned.
+    /// Filter by the kind of catalyst that triggered the signal. If omitted, signals with any catalyst type are returned.
+    #[schemars(extend("enum" = CATALYST_TYPE_VALUES))]
     pub catalyst_type: Option<String>,
     /// Filter records created at or after this time. ISO 8601 datetime with timezone, e.g. 2024-01-15T10:30:00Z. If omitted, no lower bound.
     pub start_time: Option<String>,
@@ -180,7 +186,28 @@ pub async fn security_facts(
 
 #[cfg(test)]
 mod tests {
+    use std::str::FromStr;
+
+    use longbridge::signal::FactType;
+
     use super::*;
+
+    #[test]
+    fn every_advertised_catalyst_type_is_a_known_fact_type() {
+        for value in CATALYST_TYPE_VALUES {
+            let parsed = FactType::from_str(value).expect("advertised catalyst type must parse");
+            assert_ne!(
+                parsed,
+                FactType::Unknown,
+                "catalyst type {value} must be a known fact type"
+            );
+            assert_eq!(
+                parsed.to_string(),
+                *value,
+                "catalyst type {value} must be the SDK's own spelling"
+            );
+        }
+    }
 
     #[test]
     fn signals_accepts_symbol_and_the_old_symbol_name() {

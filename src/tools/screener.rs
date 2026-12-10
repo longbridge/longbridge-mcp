@@ -19,16 +19,31 @@ use rmcp::serde::Deserialize;
 use crate::error::Error;
 use crate::tools::support::http_client::http_get_tool;
 use crate::tools::support::parse;
+use crate::tools::support::parse::MARKET_VALUES;
+
+/// The `sort_order` values [`sort_order_code`] accepts, most used first.
+pub const SORT_ORDER_VALUES: &[&str] = &["desc", "asc"];
+
+/// The upstream sort-order code for `sort_order`: `asc` is 0; anything else,
+/// including an omitted value, sorts descending (1).
+fn sort_order_code(sort_order: Option<&str>) -> u32 {
+    match sort_order.unwrap_or("desc") {
+        "asc" => 0,
+        _ => 1,
+    }
+}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ScreenerRecommendStrategiesParam {
-    /// Market filter: "US" | "HK" | "CN" | "SG" (default: "US")
+    /// Market whose strategies to list.
+    #[schemars(extend("enum" = MARKET_VALUES, "default" = "US"))]
     pub market: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ScreenerUserStrategiesParam {
-    /// Market filter: "US" | "HK" | "CN" | "SG" (default: "US")
+    /// Market whose strategies to list.
+    #[schemars(extend("enum" = MARKET_VALUES, "default" = "US"))]
     pub market: Option<String>,
 }
 
@@ -272,9 +287,10 @@ fn normalize_tech_values(v: &serde_json::Value) -> Option<serde_json::Value> {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ScreenerSearchParam {
-    /// Market: "US" | "HK" | "CN" | "SG".
-    /// Mode A: overridden by the market embedded in the strategy; pass any value or omit.
+    /// Market to screen.
+    /// Mode A: overridden by the market embedded in the strategy; omit it.
     /// Mode B: required — determines which market to screen.
+    #[schemars(extend("enum" = MARKET_VALUES))]
     pub market: Option<String>,
 
     /// Mode A — Strategy ID from screener_recommend_strategies strategys[].id.
@@ -310,7 +326,8 @@ pub struct ScreenerSearchParam {
     /// Defaults to the first condition key. Must be one of the condition or extra_returns keys.
     pub sort_by_key: Option<String>,
 
-    /// Sort order: "asc" | "desc" (default: "desc")
+    /// Sort order: `desc` largest first, `asc` smallest first.
+    #[schemars(extend("enum" = SORT_ORDER_VALUES, "default" = "desc"))]
     pub sort_order: Option<String>,
 
     /// Page number, 0-based (default: 0)
@@ -485,10 +502,7 @@ pub async fn screener_search(
             .unwrap_or(0) as u32
     });
 
-    let sort_order: u32 = match p.sort_order.as_deref().unwrap_or("desc") {
-        "asc" => 0,
-        _ => 1,
-    };
+    let sort_order = sort_order_code(p.sort_order.as_deref());
 
     let body = serde_json::json!({
         "market": market,
@@ -704,7 +718,21 @@ fn strip_filter_prefix_from_indicators(
 
 #[cfg(test)]
 mod tests {
-    use super::postprocess_search_results;
+    use super::{SORT_ORDER_VALUES, postprocess_search_results, sort_order_code};
+
+    #[test]
+    fn every_advertised_sort_order_maps_to_its_code() {
+        let codes: Vec<u32> = SORT_ORDER_VALUES
+            .iter()
+            .map(|order| sort_order_code(Some(order)))
+            .collect();
+        assert_eq!(codes, [1, 0], "desc must map to 1 and asc to 0");
+        assert_eq!(
+            sort_order_code(None),
+            1,
+            "an omitted order sorts descending"
+        );
+    }
 
     #[test]
     fn technical_conditions_get_their_period_and_a_checked_category() {

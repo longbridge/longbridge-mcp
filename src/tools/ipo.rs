@@ -26,6 +26,13 @@ fn make_result(json: String) -> CallToolResult {
     }
 }
 
+/// Markets with an IPO channel. Sent unchanged.
+pub const IPO_MARKET_VALUES: &[&str] = &["HK", "US"];
+
+/// The `period` values the upstream IPO profit/loss endpoints take. Sent
+/// unchanged.
+pub const PROFIT_LOSS_PERIOD_VALUES: &[&str] = &["all", "ytd", "1y", "3y"];
+
 fn get_json(r: &CallToolResult) -> &str {
     r.content
         .first()
@@ -46,7 +53,8 @@ pub struct IpoListedParam {
 pub struct IpoDetailParam {
     /// Security symbol, e.g. "6871.HK" or "ARM.US"
     pub symbol: String,
-    /// Market: "HK" or "US" (default: inferred from symbol suffix)
+    /// Market. Omit to infer it from the symbol suffix.
+    #[schemars(extend("enum" = IPO_MARKET_VALUES))]
     pub market: Option<String>,
 }
 
@@ -54,7 +62,8 @@ pub struct IpoDetailParam {
 pub struct IpoOrdersParam {
     /// Filter by symbol, e.g. "6871.HK"
     pub symbol: Option<String>,
-    /// Filter by market: "HK" or "US"
+    /// Filter by market.
+    #[schemars(extend("enum" = IPO_MARKET_VALUES))]
     pub market: Option<String>,
     /// Filter by order status
     pub status: Option<String>,
@@ -72,7 +81,8 @@ pub struct IpoOrderDetailParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct IpoProfitLossParam {
-    /// Period filter: "all", "ytd", "1y", "3y" (default: "all")
+    /// Period filter: `ytd` is the year to date, `1y` / `3y` trailing years.
+    #[schemars(extend("enum" = PROFIT_LOSS_PERIOD_VALUES, "default" = "all"))]
     pub period: Option<String>,
     /// Page number (default: 1)
     pub page: Option<u32>,
@@ -389,6 +399,16 @@ pub async fn ipo_profit_loss(
 #[cfg(test)]
 mod shape_tests {
     use super::*;
+
+    #[test]
+    fn every_advertised_ipo_market_is_a_market() {
+        for market in IPO_MARKET_VALUES {
+            assert!(
+                parse::parse_market(market).is_ok(),
+                "advertised market {market} must parse"
+            );
+        }
+    }
 
     fn denied() -> McpError {
         McpError::internal_error(

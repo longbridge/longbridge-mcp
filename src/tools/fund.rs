@@ -81,9 +81,36 @@ pub struct FundListParam {
     /// Quick-filter ids (from `fund_filters`; numbers or numeric strings).
     #[serde(default, deserialize_with = "tolerant_option_vec_i64")]
     pub quick_ids: Option<Vec<i64>>,
-    /// Earning-rate time intervals to include in each row (e.g. `["1m","1y"]`).
+    /// Earning-rate time intervals to include in each row. `1d`–`10y` are
+    /// trailing windows; `since_inception` is the fund's whole history.
+    #[schemars(extend(
+        "items" = {"type": "string", "enum": TIME_INTERVAL_VALUES},
+        "maxItems" = 12,
+        "uniqueItems" = true
+    ))]
     pub time_interval: Option<Vec<String>>,
 }
+
+/// The earning-rate intervals the upstream fund list fills in, most used
+/// first; any other value comes back with an empty `earning_rate`. Sent
+/// unchanged.
+pub const TIME_INTERVAL_VALUES: &[&str] = &[
+    "1y",
+    "ytd",
+    "1m",
+    "3m",
+    "6m",
+    "3y",
+    "5y",
+    "1w",
+    "1d",
+    "2y",
+    "10y",
+    "since_inception",
+];
+
+/// Fund order actions, as the upstream API spells them. Sent unchanged.
+pub const ACTION_VALUES: &[&str] = &["buy", "sell"];
 
 /// Fund holdings (top-10) options.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -201,7 +228,8 @@ pub struct FundTransactionsParam {
 pub struct FundValidateOrderParam {
     /// Fund counter_id, e.g. `UT/FD/HK0000384492` (from `fund_hot` / `fund_list`).
     pub counter_id: String,
-    /// Order action: `buy` or `sell`.
+    /// Order action.
+    #[schemars(extend("enum" = ACTION_VALUES))]
     pub action: String,
     /// Order currency, e.g. `HKD`, `USD`.
     pub currency: String,
@@ -224,7 +252,8 @@ pub struct FundValidateOrderParam {
 pub struct FundSubmitOrderParam {
     /// Fund counter_id, e.g. `UT/FD/HK0000384492` (from `fund_hot` / `fund_list`).
     pub counter_id: String,
-    /// Order action: `buy` or `sell`.
+    /// Order action.
+    #[schemars(extend("enum" = ACTION_VALUES))]
     pub action: String,
     /// Order currency, e.g. `HKD`, `USD`.
     pub currency: String,

@@ -29,8 +29,14 @@ const MAX_PAGES_PER_DAY: usize = 5;
 /// Attempts per page before a rate-limited request counts as failed.
 const ATTEMPTS: usize = 4;
 
-/// Accepted `category` values, in the order shown to callers on a bad input.
-const CATEGORIES: [&str; 6] = ["report", "dividend", "split", "ipo", "macrodata", "closed"];
+/// The canonical `category` values [`normalize_category`] accepts, most used
+/// first: the published `enum`, also listed to callers on a bad input. Aliases
+/// such as `earnings` or `holidays` are still accepted but not advertised.
+pub const CATEGORY_VALUES: &[&str] = &["report", "macrodata", "dividend", "ipo", "split", "closed"];
+
+/// Markets the calendar filters by. Sent upper-cased as the upstream
+/// `markets[]` filter; wider than the quote markets.
+pub const CALENDAR_MARKET_VALUES: &[&str] = &["US", "HK", "CN", "SG", "JP", "UK", "DE", "AU"];
 
 /// Window length used when the caller supplies `start` but omits `end`.
 const DEFAULT_RANGE_DAYS: i64 = 7;
@@ -40,21 +46,19 @@ const DATE_FORMAT: &[time::format_description::FormatItem<'_>] =
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct FinanceCalendarParam {
-    /// Event category. One of:
-    /// - "report": earnings reports (includes financial statements)
-    /// - "dividend": dividend announcements
-    /// - "split": stock splits and reverse splits (share consolidations)
-    /// - "ipo": upcoming IPO listings
-    /// - "macrodata": macro economic data releases (CPI, NFP, rate decisions, etc.)
-    /// - "closed": market closure days
+    /// Event category: `report` earnings reports (with financial statements),
+    /// `macrodata` macro data releases (CPI, NFP, rate decisions), `dividend`
+    /// dividend announcements, `ipo` upcoming IPO listings, `split` splits and
+    /// reverse splits, `closed` market closure days.
+    #[schemars(extend("enum" = CATEGORY_VALUES))]
     pub category: String,
     /// Start date in YYYY-MM-DD format (inclusive). Defaults to today (UTC).
     pub start: Option<String>,
     /// End date in YYYY-MM-DD format (inclusive). Defaults to 7 days after `start`.
     /// One call covers at most 31 days.
     pub end: Option<String>,
-    /// Optional market filter. One of: HK, US, CN, SG, JP, UK, DE, AU.
-    /// Omit to include all markets.
+    /// Market filter. Omit to include all markets.
+    #[schemars(extend("enum" = CALENDAR_MARKET_VALUES))]
     pub market: Option<String>,
 }
 
@@ -274,13 +278,13 @@ fn normalize_category(raw: &str) -> Result<String, McpError> {
         "holiday" | "holidays" => "closed".to_string(),
         _ => lower,
     };
-    if CATEGORIES.contains(&lower.as_str()) {
+    if CATEGORY_VALUES.contains(&lower.as_str()) {
         Ok(lower)
     } else {
         Err(McpError::invalid_params(
             format!(
                 "invalid category '{raw}', expected one of: {}",
-                CATEGORIES.join(", ")
+                CATEGORY_VALUES.join(", ")
             ),
             None,
         ))
@@ -562,6 +566,24 @@ mod tests {
     fn normalize_category_accepts_known_values_case_insensitively() {
         assert_eq!(normalize_category("report").unwrap(), "report");
         assert_eq!(normalize_category("  MacroData ").unwrap(), "macrodata");
+    }
+
+    #[test]
+    fn every_advertised_category_and_market_is_accepted() {
+        for category in CATEGORY_VALUES {
+            assert_eq!(
+                normalize_category(category).expect("advertised category must be accepted"),
+                *category,
+                "category {category} must normalize to itself"
+            );
+        }
+        for market in CALENDAR_MARKET_VALUES {
+            assert_eq!(
+                market.to_uppercase(),
+                *market,
+                "market {market} must survive the upper-casing sent upstream"
+            );
+        }
     }
 
     #[test]
