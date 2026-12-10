@@ -985,7 +985,7 @@
     },
     "short_positions": {
       "title": "空売りポジション",
-      "description": "香港株または米国株 1 銘柄の空売り残高（未決済の空売りポジション）の履歴を取得します。日次の空売り出来高には short_trades を使います。.HK で終わる銘柄は HKEX の日次データを読み、それ以外の銘柄はすべて米国株として照会します（FINRA、月 2 回）。data[]{timestamp（記録日、取引所の現地時間）, short_shares, rate（小数の比率、0.009 = 0.9%）, close} を返し、米国株の行には avg_daily_vol と days_to_cover、香港株の行には balance（空売り金額、HKD）が加わります。最新の count 件（デフォルト 20、最大 100）を返し、それより古いデータへのページングはありません。",
+      "description": "香港株または米国株 1 銘柄の空売り残高（未決済の空売りポジション）の履歴を取得します。日次の空売り出来高には short_trades を使います。.HK 銘柄は HKEX の日次データ、.US 銘柄は FINRA のデータ（月 2 回）を読みます。その他の市場は拒否されます。data[]{timestamp（記録日、取引所の現地時間）, short_shares, rate（小数の比率、0.009 = 0.9%）, close} を返し、米国株の行には avg_daily_vol と days_to_cover、香港株の行には balance（空売り金額、HKD）が加わります。最新の count 件（デフォルト 20、最大 100）を返し、それより古いデータへのページングはありません。",
       "properties": {
         "symbol": "銘柄コード。例：AAPL.US（米国株）または 700.HK（香港株）。市場は接尾辞から自動判定されます",
         "count": "返すレコード数。1–100、デフォルト 20"

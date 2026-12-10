@@ -241,7 +241,7 @@ pub struct CouponsParam {
     /// or used).
     #[schemars(extend("enum" = COUPON_STATUS_VALUES, "default" = "valid"))]
     pub status: Option<String>,
-    /// Card type filter, e.g. "commission", "platform_fee_deduct", "stock", "quote", "cash" (default: all)
+    /// Card type filter, as `coupons` rows report it in `card_type` (e.g. "commission"); omit for all.
     pub card_type: Option<String>,
     /// Include each card's full terms of use (`description`, `detail`); default false returns a short description only
     pub with_terms: Option<bool>,

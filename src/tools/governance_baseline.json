@@ -1,6 +1,4 @@
 [
-  "enum:account_balance.currency",
-  "enum:coupons.card_type",
   "write_confirmation:create_watchlist_group",
   "write_confirmation:delete_watchlist_group",
   "write_confirmation:sharelist_add",

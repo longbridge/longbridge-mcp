@@ -474,6 +474,25 @@ pub fn parse_warrant_status(s: &str) -> Result<WarrantStatus, McpError> {
     }
 }
 
+/// Whether `symbol` is a Hong Kong (`true`) or US (`false`) symbol, for the
+/// short-selling tools, which only have HK and US data. Any other market is
+/// refused instead of being looked up as a US symbol.
+pub fn hk_or_us_symbol(symbol: &str) -> Result<bool, McpError> {
+    let upper = symbol.trim().to_ascii_uppercase();
+    if upper.ends_with(".HK") {
+        Ok(true)
+    } else if upper.ends_with(".US") {
+        Ok(false)
+    } else {
+        Err(McpError::invalid_params(
+            format!(
+                "invalid symbol: {symbol:?}, short-selling data covers HK and US stocks only (e.g. 700.HK, AAPL.US)"
+            ),
+            None,
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -492,6 +511,16 @@ mod tests {
         ] {
             assert_eq!(super::path_segment("id", ok).ok(), Some(ok), "{ok}");
         }
+    }
+
+    #[test]
+    fn short_selling_symbols_are_hk_or_us() {
+        assert!(super::hk_or_us_symbol("700.hk").expect("hk"), "HK is HK");
+        assert!(!super::hk_or_us_symbol("AAPL.US").expect("us"), "US is US");
+        assert!(
+            super::hk_or_us_symbol("600519.SH").is_err(),
+            "A-shares have no short-selling data"
+        );
     }
 
     /// SDK methods that interpolate their first argument into the request path.

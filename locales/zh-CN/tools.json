@@ -985,7 +985,7 @@
     },
     "short_positions": {
       "title": "做空持仓",
-      "description": "获取一只港股或美股的空头持仓（未平仓空头头寸）历史。要看每日卖空成交量请改用 short_trades。以 .HK 结尾的代码读取港交所每日数据；其他代码一律按美股查询（FINRA，每月两次）。返回 data[]{timestamp（记录日期，交易所当地时间）, short_shares, rate（小数比率，0.009 = 0.9%）, close}；美股行另含 avg_daily_vol 与 days_to_cover，港股行另含 balance（空头市值，港元）。返回最近 count 条记录（默认 20，最多 100），不支持向更早翻页。",
+      "description": "获取一只港股或美股的空头持仓（未平仓空头头寸）历史。要看每日卖空成交量请改用 short_trades。.HK 代码读取港交所每日数据，.US 代码读取 FINRA 数据（每月两次）；其他市场会被拒绝。返回 data[]{timestamp（记录日期，交易所当地时间）, short_shares, rate（小数比率，0.009 = 0.9%）, close}；美股行另含 avg_daily_vol 与 days_to_cover，港股行另含 balance（空头市值，港元）。返回最近 count 条记录（默认 20，最多 100），不支持向更早翻页。",
       "properties": {
         "symbol": "证券代码，如 AAPL.US（美股）或 700.HK（港股），市场由后缀自动判断",
         "count": "返回记录数，1–100，默认 20"

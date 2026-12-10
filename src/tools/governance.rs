@@ -81,6 +81,10 @@ const DYNAMIC_VALUE_PARAMS: &[(&str, &str)] = &[
     ("screener_search", "sort_by_key"),
     // Free-text search.
     ("macrodata_indicators", "keyword"),
+    // Currency codes are whatever currencies the account holds.
+    ("account_balance", "currency"),
+    // Card types are an open set; values come from `coupons` rows.
+    ("coupons", "card_type"),
     // Industry codes from `industry_rank`.
     ("industry_peers", "symbol"),
     // Order ids from `grid_list`.

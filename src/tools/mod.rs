@@ -256,19 +256,13 @@ fn tool_error(name: &str, err: &McpError) -> CallToolResult {
         crate::metrics::record_terminal_degraded(name, openapi_error_code_of(err));
         let envelope = serde_json::json!({
             "error_code": error_code_of(err),
-        "error_reason": error_reason_of(name, err),
+            "error_reason": error_reason_of(name, err),
             "message": message,
             "recoverable": "none",
             "hint": terminal_hint(name, err),
             "note": terminal_note(name, err),
         });
-        let mut result = CallToolResult::success(vec![ContentBlock::text(envelope.to_string())]);
-        if TERMINAL_OBJECT_ROOTED.contains(&name)
-            && let Some(schema) = output_schema_map().get(name)
-        {
-            result.structured_content = Some(minimal_valid_instance(schema));
-        }
-        return result;
+        return CallToolResult::success(vec![ContentBlock::text(envelope.to_string())]);
     }
 
     // A write that got no response may still have been executed upstream
@@ -943,9 +937,8 @@ fn is_terminal_none(err: &McpError) -> bool {
 /// error, which the caller must propagate as `Err` unchanged.
 ///
 /// Kept in sync with `tool_error`'s terminal branch: the `note`/`recoverable`
-/// fields must match that path. The tools that call this are array-rooted
-/// (never in `TERMINAL_OBJECT_ROOTED`); the envelope is matched to the error
-/// branch of their output contract when `structuredContent` is attached.
+/// fields must match that path. The envelope is matched to the error branch
+/// of the tool's output contract when `structuredContent` is attached.
 pub(crate) fn terminal_none_ok(name: &str, err: &McpError) -> Option<CallToolResult> {
     if !is_terminal_for(name, err) {
         return None;
@@ -1034,63 +1027,8 @@ where
     rmcp::handler::server::common::schema_for_output::<T>()
 }
 
-/// A JSON value that satisfies `schema` by filling every `required` property
-/// with a type-appropriate zero (`string`→`""`, `integer`/`number`→`0`,
-/// `boolean`→`false`, `array`→`[]`, `object`→recurse). If a property declares an
-/// `enum`, its first member is used. Used to return a schema-conforming empty
-/// result for the terminal `isError:false` path (see `tool_error`).
-fn minimal_valid_instance(schema: &rmcp::model::JsonObject) -> serde_json::Value {
-    let required: Vec<&str> = schema
-        .get("required")
-        .and_then(serde_json::Value::as_array)
-        .map(|a| a.iter().filter_map(serde_json::Value::as_str).collect())
-        .unwrap_or_default();
-    let props = schema
-        .get("properties")
-        .and_then(serde_json::Value::as_object);
-    let mut obj = serde_json::Map::new();
-    for key in required {
-        let prop = props
-            .and_then(|p| p.get(key))
-            .and_then(serde_json::Value::as_object);
-        obj.insert(key.to_string(), zero_for(prop));
-    }
-    serde_json::Value::Object(obj)
-}
-
-/// Zero value for a single property schema. See [`minimal_valid_instance`].
-fn zero_for(schema: Option<&rmcp::model::JsonObject>) -> serde_json::Value {
-    let Some(s) = schema else {
-        return serde_json::Value::Null;
-    };
-    if let Some(first) = s
-        .get("enum")
-        .and_then(serde_json::Value::as_array)
-        .and_then(|a| a.first())
-    {
-        return first.clone();
-    }
-    let ty = s.get("type").and_then(|t| match t {
-        serde_json::Value::String(s) => Some(s.as_str()),
-        serde_json::Value::Array(a) => a
-            .iter()
-            .filter_map(serde_json::Value::as_str)
-            .find(|s| *s != "null"),
-        _ => None,
-    });
-    match ty {
-        Some("string") => serde_json::Value::String(String::new()),
-        Some("integer") | Some("number") => serde_json::Value::Number(0.into()),
-        Some("boolean") => serde_json::Value::Bool(false),
-        Some("array") => serde_json::Value::Array(Vec::new()),
-        Some("object") => minimal_valid_instance(s),
-        _ => serde_json::Value::Null,
-    }
-}
-
 /// `tool name -> full output schema`, built once from the uncompacted tool list
-/// so nested `properties`/`required` survive. Backs the terminal `isError:false`
-/// path (see `tool_error`).
+/// so nested `properties`/`required` survive. Backs `attach_structured`.
 fn output_schema_map()
 -> &'static std::collections::HashMap<String, std::sync::Arc<rmcp::model::JsonObject>> {
     static MAP: std::sync::OnceLock<
@@ -1107,13 +1045,6 @@ fn output_schema_map()
             .collect()
     })
 }
-
-/// The object-rooted market-data tools whose terminal (301604/301603) result
-/// must carry schema-valid `structuredContent`: they return an object AND
-/// declare an `output_schema`. Array-rooted quote tools are excluded — their
-/// normal success leaves `structuredContent` unset (MCP requires it to be an
-/// object), so their terminal result matches by also leaving it unset.
-const TERMINAL_OBJECT_ROOTED: &[&str] = &["depth", "capital_distribution"];
 
 /// Longbridge MCP tool server (stateless).
 #[derive(Debug, Clone)]
@@ -5876,7 +5807,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get the short interest history (outstanding open short positions) of one HK or US stock. Use short_trades instead for daily short-sale volume. A symbol ending in .HK reads HKEX daily data; any other symbol is queried as US (FINRA, twice a month). Returns data[]{timestamp (record date, exchange local time), short_shares, rate (decimal ratio, 0.009 = 0.9%), close}; US rows add avg_daily_vol and days_to_cover, HK rows add balance (short value in HKD). Returns the latest count records (default 20, at most 100), with no paging to older data."
+        description = "Get the short interest history (outstanding open short positions) of one HK or US stock. Use short_trades instead for daily short-sale volume. .HK symbols read HKEX daily data, .US symbols FINRA (twice a month); other markets are refused. Returns data[]{timestamp (record date, exchange local time), short_shares, rate (decimal ratio, 0.009 = 0.9%), close}; US rows add avg_daily_vol and days_to_cover, HK rows add balance (short value in HKD). Returns the latest count records (default 20, at most 100), with no paging to older data."
     )]
     async fn short_positions(
         &self,
@@ -10425,7 +10356,7 @@ mod tool_error_tests {
     }
 
     #[test]
-    fn terminal_object_rooted_returns_success_with_schema_valid_content() {
+    fn terminal_envelope_is_the_structured_content() {
         let err = McpError::internal_error(
             "WsResponseErrorDetail { code: 301604, msg: \"no quote access\" }".to_string(),
             None,
@@ -10442,22 +10373,13 @@ mod tool_error_tests {
             v["note"].as_str().is_some(),
             "must carry an explanatory note"
         );
-        let sc = result
+        // The envelope itself becomes `structuredContent`, matching the error
+        // branch of the output contract.
+        let sc = super::attach_structured("depth", false, result)
             .structured_content
-            .expect("object-rooted tool must set structuredContent");
-        assert!(sc.is_object());
-        let schema = super::output_schema_map()
-            .get("depth")
-            .expect("depth schema");
-        for req in schema
-            .get("required")
-            .and_then(|r| r.as_array())
-            .into_iter()
-            .flatten()
-        {
-            let key = req.as_str().unwrap();
-            assert!(sc.get(key).is_some(), "missing required field {key}");
-        }
+            .expect("a terminal envelope must carry structuredContent");
+        assert_eq!(sc["error_reason"], "no_quote_access", "{sc}");
+        assert_eq!(sc["recoverable"], "none", "{sc}");
     }
 
     #[test]
@@ -10530,35 +10452,6 @@ mod tool_error_tests {
             super::terminal_none_ok("stock_positions", &reauth).is_none(),
             "non-terminal errors must not be swallowed into an Ok"
         );
-    }
-
-    #[test]
-    fn every_schema_backed_terminal_instance_matches_its_schema() {
-        let err = McpError::internal_error(
-            "WsResponseErrorDetail { code: 301604, msg: \"no quote access\" }".to_string(),
-            None,
-        );
-        for name in super::TERMINAL_OBJECT_ROOTED {
-            let result = tool_error(name, &err);
-            let sc = result
-                .structured_content
-                .unwrap_or_else(|| panic!("{name} must set structuredContent"));
-            let schema = super::output_schema_map()
-                .get(*name)
-                .unwrap_or_else(|| panic!("{name} must have a schema"));
-            for req in schema
-                .get("required")
-                .and_then(|r| r.as_array())
-                .into_iter()
-                .flatten()
-            {
-                let key = req.as_str().unwrap();
-                assert!(
-                    sc.get(key).is_some(),
-                    "{name}: missing required field {key}"
-                );
-            }
-        }
     }
 
     #[test]
@@ -11698,62 +11591,6 @@ mod tool_error_tests {
             hint.contains("quota") || hint.contains("access"),
             "zero-quota hint should name the missing quota/access, got: {hint}"
         );
-    }
-
-    #[test]
-    fn minimal_valid_instance_fills_required_fields_with_typed_zeros() {
-        use serde_json::json;
-        let schema: rmcp::model::JsonObject = serde_json::from_value(json!({
-            "type": "object",
-            "required": ["name", "count", "flag", "items", "nested"],
-            "properties": {
-                "name": {"type": "string"},
-                "count": {"type": "integer"},
-                "flag": {"type": "boolean"},
-                "items": {"type": "array"},
-                "nested": {
-                    "type": "object",
-                    "required": ["inner"],
-                    "properties": {"inner": {"type": "number"}}
-                },
-                "optional_ignored": {"type": "string"}
-            }
-        }))
-        .unwrap();
-        let out = super::minimal_valid_instance(&schema);
-        assert_eq!(
-            out,
-            json!({
-                "name": "", "count": 0, "flag": false, "items": [],
-                "nested": {"inner": 0}
-            })
-        );
-    }
-
-    #[test]
-    fn minimal_valid_instance_prefers_first_enum_value() {
-        use serde_json::json;
-        let schema: rmcp::model::JsonObject = serde_json::from_value(json!({
-            "type": "object",
-            "required": ["status"],
-            "properties": {"status": {"type": "string", "enum": ["open", "closed"]}}
-        }))
-        .unwrap();
-        assert_eq!(
-            super::minimal_valid_instance(&schema),
-            json!({"status": "open"})
-        );
-    }
-
-    #[test]
-    fn output_schema_map_covers_the_schema_backed_terminal_tools() {
-        // Only the object-rooted terminal tools that actually declare an
-        // `output_schema` need schema-valid structured content; those are the
-        // members of `TERMINAL_OBJECT_ROOTED`.
-        let map = super::output_schema_map();
-        for name in super::TERMINAL_OBJECT_ROOTED {
-            assert!(map.contains_key(*name), "schema map missing {name}");
-        }
     }
 }
 

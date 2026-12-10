@@ -51,11 +51,12 @@ pub struct DcaCreateParam {
     /// Investment frequency. `Fortnightly` is every two weeks.
     #[schemars(extend("enum" = FREQUENCY_VALUES))]
     pub frequency: String,
-    /// Day of week for Weekly frequency.
+    /// Day of week for Weekly or Fortnightly plans.
     #[schemars(extend("enum" = DAY_OF_WEEK_VALUES))]
     pub day_of_week: Option<String>,
     /// Day of month for Monthly frequency (1-28)
     #[serde(default, deserialize_with = "tolerant_option_u32")]
+    #[schemars(range(min = 1, max = 28))]
     pub day_of_month: Option<u32>,
     /// Allow margin financing (default false)
     #[serde(default, deserialize_with = "tolerant_option_bool")]
@@ -81,11 +82,12 @@ pub struct DcaUpdateParam {
     /// New investment frequency. `Fortnightly` is every two weeks.
     #[schemars(extend("enum" = FREQUENCY_VALUES))]
     pub frequency: Option<String>,
-    /// Day of week for Weekly frequency.
+    /// Day of week for Weekly or Fortnightly plans.
     #[schemars(extend("enum" = DAY_OF_WEEK_VALUES))]
     pub day_of_week: Option<String>,
     /// Day of month for Monthly frequency (1-28)
     #[serde(default, deserialize_with = "tolerant_option_u32")]
+    #[schemars(range(min = 1, max = 28))]
     pub day_of_month: Option<u32>,
     /// Allow margin financing
     #[serde(default, deserialize_with = "tolerant_option_bool")]
@@ -169,11 +171,41 @@ pub async fn dca_list(
     .await
 }
 
+/// Refuses a day field that the frequency does not use: `day_of_month` goes
+/// with Monthly only, `day_of_week` with Weekly or Fortnightly. A field the
+/// plan ignores would otherwise look accepted.
+fn check_schedule(
+    frequency: Option<&str>,
+    day_of_week: Option<&str>,
+    day_of_month: Option<u32>,
+) -> Result<(), McpError> {
+    let Some(frequency) = frequency else {
+        return Ok(());
+    };
+    let frequency = frequency.trim().to_ascii_lowercase();
+    if day_of_month.is_some() && frequency != "monthly" {
+        return Err(McpError::invalid_params(
+            format!(
+                "day_of_month applies to Monthly plans only, not {frequency}; use day_of_week for Weekly or Fortnightly"
+            ),
+            None,
+        ));
+    }
+    if day_of_week.is_some() && !matches!(frequency.as_str(), "weekly" | "fortnightly") {
+        return Err(McpError::invalid_params(
+            format!("day_of_week applies to Weekly or Fortnightly plans only, not {frequency}"),
+            None,
+        ));
+    }
+    Ok(())
+}
+
 pub async fn dca_create(
     mctx: &crate::tools::McpContext,
     confirm: &Confirmer,
     p: DcaCreateParam,
 ) -> Result<CallToolResult, McpError> {
+    check_schedule(Some(&p.frequency), p.day_of_week.as_deref(), p.day_of_month)?;
     let allow_margin = if p.allow_margin.unwrap_or(false) {
         1
     } else {
@@ -213,6 +245,11 @@ pub async fn dca_update(
     confirm: &Confirmer,
     p: DcaUpdateParam,
 ) -> Result<CallToolResult, McpError> {
+    check_schedule(
+        p.frequency.as_deref(),
+        p.day_of_week.as_deref(),
+        p.day_of_month,
+    )?;
     let mut body = serde_json::json!({ "plan_id": p.plan_id });
 
     if let Some(ref amount) = p.amount {
@@ -383,6 +420,39 @@ mod tests {
 
     /// The values are sent unchanged, so each must be a spelling the SDK's
     /// own wire enums use.
+    #[test]
+    fn day_fields_must_match_the_frequency() {
+        use super::check_schedule;
+        assert!(
+            check_schedule(Some("Monthly"), None, Some(15)).is_ok(),
+            "monthly day"
+        );
+        assert!(
+            check_schedule(Some("Weekly"), Some("Mon"), None).is_ok(),
+            "weekly day"
+        );
+        assert!(
+            check_schedule(Some("Fortnightly"), Some("Fri"), None).is_ok(),
+            "fortnightly day"
+        );
+        assert!(
+            check_schedule(None, Some("Mon"), Some(3)).is_ok(),
+            "update without frequency"
+        );
+        assert!(
+            check_schedule(Some("Weekly"), None, Some(15)).is_err(),
+            "weekly with a month day"
+        );
+        assert!(
+            check_schedule(Some("Monthly"), Some("Mon"), None).is_err(),
+            "monthly with a weekday"
+        );
+        assert!(
+            check_schedule(Some("Daily"), Some("Mon"), None).is_err(),
+            "daily with a weekday"
+        );
+    }
+
     #[test]
     fn every_advertised_frequency_and_status_is_an_sdk_spelling() {
         use longbridge::dca::{DCAFrequency, DCAStatus};

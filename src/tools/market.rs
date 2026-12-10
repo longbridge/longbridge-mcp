@@ -13,7 +13,7 @@ use crate::tools::support::http_client::{
     http_get_tool, http_get_tool_dropping, http_get_tool_trimming_zeros, http_get_tool_unix,
     http_get_tool_unix_dropping,
 };
-use crate::tools::support::parse::MARKET_VALUES;
+use crate::tools::support::parse::{MARKET_VALUES, hk_or_us_symbol};
 use crate::tools::support::tolerant::{tolerant_option_csv, tolerant_option_usize};
 use crate::tools::tool_json;
 
@@ -554,7 +554,7 @@ pub async fn short_trades(
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
     let page_size = p.page_size.unwrap_or_else(|| "20".to_string());
-    let is_hk = p.symbol.to_uppercase().ends_with(".HK");
+    let is_hk = hk_or_us_symbol(&p.symbol)?;
     let path = if is_hk {
         "/v1/quote/short-trades/hk"
     } else {

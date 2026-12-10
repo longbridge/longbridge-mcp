@@ -2152,7 +2152,7 @@ pub async fn short_positions(
         ("page_size", page_size.as_str()),
     ];
     // Route to HK or US endpoint based on symbol suffix
-    let is_hk = p.symbol.to_uppercase().ends_with(".HK");
+    let is_hk = parse::hk_or_us_symbol(&p.symbol)?;
     let path = if is_hk {
         "/v1/quote/short-positions/hk"
     } else {
