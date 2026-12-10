@@ -1599,15 +1599,20 @@ struct Compared {
 ///
 /// Before retrying a failed batch's peers, the primary is checked the same
 /// way if it has not come back yet: when it does not resolve, the error is
-/// returned instead of a request per peer.
-async fn compare_in_batches<F, Fut, E>(
+/// returned instead of a request per peer. A batch that failed because it was
+/// rate-limited (`is_rate_limited`, after `compare_once`'s retries) is not
+/// split, which would only send more requests: its peers are listed as
+/// failed. When nothing came back at all, the first error is returned.
+async fn compare_in_batches<F, Fut, E, R>(
     primary: &str,
     batches: Option<Vec<Vec<String>>>,
     mut fetch: F,
+    is_rate_limited: R,
     pause: std::time::Duration,
 ) -> Result<Compared, E>
 where
     F: FnMut(String, Option<Vec<String>>) -> Fut,
+    R: Fn(&E) -> bool,
     Fut: std::future::Future<Output = Result<Vec<ValuationComparisonItem>, E>>,
     E: std::fmt::Display,
 {
@@ -1647,6 +1652,12 @@ where
             }
             Err(err) => err,
         };
+        if is_rate_limited(&err) {
+            tracing::warn!(error = %err, "valuation_comparison batch rate-limited");
+            out.failed.extend(batch.iter().cloned());
+            first_error.get_or_insert(err);
+            continue;
+        }
         if !has(&out.list, primary) {
             wait(&mut calls).await;
             match fetch(primary.to_owned(), Some(vec![primary.to_owned()])).await {
@@ -1666,13 +1677,24 @@ where
             }
         }
     }
-    Ok(out)
+    match first_error {
+        Some(err) if out.list.is_empty() => Err(err),
+        _ => Ok(out),
+    }
 }
 
 /// The error returned when no request succeeded, telling the caller to check
-/// the symbols: upstream answers an unknown symbol with a bare 500.
+/// the symbols (upstream answers an unknown symbol with a bare 500), unless it
+/// was rate-limited.
 fn nothing_compared(err: longbridge::Error) -> McpError {
     const CHECK: &str = " (no comparison request succeeded: check symbol and comparison_symbols)";
+    // A rate limit already says to wait; the symbols are not the problem.
+    if err
+        .openapi_error_code()
+        .is_some_and(|c| RATE_LIMITED.contains(&c))
+    {
+        return crate::error::Error::longbridge(err).into();
+    }
     let mut err: McpError = crate::error::Error::longbridge(err).into();
     err.message = format!("{}{CHECK}", err.message).into();
     if let Some(Value::String(upstream)) = err
@@ -1723,9 +1745,14 @@ pub async fn valuation_comparison(
                 .map(|r| r.list)
         }
     };
-    let Compared { list, failed } = compare_in_batches(&symbol, batches, fetch, BATCH_INTERVAL)
-        .await
-        .map_err(nothing_compared)?;
+    let rate_limited = |e: &longbridge::Error| {
+        e.openapi_error_code()
+            .is_some_and(|c| RATE_LIMITED.contains(&c))
+    };
+    let Compared { list, failed } =
+        compare_in_batches(&symbol, batches, fetch, rate_limited, BATCH_INTERVAL)
+            .await
+            .map_err(nothing_compared)?;
     let missing = missing_symbols(&requested, &failed, &list);
     let result = ValuationComparisonResponse { list };
     // Valuation ratios arrive with ~16-19 fractional digits of bogus precision
@@ -1787,6 +1814,7 @@ mod comparison_batch_tests {
     struct FakeUpstream {
         unknown: Vec<&'static str>,
         down: bool,
+        rate_limited: bool,
         requests: RefCell<Vec<(String, Option<Vec<String>>)>>,
     }
 
@@ -1795,6 +1823,7 @@ mod comparison_batch_tests {
             Self {
                 unknown: unknown.to_vec(),
                 down: false,
+                rate_limited: false,
                 requests: RefCell::new(Vec::new()),
             }
         }
@@ -1803,6 +1832,9 @@ mod comparison_batch_tests {
             let known = |s: &str| !self.unknown.contains(&s);
             if self.down {
                 return Err("500 internal server error".to_owned());
+            }
+            if self.rate_limited {
+                return Err("429002 rate limit of 1-second interval".to_owned());
             }
             match peers {
                 Some([only]) if only == symbol => Ok(if known(symbol) {
@@ -1835,6 +1867,7 @@ mod comparison_batch_tests {
                     let rows = self.respond(&symbol, peers.as_deref());
                     async move { rows.map(|r| r.iter().map(|s| item(s)).collect()) }
                 },
+                |e: &String| e.starts_with("429"),
                 Duration::ZERO,
             )
             .await
@@ -1915,6 +1948,25 @@ mod comparison_batch_tests {
         up.down = true;
         up.run("AAPL.US", &peers(10)).await.expect_err("down");
         assert_eq!(up.request_count(), 2, "first batch, then the primary check");
+    }
+
+    #[tokio::test]
+    async fn a_rate_limited_batch_is_not_split() {
+        let mut up = FakeUpstream::new(&[]);
+        up.rate_limited = true;
+        let err = up
+            .run("AAPL.US", &peers(10))
+            .await
+            .expect_err("nothing compared");
+        assert!(
+            err.starts_with("429"),
+            "the rate-limit error is returned: {err}"
+        );
+        assert_eq!(
+            up.request_count(),
+            2,
+            "one request per batch, no per-peer retries"
+        );
     }
 
     #[tokio::test]
