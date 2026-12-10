@@ -171,13 +171,14 @@
     },
     "history_orders": {
       "title": "過去の注文",
-      "description": "指定期間内の過去の注文（AP 口座は当日分を含まない）を照会し、orders[]{order_id, symbol, side, status, quantity, price, submitted_at} を返します。米国株口座は today_orders の米国株版と同じ配列とフィールドを返します。start_at/end_at に日付のみ（yyyy-mm-dd）を渡すと UTC ではなくニューヨーク時間（EST/EDT）で解釈されます。期間はそのまま照会され、当日を含む場合は当日の注文も含みます。デフォルトでは期間内のすべての注文（最大 500 件）を返し、us_page/us_limit を渡すとそのページのみを返します。today_orders の米国株版の対象期間は前日のニューヨーク時間 20:00 から始まるため、前日 20:00 ET 以降の注文は前日までの期間と today_orders の両方に表示されます。結合する際は order_id で重複を除いてください",
+      "description": "指定期間内の過去の注文（AP 口座は当日分を含まない）を照会し、orders[]{order_id, symbol, side, status, quantity, price, submitted_at} を返します。side で売買方向を絞り込めます。page と page_size を渡すとそのページのみを返します（既定：期間内のすべての注文、最大 500 件）。米国株口座は today_orders の米国株版と同じ配列とフィールドを返します。start_at/end_at に日付のみ（yyyy-mm-dd）を渡すと UTC ではなくニューヨーク時間（EST/EDT）で解釈されます。期間はそのまま照会され、当日を含む場合は当日の注文も含みます。today_orders の米国株版の対象期間は前日のニューヨーク時間 20:00 から始まるため、前日 20:00 ET 以降の注文は前日までの期間と today_orders の両方に表示されます。結合する際は order_id で重複を除いてください",
       "properties": {
         "symbol": "銘柄で絞り込み（任意）",
         "start_at": "開始時刻：RFC3339（例：2026-09-01T00:00:00Z）、または日付（yyyy-mm-dd、当日 UTC 0 時を表す。米国株口座はニューヨーク時間）",
         "end_at": "終了時刻：RFC3339（例：2026-09-30T23:59:59Z）、または日付（yyyy-mm-dd、当日 UTC の終わりを表す。米国株口座はニューヨーク時間）",
-        "us_page": "米国株口座のみ：このページのみを返します（デフォルトは全ページ、最大 500 件）。アジア太平洋口座では無視されます（リージョンは口座から自動判別されるため指定不要）",
-        "us_limit": "米国株口座のみ：us_page でページングする際の 1 ページあたりの件数（デフォルト 50）。アジア太平洋口座では無視されます"
+        "side": "この売買方向の注文のみ返します。省略すると両方を返します",
+        "page": "このページのみ返します。1 から数えます（既定：すべての注文、最大 500 件）",
+        "page_size": "ページ分割時の 1 ページあたりの注文数（既定 50）"
       }
     },
     "order_detail": {
@@ -198,14 +199,14 @@
     },
     "today_orders": {
       "title": "当日の注文",
-      "description": "当日の注文を取得し、注文のトップレベル配列 {order_id, symbol, stock_name, side, order_type, status, quantity, executed_quantity, price, currency, time_in_force, submitted_at, updated_at, msg, …, attached_orders[]} を返します。attached_orders[] はこの注文に付随する利確/損切りの付随注文です。symbol で銘柄を絞り込むか、order_id で単一の注文を照会できます。付随注文自身の注文番号で照会するには、その番号を order_id として渡し、同時に is_attached=true を設定します。返される注文はその付随注文自体です。is_attached は order_id と併用しない場合は無効です。米国株口座は同じ配列とフィールド名を返しますが、time_in_force、tag、expire_date、outside_rth はありません（米国株の元のコードは us_time_in_force、us_tag を参照。さらに gtd、security_type、operate_direction を含みます）。is_attached は無効で、us_action（Buy/Sell）で絞り込めます。デフォルトでは当日のすべての注文（最大 500 件）を返し、us_page/us_limit を渡すとそのページのみを返します。「当日」とは前暦日のニューヨーク時間（EST/EDT）20:00（夜間取引 20:00–04:00 ET の開始）から当日のニューヨーク時間 23:59:59 までを指します。そのため夜間取引の注文はニューヨーク時間の午前 0 時を過ぎても表示され、当日の一覧に前夜の夜間取引の注文が含まれることがあります。前日のニューヨーク時間 20:00 以降の注文はその日の history_orders にも表示されるため、両者を結合する際は order_id で重複を除いてください",
+      "description": "当日の注文を取得し、注文のトップレベル配列 {order_id, symbol, stock_name, side, order_type, status, quantity, executed_quantity, price, currency, time_in_force, submitted_at, updated_at, msg, …, attached_orders[]} を返します。attached_orders[] はこの注文に付随する利確/損切りの付随注文です。symbol で銘柄、side で売買方向を絞り込むか、order_id で単一の注文を照会できます。page と page_size を渡すとそのページのみを返します（既定：すべての注文、最大 500 件）。付随注文自身の注文番号で照会するには、その番号を order_id として渡し、同時に is_attached=true を設定します。返される注文はその付随注文自体です。is_attached は order_id と併用しない場合は無効です。米国株口座は同じ配列とフィールド名を返しますが、time_in_force、tag、expire_date、outside_rth はありません（米国株の元のコードは us_time_in_force、us_tag を参照。さらに gtd、security_type、operate_direction を含みます）。is_attached は無効です。「当日」とは前暦日のニューヨーク時間（EST/EDT）20:00（夜間取引 20:00–04:00 ET の開始）から当日のニューヨーク時間 23:59:59 までを指します。そのため夜間取引の注文はニューヨーク時間の午前 0 時を過ぎても表示され、当日の一覧に前夜の夜間取引の注文が含まれることがあります。前日のニューヨーク時間 20:00 以降の注文はその日の history_orders にも表示されるため、両者を結合する際は order_id で重複を除いてください",
       "properties": {
         "symbol": "銘柄で絞り込み。例：`\"700.HK\"`。省略すると当日のすべての注文を返します",
         "order_id": "注文番号で絞り込み：親注文の番号、または（is_attached=true と併用して）利確/損切り付随注文の番号。米国株口座では親注文の番号のみ一致します",
         "is_attached": "order_id と同時に渡した場合のみ有効：その order_id が利確/損切り付随注文の番号であることを示し、結果はその付随注文自体になります。単独では無効で、米国株口座でも無効です",
-        "us_action": "米国株口座のみ：方向で絞り込み、`\"Buy\"` または `\"Sell\"`。空欄はすべてを表します。アジア太平洋口座では無視されます（リージョンは口座から自動判別されるため指定不要）",
-        "us_page": "米国株口座のみ：このページのみを返します（デフォルトは全ページ、最大 500 件）。アジア太平洋口座では無視されます（リージョンは口座から自動判別されるため指定不要）",
-        "us_limit": "米国株口座のみ：us_page でページングする際の 1 ページあたりの件数（デフォルト 50）。アジア太平洋口座では無視されます"
+        "side": "この売買方向の注文のみ返します。省略すると両方を返します",
+        "page": "このページのみ返します。1 から数えます（既定：すべての注文、最大 500 件）",
+        "page_size": "ページ分割時の 1 ページあたりの注文数（既定 50）"
       }
     },
     "cancel_order": {

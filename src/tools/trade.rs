@@ -64,16 +64,61 @@ pub struct TodayOrdersParam {
     /// carries that leg itself as an order entry. On its own it does nothing,
     /// and it has no effect for US accounts either.
     pub is_attached: Option<bool>,
-    /// US accounts only: filter by side. Omit for all. Ignored for AP
-    /// accounts (the region is inferred from the account — do not pass it).
+    #[serde(flatten)]
+    pub page: OrderPageParam,
+}
+
+/// Side filter and paging shared by `today_orders` and `history_orders`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct OrderPageParam {
+    /// Only orders of this side. Omit for both.
+    #[serde(alias = "us_action")]
     #[schemars(extend("enum" = SIDE_VALUES))]
-    pub us_action: Option<String>,
-    /// US accounts only: return just this page (default: every page, up to
-    /// 500 orders). Ignored for AP accounts.
-    pub us_page: Option<i32>,
-    /// US accounts only: page size when paging with us_page (default 50).
-    /// Ignored for AP accounts.
-    pub us_limit: Option<i32>,
+    pub side: Option<String>,
+    /// Return just this page, counted from 1 (default: every order, up to
+    /// 500).
+    #[serde(alias = "us_page")]
+    #[schemars(range(min = 1))]
+    pub page: Option<i32>,
+    /// Orders per page when paging (default 50).
+    #[serde(alias = "us_limit")]
+    #[schemars(range(min = 1, max = 100))]
+    pub page_size: Option<i32>,
+}
+
+impl OrderPageParam {
+    /// The side filter for the US order endpoint.
+    fn us_side(&self) -> longbridge::trade::OrderSide {
+        match self.side.as_deref().map(str::trim) {
+            Some(s) if s.eq_ignore_ascii_case("buy") => longbridge::trade::OrderSide::Buy,
+            Some(s) if s.eq_ignore_ascii_case("sell") => longbridge::trade::OrderSide::Sell,
+            _ => longbridge::trade::OrderSide::Unknown,
+        }
+    }
+
+    /// Applies the side filter and the page to an AP order list, which the
+    /// upstream returns whole and unfiltered by side.
+    fn apply_to_ap(&self, mut orders: serde_json::Value) -> serde_json::Value {
+        let Some(list) = orders.as_array_mut() else {
+            return orders;
+        };
+        if let Some(side) = self.side.as_deref().map(str::trim) {
+            list.retain(|order| {
+                order["side"]
+                    .as_str()
+                    .is_some_and(|value| value.eq_ignore_ascii_case(side))
+            });
+        }
+        if self.page.is_some() || self.page_size.is_some() {
+            let size =
+                usize::try_from(self.page_size.unwrap_or(US_ORDER_PAGE_SIZE).max(1)).unwrap_or(1);
+            let page = usize::try_from(self.page.unwrap_or(1).max(1)).unwrap_or(1);
+            let start = (page - 1).saturating_mul(size).min(list.len());
+            let end = start.saturating_add(size).min(list.len());
+            *list = list.drain(start..end).collect();
+        }
+        orders
+    }
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -390,13 +435,8 @@ pub struct HistoryOrdersParam {
     pub start_at: String,
     /// End time: RFC3339 (e.g. 2026-09-30T23:59:59Z), or a date (yyyy-mm-dd) for the end of that day in UTC (US accounts: in New York time)
     pub end_at: String,
-    /// US accounts only: return just this page (default: every page, up to
-    /// 500 orders). Ignored for AP accounts (the region is inferred from the
-    /// account — do not pass it).
-    pub us_page: Option<i32>,
-    /// US accounts only: page size when paging with us_page (default 50).
-    /// Ignored for AP accounts.
-    pub us_limit: Option<i32>,
+    #[serde(flatten)]
+    pub page: OrderPageParam,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -600,11 +640,7 @@ pub async fn today_orders(
 ) -> Result<CallToolResult, McpError> {
     let (ctx, _) = TradeContext::new(mctx.create_config());
     if mctx.dc_region().await == longbridge::DcRegion::Us {
-        let side = match p.us_action.as_deref() {
-            Some(s) if s.eq_ignore_ascii_case("buy") => longbridge::trade::OrderSide::Buy,
-            Some(s) if s.eq_ignore_ascii_case("sell") => longbridge::trade::OrderSide::Sell,
-            _ => longbridge::trade::OrderSide::Unknown,
-        };
+        let side = p.page.us_side();
         let (start_at, end_at) = us_market::us_today_orders_window(time::OffsetDateTime::now_utc());
         let opts = GetUSHistoryOrders {
             symbol: p.symbol,
@@ -628,7 +664,7 @@ pub async fn today_orders(
             page: 1,
             limit: US_ORDER_PAGE_SIZE,
         };
-        let mut orders = us_orders(&ctx, opts, p.us_page, p.us_limit).await?;
+        let mut orders = us_orders(&ctx, opts, p.page.page, p.page.page_size).await?;
         // The US endpoint has no order-ID filter; apply it here so order_id
         // narrows the result as it does for AP accounts.
         if let Some(order_id) = p.order_id.as_deref() {
@@ -647,7 +683,10 @@ pub async fn today_orders(
         opts = opts.is_attached();
     }
     let result = ctx.today_orders(opts).await.map_err(Error::longbridge)?;
-    tool_json(&ap_orders_json(&result).map_err(Error::Serialize)?)
+    tool_json(
+        &p.page
+            .apply_to_ap(ap_orders_json(&result).map_err(Error::Serialize)?),
+    )
 }
 
 /// The AP `today_orders`/`history_orders` output. Plain market/limit orders
@@ -913,7 +952,7 @@ pub async fn history_orders(
         // the two dedupe by order_id.
         let opts = GetUSHistoryOrders {
             symbol: p.symbol,
-            side: longbridge::trade::OrderSide::Unknown,
+            side: p.page.us_side(),
             start_at: start.unix_timestamp(),
             end_at: end.unix_timestamp(),
             // See the identical note in today_orders: query_type does not
@@ -925,7 +964,7 @@ pub async fn history_orders(
             page: 1,
             limit: US_ORDER_PAGE_SIZE,
         };
-        let orders = us_orders(&ctx, opts, p.us_page, p.us_limit).await?;
+        let orders = us_orders(&ctx, opts, p.page.page, p.page.page_size).await?;
         return tool_json(&us_orders_json(&orders));
     }
     let mut opts = longbridge::trade::GetHistoryOrdersOptions::new()
@@ -935,7 +974,10 @@ pub async fn history_orders(
         opts = opts.symbol(symbol);
     }
     let result = ctx.history_orders(opts).await.map_err(Error::longbridge)?;
-    tool_json(&ap_orders_json(&result).map_err(Error::Serialize)?)
+    tool_json(
+        &p.page
+            .apply_to_ap(ap_orders_json(&result).map_err(Error::Serialize)?),
+    )
 }
 
 /// Parse a history tool's `start_at`/`end_at` for the account's region.
@@ -3610,8 +3652,8 @@ mod ap_output_tests {
     use serde_json::Value;
 
     use super::{
-        ap_account_balance_json, ap_order_detail_json, ap_orders_json, ap_stock_positions_json,
-        risk_assessment_json,
+        HistoryOrdersParam, OrderPageParam, TodayOrdersParam, ap_account_balance_json,
+        ap_order_detail_json, ap_orders_json, ap_stock_positions_json, risk_assessment_json,
     };
     use crate::serialize::to_tool_json;
 
@@ -3724,5 +3766,38 @@ mod ap_output_tests {
                 "pi_end_at must stay the raw server number"
             );
         }
+    }
+
+    #[test]
+    fn order_lists_filter_by_side_and_page_for_ap_accounts() {
+        let orders = serde_json::json!([
+            {"order_id": "1", "side": "Buy"},
+            {"order_id": "2", "side": "Sell"},
+            {"order_id": "3", "side": "Buy"},
+            {"order_id": "4", "side": "Buy"},
+        ]);
+        let param: TodayOrdersParam =
+            serde_json::from_value(serde_json::json!({"side": "buy", "page": 2, "page_size": 2}))
+                .expect("order paging params deserialize");
+        assert_eq!(
+            param.page.apply_to_ap(orders.clone()),
+            serde_json::json!([{"order_id": "4", "side": "Buy"}]),
+            "side filters before paging"
+        );
+        let older: HistoryOrdersParam = serde_json::from_value(serde_json::json!({
+            "start_at": "2026-01-01", "end_at": "2026-01-02", "us_page": 1, "us_limit": 1
+        }))
+        .expect("the former US paging names still deserialize");
+        assert_eq!(
+            (older.page.page, older.page.page_size),
+            (Some(1), Some(1)),
+            "us_page and us_limit map to page and page_size"
+        );
+        let all = OrderPageParam::default();
+        assert_eq!(
+            all.apply_to_ap(orders.clone()),
+            orders,
+            "no filter keeps every order"
+        );
     }
 }
