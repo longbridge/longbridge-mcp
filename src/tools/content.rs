@@ -164,9 +164,10 @@ fn is_news_not_found(err: &longbridge::httpclient::HttpClientError) -> bool {
 fn news_not_found(id: i64) -> McpError {
     McpError::resource_not_found(
         format!(
-            "news article {id} is not available: it was removed or replaced after it was \
-             listed. Do not retry this id or a shortened form of it; take another article \
-             from a fresh news / news_search call, or tell the user it is no longer available."
+            "news article {id} is not available: it may have been removed or merged into \
+             another article since it was listed. Do not retry this id or a shortened form \
+             of it; take another article from a fresh news / news_search call, or tell the \
+             user it is no longer available."
         ),
         Some(serde_json::json!({ "error_code": "news_not_found" })),
     )

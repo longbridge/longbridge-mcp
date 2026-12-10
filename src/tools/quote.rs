@@ -1424,7 +1424,7 @@ pub struct WatchlistParam {
     pub group: Option<String>,
     /// Only securities of this market: US, HK, CN (.SH / .SZ) or SG.
     pub market: Option<String>,
-    /// "full" (default) or "symbol" (only symbol, name and groups per security).
+    /// "full" (default) or "symbol" (only symbol, name and group_ids per security).
     pub fields: Option<String>,
     /// Securities to skip (default 0). Use `next_offset` from the previous call.
     #[serde(default, deserialize_with = "tolerant_option_usize")]
@@ -1480,6 +1480,23 @@ fn group_id(group: &Value) -> String {
     }
 }
 
+/// Groups listed as `id (name), ...` for error messages.
+fn id_and_names<'a, I>(groups: I) -> String
+where
+    I: Iterator<Item = &'a Value>,
+{
+    groups
+        .map(|g| {
+            format!(
+                "{} ({})",
+                g["id"].as_str().unwrap_or_default(),
+                g["name"].as_str().unwrap_or_default()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// The market of a watchlist symbol, from its suffix.
 fn symbol_market(symbol: &str) -> Option<&'static str> {
     match symbol.rsplit_once('.')?.1.to_ascii_uppercase().as_str() {
@@ -1492,9 +1509,9 @@ fn symbol_market(symbol: &str) -> Option<&'static str> {
 }
 
 /// Turn the watchlist groups (`[{id, name, securities[]}]`) into
-/// `{groups[]{id, name}, securities[]{..., groups[]}}`: each security once, in
+/// `{groups[]{id, name, all?}, securities[]{..., group_ids[]}}`: each security once, in
 /// the order first seen (the "all" group comes first), with the ids of the
-/// groups it is in besides "all"; then filter and page it.
+/// groups it is in besides the all group (marked `all: true`); then filter and page it.
 fn shape_watchlist(groups: Vec<Value>, p: &WatchlistParam) -> Result<Value, McpError> {
     let symbol_only = match p
         .fields
@@ -1551,20 +1568,32 @@ fn shape_watchlist(groups: Vec<Value>, p: &WatchlistParam) -> Result<Value, McpE
                 slot.insert(sec);
             }
         }
-        group_list.push(serde_json::json!({
+        let mut entry = serde_json::json!({
             "id": id,
             "name": group.get("name").cloned().unwrap_or(Value::Null),
-        }));
+        });
+        if all {
+            entry["all"] = true.into();
+        }
+        group_list.push(entry);
     }
 
     let wanted_group = match p.group.as_deref().map(str::trim).filter(|g| !g.is_empty()) {
         None => None,
         Some(want) => {
-            // An id match wins; a name may be shared by several groups.
-            let by_id: Vec<&Value> = group_list
+            // An id match wins; then "all" is the system all group (a user's own
+            // "All" group is reached by its id); a name may be shared by
+            // several groups.
+            let mut by_id: Vec<&Value> = group_list
                 .iter()
                 .filter(|g| g["id"].as_str() == Some(want))
                 .collect();
+            if by_id.is_empty() && want.eq_ignore_ascii_case("all") {
+                by_id = group_list
+                    .iter()
+                    .filter(|g| g["all"].as_bool() == Some(true))
+                    .collect();
+            }
             let found: Vec<&Value> = if by_id.is_empty() {
                 group_list
                     .iter()
@@ -1584,32 +1613,21 @@ fn shape_watchlist(groups: Vec<Value>, p: &WatchlistParam) -> Result<Value, McpE
                     Some((id, all))
                 }
                 [_, _, ..] => {
-                    let ids: Vec<String> = found
-                        .iter()
-                        .map(|g| {
-                            format!(
-                                "{} ({})",
-                                g["id"].as_str().unwrap_or_default(),
-                                g["name"].as_str().unwrap_or_default()
-                            )
-                        })
-                        .collect();
                     return Err(McpError::invalid_params(
                         format!(
                             "{} watchlist groups are named '{want}': {}; pass group as one of these ids",
                             found.len(),
-                            ids.join(", ")
+                            id_and_names(found.iter().copied())
                         ),
                         None,
                     ));
                 }
                 [] => {
-                    let names: Vec<&str> = group_list
-                        .iter()
-                        .filter_map(|g| g["name"].as_str())
-                        .collect();
                     return Err(McpError::invalid_params(
-                        format!("no watchlist group '{want}'; groups: {}", names.join(", ")),
+                        format!(
+                            "no watchlist group '{want}'; groups (id (name)): {}",
+                            id_and_names(group_list.iter())
+                        ),
                         None,
                     ));
                 }
@@ -1646,7 +1664,7 @@ fn shape_watchlist(groups: Vec<Value>, p: &WatchlistParam) -> Result<Value, McpE
                     map.retain(|k, _| k == "symbol" || k == "name");
                 }
                 let ids = members.remove(symbol).unwrap_or_default();
-                map.insert("groups".into(), ids.into());
+                map.insert("group_ids".into(), ids.into());
             }
             Some(sec)
         })
@@ -2640,11 +2658,11 @@ mod watchlist_tests {
             "deduplicated, all-group order"
         );
         assert_eq!(
-            v["securities"][0]["groups"],
+            v["securities"][0]["group_ids"],
             json!(["2", "3"]),
             "ids besides all"
         );
-        assert_eq!(v["securities"][3]["groups"], json!([]), "only in all");
+        assert_eq!(v["securities"][3]["group_ids"], json!([]), "only in all");
         assert_eq!(
             v["groups"].as_array().expect("groups").len(),
             4,
@@ -2692,8 +2710,9 @@ mod watchlist_tests {
         };
         let err = shape_watchlist(groups(), &p).expect_err("unknown group");
         assert!(
-            err.message.contains("all, us, holdings, Tech"),
-            "lists the groups: {}",
+            err.message
+                .contains("1 (all), 2 (us), -6 (holdings), 3 (Tech)"),
+            "lists the groups as id (name): {}",
             err.message
         );
     }
@@ -2715,7 +2734,7 @@ mod watchlist_tests {
         keys.sort();
         assert_eq!(
             keys,
-            ["groups", "name", "symbol"],
+            ["group_ids", "name", "symbol"],
             "symbol, name and groups only"
         );
         let p = WatchlistParam {
@@ -2824,12 +2843,12 @@ mod watchlist_tests {
         ];
         let v = shape_watchlist(gs, &WatchlistParam::default()).expect("shaped");
         assert_eq!(
-            v["securities"][0]["groups"],
+            v["securities"][0]["group_ids"],
             json!(["9"]),
             "membership of the custom All kept"
         );
         assert_eq!(
-            v["securities"][1]["groups"],
+            v["securities"][1]["group_ids"],
             json!([]),
             "only in the system all"
         );
@@ -2839,9 +2858,32 @@ mod watchlist_tests {
         ];
         let v = shape_watchlist(gs, &WatchlistParam::default()).expect("shaped");
         assert_eq!(
-            v["securities"][0]["groups"],
+            v["securities"][0]["group_ids"],
             json!(["9"]),
             "an All that misses securities is an ordinary group"
         );
+    }
+
+    #[test]
+    fn the_all_group_is_marked_and_group_all_picks_it() {
+        let gs = vec![
+            json!({"id": "1", "name": "all", "securities": [sec("AAPL.US"), sec("700.HK")]}),
+            json!({"id": "9", "name": "All", "securities": [sec("AAPL.US")]}),
+        ];
+        let v = shape_watchlist(gs.clone(), &WatchlistParam::default()).expect("shaped");
+        assert_eq!(v["groups"][0]["all"], true, "system all marked");
+        assert!(v["groups"][1].get("all").is_none(), "custom All not marked");
+        let p = WatchlistParam {
+            group: Some("ALL".into()),
+            ..Default::default()
+        };
+        let v = shape_watchlist(gs.clone(), &p).expect("all is not ambiguous");
+        assert_eq!(symbols(&v), ["AAPL.US", "700.HK"], "the system all group");
+        let p = WatchlistParam {
+            group: Some("9".into()),
+            ..Default::default()
+        };
+        let v = shape_watchlist(gs, &p).expect("custom All by id");
+        assert_eq!(symbols(&v), ["AAPL.US"], "the custom All by its id");
     }
 }

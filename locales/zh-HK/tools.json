@@ -40,7 +40,7 @@
     },
     "watchlist": {
       "title": "自選列表",
-      "description": "獲取自選股。返回 {groups[]{id, name}, securities[]{symbol, name, watched_price, watched_at, is_pinned, groups[]}, total, offset, returned, has_more, next_offset}：每隻自選證券只出現一次，groups 為它所在分組的 id（不含包含全部證券的 \"all\" 分組；[] 表示不在其他分組）。group=<id 或名稱> 只看一個分組的證券（分組重名時用 id），market=US|HK|CN|SG 只保留一個市場，fields=\"symbol\" 只返回代碼、名稱和 groups。每次最多 150 隻：has_more 為 true 時用 offset=next_offset 並保持相同篩選條件繼續取。total 為篩選後的證券數。",
+      "description": "獲取自選股。返回 {groups[]{id, name, all}, securities[]{symbol, name, watched_price, watched_at, is_pinned, group_ids[]}, total, offset, returned, has_more, next_offset}：每隻自選證券只出現一次，group_ids 為它所在分組的 groups[].id（不含標記 all: true、包含全部證券的分組；[] 表示不在其他分組）。group=<id 或名稱> 只看一個分組的證券（分組重名時用 id；\"all\" 即全部分組），market=US|HK|CN|SG 只保留一個市場，fields=\"symbol\" 只返回代碼、名稱和 group_ids。每次最多 150 隻：has_more 為 true 時用 offset=next_offset 並保持相同篩選條件繼續取。total 為篩選後的證券數。",
       "properties": {
         "group": "只返回這個分組的證券：分組 id 或名稱（不區分大小寫），取自 groups。",
         "market": "只保留該市場的證券：US、HK、CN（.SH / .SZ）或 SG。",

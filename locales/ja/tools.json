@@ -40,7 +40,7 @@
     },
     "watchlist": {
       "title": "ウォッチリスト",
-      "description": "ウォッチリストを取得します。{groups[]{id, name}, securities[]{symbol, name, watched_price, watched_at, is_pinned, groups[]}, total, offset, returned, has_more, next_offset} を返します。各銘柄は 1 回だけ含まれ、groups は所属グループの id です（全銘柄を含む \"all\" は除く。[] は他のグループに属さないことを示す）。group=<id または名前>（同名グループがあれば id）で 1 グループ、market=US|HK|CN|SG で 1 市場、fields=\"symbol\" でコード・名前・groups のみ。1 回最大 150 銘柄：has_more が true なら同じ条件で offset=next_offset を指定して続きを取得してください。total はフィルタ後の銘柄数です。",
+      "description": "ウォッチリストを取得します。{groups[]{id, name, all}, securities[]{symbol, name, watched_price, watched_at, is_pinned, group_ids[]}, total, offset, returned, has_more, next_offset} を返します。各銘柄は 1 回だけ含まれ、group_ids は所属グループの groups[].id です（all: true の全銘柄グループは除く。[] は他のグループに属さないことを示す）。group=<id または名前>（同名グループがあれば id。\"all\" は全銘柄グループ）で 1 グループ、market=US|HK|CN|SG で 1 市場、fields=\"symbol\" でコード・名前・group_ids のみ。1 回最大 150 銘柄：has_more が true なら同じ条件で offset=next_offset を指定して続きを取得してください。total はフィルタ後の銘柄数です。",
       "properties": {
         "group": "このグループの銘柄のみ：groups にある id または名前（大文字小文字を区別しない）。",
         "market": "この市場の銘柄のみ：US、HK、CN（.SH / .SZ）または SG。",
