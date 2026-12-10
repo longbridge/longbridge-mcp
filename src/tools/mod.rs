@@ -3253,11 +3253,16 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get all watchlist groups and their securities. Returns a top-level array of groups {id, name, securities[]{symbol, name, watched_price, watched_at, is_pinned}}."
+        output_schema = schema_for::<output::quote::WatchlistResponse>(),
+        description = "Get the watchlist. Returns {groups[]{id, name, all}, securities[]{symbol, name, watched_price, watched_at, is_pinned, group_ids[]}, total, offset, returned, has_more, next_offset}: every watched security once; group_ids are the groups[].id it is in, besides the group marked all: true, which holds every security ([] means no other group). group=<id or name> keeps one group's securities (use the id when names repeat; \"all\" is the all group), market=US|HK|CN|SG one market, fields=\"symbol\" only symbol, name and group_ids. At most 150 securities per call: when has_more is true, call again with offset=next_offset and the same filters. total counts the securities after the filters."
     )]
-    async fn watchlist(&self, ctx: RequestContext<RoleServer>) -> Result<CallToolResult, McpError> {
+    async fn watchlist(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(p): Parameters<quote::WatchlistParam>,
+    ) -> Result<CallToolResult, McpError> {
         let mctx = extract_context(&ctx)?;
-        measured_tool_call("watchlist", String::new(), || quote::watchlist(&mctx)).await
+        measured_tool_call("watchlist", format!("{p:?}"), || quote::watchlist(&mctx, p)).await
     }
 
     /// Get filings for a symbol.
@@ -6595,7 +6600,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "List deposit history for the current account, newest first. Returns {items[]{id, created_at, updated_at, currency, amount (amount the user notified/applied for), receivable_amount (amount actually received by Longbridge's bank; 0 means not received yet), state (status text), state_code, state_label (processing/credited/failed/cancelled/invalidated/rejected), status (Pending / Finished / Failed: credited is Finished, every code that ends without the money arriving is Failed), sub_state_code, bank_operation_type_name (deposit method, e.g. eDDA, FPS, bank transfer), reference_no, can_cancel, voucher_count (receipts uploaded)}, has_more (a full page came back; ask for the next page)}. There is no reliable total count. states: comma-separated state codes (0 processing, 1 credited, 2 failed, 3 cancelled, 4 invalidated, 5 rejected) or status values (Pending / Finished / Failed; Failed covers codes 2-5). currencies: comma-separated codes. start/end: yyyy-mm-dd (a Hong Kong date) or RFC3339 on the application time. A back-office remark is not available. Times are Hong Kong time (+08:00)."
+        description = "List deposit history for the current account, newest first. Returns {items[]{id, created_at, updated_at, currency, amount (amount the user notified/applied for), receivable_amount (amount actually received by Longbridge's bank; 0 means not received yet), state (status text), state_code, state_label (processing/credited/failed/cancelled/invalidated/rejected), status (Pending / Finished / Failed: credited is Finished, every code that ends without the money arriving is Failed), sub_state_code, bank_operation_type_name (deposit method, e.g. eDDA, FPS, bank transfer), reference_no, can_cancel, voucher_count (receipts uploaded)}, has_more (a full page came back)}. size is at most 20 (larger is treated as 20) and there is no total count: to list or add up all deposits, call again with page + 1 while has_more is true. states: comma-separated state codes (0 processing, 1 credited, 2 failed, 3 cancelled, 4 invalidated, 5 rejected) or status values (Pending / Finished / Failed; Failed covers codes 2-5). currencies: comma-separated codes. start/end: yyyy-mm-dd (a Hong Kong date) or RFC3339 on the application time. A back-office remark is not available. Times are Hong Kong time (+08:00)."
     )]
     async fn deposits(
         &self,
