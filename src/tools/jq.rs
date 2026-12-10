@@ -1,5 +1,6 @@
 //! Common response projection for every MCP tool. Keep jq out of business
 //! parameters: it controls only the response, never an upstream request.
+use crate::tools::support::output_contract;
 use jaq_core::{
     Ctx, Vars, data,
     load::{Arena, File, Loader},
@@ -79,14 +80,19 @@ pub(super) fn describe(tool: &mut Tool) {
             "_jq".into(),
             serde_json::json!({"type": "string", "description": JQ_PROPERTY_DESCRIPTION}),
         );
-    // A jq projection may return any JSON value. A fixed object schema would
-    // reject valid filtered results. Full unfiltered schemas remain resources.
-    //
-    // Not replaced by a shape summary derived from it: most hand-written
-    // output schemas have drifted from the real responses, and advertising
-    // their field names would steer `_jq` filters wrong. A failed filter
-    // reports the real response's shape instead (see `shape_of`).
-    tool.output_schema = None;
+    // A `_jq` filter may return any JSON value, an array response cannot be
+    // an object, and errors and dry runs have their own shapes: publish the
+    // tool's schema as one branch of the output contract (see
+    // `support::output_contract`). The unwrapped schema stays a resource.
+    let writes = tool
+        .annotations
+        .as_ref()
+        .and_then(|annotations| annotations.read_only_hint)
+        != Some(true);
+    tool.output_schema = tool
+        .output_schema
+        .as_ref()
+        .map(|schema| std::sync::Arc::new(output_contract::advertised(schema, writes)));
 }
 
 fn compile(code: &str) -> Result<Filter, McpError> {

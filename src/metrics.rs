@@ -124,6 +124,22 @@ static OAUTH_REVOKE_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
     counter
 });
 
+static TOOL_OUTPUT_SCHEMA_VIOLATIONS_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
+    let counter = IntCounterVec::new(
+        Opts::new(
+            "mcp_tool_output_schema_violations_total",
+            "Successful tool results that did not match the tool's published \
+             outputSchema and were passed through as `unvalidated`. Each one is \
+             a schema to fix: code-mode clients typed against it read the wrong \
+             fields.",
+        ),
+        &["tool_name"],
+    )
+    .unwrap();
+    REGISTRY.register(Box::new(counter.clone())).unwrap();
+    counter
+});
+
 static TOOL_TERMINAL_DEGRADED_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
     let counter = IntCounterVec::new(
         Opts::new(
@@ -338,6 +354,13 @@ pub fn record_terminal_degraded(tool_name: &str, code: Option<i64>) {
     let code = code.map_or_else(|| "unknown".to_string(), |c| c.to_string());
     TOOL_TERMINAL_DEGRADED_TOTAL
         .with_label_values(&[tool_name, &code, client])
+        .inc();
+}
+
+/// Records a tool result that did not match its published output schema.
+pub fn record_output_schema_violation(tool_name: &str) {
+    TOOL_OUTPUT_SCHEMA_VIOLATIONS_TOTAL
+        .with_label_values(&[tool_name])
         .inc();
 }
 

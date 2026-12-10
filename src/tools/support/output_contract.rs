@@ -1,0 +1,413 @@
+//! The output contract every tool publishes and keeps: an `outputSchema` in
+//! `tools/list` and a `structuredContent` that conforms to it.
+//!
+//! Code-mode clients turn `outputSchema` into the return type of a tool's
+//! function signature and read `structuredContent` instead of parsing text,
+//! so the two must agree on every call. MCP requires the schema root to be an
+//! object, while some tools return an array, a filtered `_jq` value, or an
+//! error envelope. The published schema is therefore an object with one
+//! branch per outcome:
+//!
+//! - the tool's data: its own object schema, or `{items: [...]}` for a tool
+//!   whose response is an array;
+//! - `{jq_result}`: the output of the caller's `_jq` filter, any JSON value;
+//! - `{error_code, recoverable, ...}`: an error returned with `isError: false`;
+//! - `{dry_run: true, ...}`: the preview of a write that needs confirmation;
+//! - `{unvalidated, schema_violation}`: a response that does not match the
+//!   declared schema. The data is still delivered, and the mismatch is logged
+//!   and counted so the schema gets fixed, rather than failing a client that
+//!   validates `structuredContent`.
+//!
+//! The text content keeps the tool's response as it is, so clients that read
+//! text (and `_jq` filters) see the same shape as before.
+
+use serde_json::{Map, Value, json};
+
+/// Key of the branch that carries a `_jq` filter's output.
+pub const JQ_RESULT: &str = "jq_result";
+
+/// Key of the branch that wraps an array response.
+pub const ITEMS: &str = "items";
+
+/// Key of the branch that carries a response not matching the schema.
+pub const UNVALIDATED: &str = "unvalidated";
+
+/// The `outputSchema` to publish for a tool whose response matches `data`.
+/// `writes` adds the dry-run branch of a confirmation-gated write.
+pub fn advertised(data: &Map<String, Value>, writes: bool) -> Map<String, Value> {
+    let mut data = data.clone();
+    let defs = data.remove("$defs");
+    data.remove("$schema");
+    let data_branch = if is_array_schema(&data) {
+        json!({
+            "type": "object",
+            "description": "The tool's response (a JSON array) under `items`.",
+            "properties": { ITEMS: Value::Object(data) },
+            "required": [ITEMS]
+        })
+    } else {
+        Value::Object(data)
+    };
+    let mut branches = vec![
+        data_branch,
+        json!({
+            "type": "object",
+            "description": "With `_jq`: the filter's output, any JSON value.",
+            "properties": { JQ_RESULT: {} },
+            "required": [JQ_RESULT],
+            "additionalProperties": false
+        }),
+        json!({
+            "type": "object",
+            "description": "An error the tool reports without failing the call (for example no data or no market-data access).",
+            "properties": {
+                "error_code": { "type": "string" },
+                "message": { "type": "string" },
+                "recoverable": {
+                    "type": "string",
+                    "enum": ["backoff", "fix_params", "reauth", "unauthorized", "none"]
+                },
+                "hint": { "type": "string" },
+                "note": { "type": "string" }
+            },
+            "required": ["error_code", "recoverable"]
+        }),
+        json!({
+            "type": "object",
+            "description": "The response did not match the declared schema; it is passed through unchanged.",
+            "properties": {
+                UNVALIDATED: {},
+                "schema_violation": { "type": "string" }
+            },
+            "required": [UNVALIDATED, "schema_violation"],
+            "additionalProperties": false
+        }),
+    ];
+    if writes {
+        branches.push(json!({
+            "type": "object",
+            "description": "Dry run of a write: nothing was executed. Show the preview and call again with `execute` set to `confirmation_code` once the user confirms.",
+            "properties": {
+                "dry_run": { "const": true },
+                "confirmation_code": { "type": "string" }
+            },
+            "required": ["dry_run"]
+        }));
+    }
+    let mut root = Map::new();
+    root.insert("type".into(), json!("object"));
+    root.insert("anyOf".into(), Value::Array(branches));
+    if let Some(defs) = defs {
+        root.insert("$defs".into(), defs);
+    }
+    root
+}
+
+/// The `structuredContent` for a successful result whose text holds `value`,
+/// given the tool's own (unwrapped) schema `data`. `Err` carries the schema
+/// mismatch when the value had to be passed through as unvalidated.
+pub fn structured(
+    data: &Map<String, Value>,
+    value: Value,
+    with_jq: bool,
+) -> (Value, Option<String>) {
+    if with_jq {
+        return (single(JQ_RESULT, value), None);
+    }
+    if is_error_envelope(&value) || is_dry_run(&value) {
+        return (value, None);
+    }
+    let root = Value::Object(data.clone());
+    match validate(&value, &root, &root, "") {
+        Ok(()) if value.is_array() => (single(ITEMS, value), None),
+        Ok(()) if value.is_object() => (value, None),
+        Ok(()) => (
+            unvalidated(value, "the response is not a JSON object or array".into()),
+            Some("non-object response".into()),
+        ),
+        Err(problem) => (unvalidated(value, problem.clone()), Some(problem)),
+    }
+}
+
+/// An error returned with `isError: false`.
+pub fn is_error_envelope(value: &Value) -> bool {
+    value.get("error_code").is_some() && value.get("recoverable").is_some()
+}
+
+fn is_dry_run(value: &Value) -> bool {
+    value.get("dry_run") == Some(&Value::Bool(true))
+}
+
+fn single(key: &str, value: Value) -> Value {
+    let mut map = Map::new();
+    map.insert(key.into(), value);
+    Value::Object(map)
+}
+
+fn unvalidated(value: Value, problem: String) -> Value {
+    json!({ UNVALIDATED: value, "schema_violation": problem })
+}
+
+fn is_array_schema(schema: &Map<String, Value>) -> bool {
+    match schema.get("type") {
+        Some(Value::String(t)) => t == "array",
+        Some(Value::Array(types)) => types.iter().any(|t| t == "array"),
+        _ => false,
+    }
+}
+
+/// Checks `value` against the subset of JSON Schema that schemars emits:
+/// `type`, `properties`, `required`, `items`, `additionalProperties`,
+/// `enum`, `const`, `anyOf` / `oneOf` / `allOf` and local `$ref`s. Formats
+/// and numeric bounds are not checked. The error names the first mismatch.
+pub fn validate(value: &Value, schema: &Value, root: &Value, path: &str) -> Result<(), String> {
+    let Value::Object(schema) = schema else {
+        // `true` / `{}`-like schemas accept anything; `false` accepts nothing.
+        return if schema == &Value::Bool(false) {
+            Err(format!("{}: no value is allowed", at(path)))
+        } else {
+            Ok(())
+        };
+    };
+    if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
+        let target = resolve(reference, root)
+            .ok_or_else(|| format!("{}: unresolvable $ref {reference}", at(path)))?;
+        validate(value, target, root, path)?;
+    }
+    if let Some(types) = schema.get("type")
+        && !type_matches(value, types)
+    {
+        return Err(format!(
+            "{}: expected {}, got {}",
+            at(path),
+            types,
+            type_name(value)
+        ));
+    }
+    if let Some(allowed) = schema.get("enum").and_then(Value::as_array)
+        && !allowed.contains(value)
+    {
+        return Err(format!(
+            "{}: {value} is not one of {}",
+            at(path),
+            Value::Array(allowed.clone())
+        ));
+    }
+    if let Some(expected) = schema.get("const")
+        && expected != value
+    {
+        return Err(format!("{}: expected {expected}", at(path)));
+    }
+    if let Some(all) = schema.get("allOf").and_then(Value::as_array) {
+        for branch in all {
+            validate(value, branch, root, path)?;
+        }
+    }
+    for key in ["anyOf", "oneOf"] {
+        if let Some(branches) = schema.get(key).and_then(Value::as_array) {
+            let mut first_error = None;
+            let matched = branches
+                .iter()
+                .any(|branch| match validate(value, branch, root, path) {
+                    Ok(()) => true,
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                        false
+                    }
+                });
+            if !matched {
+                return Err(first_error.unwrap_or_else(|| format!("{}: no {key} branch", at(path))));
+            }
+        }
+    }
+    match value {
+        Value::Object(object) => {
+            if let Some(required) = schema.get("required").and_then(Value::as_array) {
+                for key in required.iter().filter_map(Value::as_str) {
+                    if !object.contains_key(key) {
+                        return Err(format!("{}: missing required field `{key}`", at(path)));
+                    }
+                }
+            }
+            let properties = schema.get("properties").and_then(Value::as_object);
+            for (key, item) in object {
+                let child = format!("{path}.{key}");
+                match properties.and_then(|p| p.get(key)) {
+                    Some(property) => validate(item, property, root, &child)?,
+                    None => {
+                        if let Some(extra) = schema.get("additionalProperties") {
+                            validate(item, extra, root, &child)?;
+                        }
+                    }
+                }
+            }
+        }
+        Value::Array(items) => {
+            if let Some(item_schema) = schema.get("items") {
+                for (index, item) in items.iter().enumerate() {
+                    validate(item, item_schema, root, &format!("{path}[{index}]"))?;
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn at(path: &str) -> &str {
+    if path.is_empty() { "(root)" } else { path }
+}
+
+fn resolve<'a>(reference: &str, root: &'a Value) -> Option<&'a Value> {
+    let path = reference.strip_prefix("#/")?;
+    path.split('/').try_fold(root, |node, part| node.get(part))
+}
+
+fn type_matches(value: &Value, types: &Value) -> bool {
+    match types {
+        Value::String(name) => is_type(value, name),
+        Value::Array(names) => names
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|name| is_type(value, name)),
+        _ => true,
+    }
+}
+
+fn is_type(value: &Value, name: &str) -> bool {
+    match name {
+        "object" => value.is_object(),
+        "array" => value.is_array(),
+        "string" => value.is_string(),
+        "boolean" => value.is_boolean(),
+        "null" => value.is_null(),
+        "number" => value.is_number(),
+        "integer" => value.as_i64().is_some() || value.as_u64().is_some(),
+        _ => true,
+    }
+}
+
+fn type_name(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn object_schema() -> Map<String, Value> {
+        json!({
+            "type": "object",
+            "properties": {
+                "list": { "type": "array", "items": { "$ref": "#/$defs/Row" } }
+            },
+            "required": ["list"],
+            "$defs": {
+                "Row": {
+                    "type": "object",
+                    "properties": { "symbol": { "type": "string" }, "pe": { "type": ["string", "null"] } },
+                    "required": ["symbol"]
+                }
+            }
+        })
+        .as_object()
+        .expect("schema is an object")
+        .clone()
+    }
+
+    fn array_schema() -> Map<String, Value> {
+        json!({ "type": "array", "items": { "type": "object", "properties": { "symbol": { "type": "string" } } } })
+            .as_object()
+            .expect("schema is an object")
+            .clone()
+    }
+
+    #[test]
+    fn a_conforming_object_is_returned_as_it_is() {
+        let value = json!({ "list": [{ "symbol": "700.HK", "pe": null }] });
+        assert_eq!(
+            structured(&object_schema(), value.clone(), false),
+            (value, None),
+            "a valid object response is its own structured content"
+        );
+    }
+
+    #[test]
+    fn an_array_response_is_wrapped_in_items() {
+        let value = json!([{ "symbol": "700.HK" }]);
+        assert_eq!(
+            structured(&array_schema(), value.clone(), false).0,
+            json!({ "items": value }),
+            "an array response must be wrapped so structured content is an object"
+        );
+    }
+
+    #[test]
+    fn jq_output_is_wrapped_whatever_its_shape() {
+        assert_eq!(
+            structured(&object_schema(), json!(3), true).0,
+            json!({ "jq_result": 3 }),
+            "a filter's output goes under jq_result"
+        );
+    }
+
+    #[test]
+    fn a_mismatch_is_passed_through_and_named() {
+        let (value, problem) =
+            structured(&object_schema(), json!({ "list": [{ "pe": "12" }] }), false);
+        assert_eq!(
+            problem.as_deref(),
+            Some(".list[0]: missing required field `symbol`"),
+            "the first mismatch is reported with its path"
+        );
+        assert_eq!(
+            value["unvalidated"]["list"][0]["pe"], "12",
+            "the data is still delivered"
+        );
+    }
+
+    #[test]
+    fn error_envelopes_and_dry_runs_are_their_own_branches() {
+        let envelope = json!({ "error_code": "no_quote_access", "recoverable": "none" });
+        assert_eq!(
+            structured(&object_schema(), envelope.clone(), false).0,
+            envelope,
+            "an envelope is kept"
+        );
+        let preview = json!({ "dry_run": true, "confirmation_code": "123" });
+        assert_eq!(
+            structured(&object_schema(), preview.clone(), false).0,
+            preview,
+            "a dry run is kept"
+        );
+    }
+
+    #[test]
+    fn every_structured_value_matches_the_advertised_schema() {
+        for (data, writes) in [(object_schema(), false), (array_schema(), true)] {
+            let published = Value::Object(advertised(&data, writes));
+            for (value, with_jq) in [
+                (json!({ "list": [{ "symbol": "700.HK" }] }), false),
+                (json!([{ "symbol": "700.HK" }]), false),
+                (json!({ "list": "wrong" }), false),
+                (json!("text"), false),
+                (json!([1, 2]), true),
+                (json!({ "error_code": "x", "recoverable": "none" }), false),
+            ] {
+                let (structured, _) = structured(&data, value, with_jq);
+                assert_eq!(
+                    validate(&structured, &published, &published, ""),
+                    Ok(()),
+                    "structured content must always satisfy the published schema: {structured}"
+                );
+            }
+        }
+    }
+}

@@ -1802,12 +1802,9 @@ fn region_note(region: longbridge::DcRegion) -> &'static str {
     }
 }
 
-/// Last step for every tool result: record its size, trim it to what clients
-/// accept (see `support::response_limit`), and drop `structured_content`.
-///
-/// `structured_content` only mirrors the text JSON, and tools/list publishes no
-/// outputSchema (see `jq::describe`), so clients need no structured copy — it
-/// only doubled every object result on the wire.
+/// Record a tool result's size and trim it to what clients accept (see
+/// `support::response_limit`). `structured_content` is dropped here and set
+/// again from the final text by [`attach_structured`].
 fn finish_result(name: &str, result: CallToolResult) -> CallToolResult {
     let bytes = result
         .content
@@ -1832,6 +1829,37 @@ fn finish_result(name: &str, result: CallToolResult) -> CallToolResult {
         );
     }
     result.structured_content = None;
+    result
+}
+
+/// Sets `structuredContent` to match the tool's published output contract
+/// (see `support::output_contract`). Tools that publish no output schema, and
+/// error results, carry none.
+fn attach_structured(name: &str, with_jq: bool, mut result: CallToolResult) -> CallToolResult {
+    result.structured_content = None;
+    if result.is_error == Some(true) {
+        return result;
+    }
+    let Some(schema) = output_schema_map().get(name) else {
+        return result;
+    };
+    // A trimmed result is a note followed by the data: the data is last.
+    let value = result
+        .content
+        .iter()
+        .rev()
+        .find_map(|content| content.as_text())
+        .map(|text| {
+            serde_json::from_str(&text.text)
+                .unwrap_or_else(|_| serde_json::Value::String(text.text.clone()))
+        })
+        .unwrap_or(serde_json::Value::Null);
+    let (structured, violation) = support::output_contract::structured(schema, value, with_jq);
+    if let Some(violation) = violation {
+        crate::metrics::record_output_schema_violation(tool_label(name));
+        tracing::warn!(tool = tool_label(name), %violation, "tool result does not match its output schema");
+    }
+    result.structured_content = Some(structured);
     result
 }
 
@@ -7584,6 +7612,11 @@ impl ServerHandler for Longbridge {
         // A write gated on the user's confirmation ends with `input_required`
         // instead of a tool result (see `support::confirm`). It bypasses `_jq`
         // and the result post-processing, which only apply to tool results.
+        let with_jq = request
+            .arguments
+            .as_ref()
+            .and_then(|arguments| arguments.get("_jq"))
+            .is_some_and(|jq| !jq.is_null());
         let input_required = std::sync::Arc::new(std::sync::Mutex::new(None));
         let pending = input_required.clone();
         let call = jq::call(request, retryable, |request| async move {
@@ -7645,7 +7678,9 @@ impl ServerHandler for Longbridge {
                     Some(context) => public_result(context, &tool_name, result),
                     None => result,
                 };
-                Ok(CallToolResponse::from(result))
+                Ok(CallToolResponse::from(attach_structured(
+                    &tool_name, with_jq, result,
+                )))
             })
             .await
     }
@@ -11303,11 +11338,18 @@ mod jq_catalog_tests {
                     .and_then(serde_json::Value::as_array)
                     .is_some_and(|fields| fields.iter().any(|field| field == "_jq"))
             );
-            assert!(
-                tool.output_schema.is_none(),
-                "{} cannot constrain arbitrary jq output",
-                tool.name
-            );
+            if let Some(schema) = &tool.output_schema {
+                let branches = schema["anyOf"]
+                    .as_array()
+                    .expect("published schema has branches");
+                assert!(
+                    branches
+                        .iter()
+                        .any(|branch| branch["required"] == serde_json::json!(["jq_result"])),
+                    "{} must publish a jq_result branch for arbitrary _jq output",
+                    tool.name
+                );
+            }
             assert!(
                 tool.input_schema["properties"]["_jq"]["description"]
                     .as_str()
@@ -11317,7 +11359,7 @@ mod jq_catalog_tests {
             );
             let lookup = Longbridge.get_tool(&tool.name).unwrap();
             assert_eq!(lookup.input_schema, tool.input_schema);
-            assert!(lookup.output_schema.is_none());
+            assert_eq!(lookup.output_schema, tool.output_schema);
         }
     }
 }
