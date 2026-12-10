@@ -97,6 +97,16 @@ static PROSE_CHOICES: LazyLock<regex::Regex> = LazyLock::new(|| {
     .expect("prose choice pattern must compile")
 });
 
+/// Wording about past versions of a tool. Descriptions are read by a model
+/// that has never seen an older version, so they say how to call the tool
+/// now and nothing about what used to be accepted.
+static HISTORY_WORDING: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(
+        r"(?i)\bstill (accepted|works?|valid|supported)\b|\bdeprecated\b|\bno longer\b|\bpreviously\b|\bearlier versions?\b|\bold (names?|codes?|values?|spellings?)\b|\bnumeric (state )?codes? (are|is) still\b|仍可用|旧的|舊的|已废弃|已廢棄|従来|非推奨",
+    )
+    .expect("history wording pattern must compile")
+});
+
 /// One rule's violation, as recorded in the baseline: `rule:tool` or
 /// `rule:tool.param`.
 fn key(rule: &str, tool: &str, param: Option<&str>) -> String {
@@ -112,6 +122,7 @@ fn violations(tools: &[Tool]) -> BTreeSet<String> {
     for tool in tools {
         let name = tool.name.as_ref();
         check_description(tool, &mut out);
+        check_history_wording(tool, &mut out);
         check_output_schema(tool, &mut out);
         check_meta(tool, &mut out);
         check_annotations(tool, &mut out);
@@ -170,6 +181,23 @@ fn check_description(tool: &Tool, out: &mut BTreeSet<String>) {
         .any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
     if !DESCRIPTION_CHARS.contains(&chars) || has_cjk {
         out.insert(key("description", &tool.name, None));
+    }
+}
+
+/// Flags history wording in the tool description or any parameter
+/// description.
+fn check_history_wording(tool: &Tool, out: &mut BTreeSet<String>) {
+    if HISTORY_WORDING.is_match(tool.description.as_deref().unwrap_or_default()) {
+        out.insert(key("history", &tool.name, None));
+    }
+    for (param, prop) in properties(tool.input_schema.as_ref()) {
+        let text = prop
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if HISTORY_WORDING.is_match(text) {
+            out.insert(key("history", &tool.name, Some(param)));
+        }
     }
 }
 
@@ -316,6 +344,52 @@ mod tests {
              Current totals: {}",
             summary(&current)
         );
+    }
+
+    #[test]
+    fn translated_descriptions_have_no_history_wording() {
+        fn walk(value: &Value, path: &str, out: &mut Vec<String>) {
+            match value {
+                Value::String(text) if HISTORY_WORDING.is_match(text) => out.push(path.to_string()),
+                Value::Object(map) => {
+                    for (key, value) in map {
+                        walk(value, &format!("{path}.{key}"), out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut offenders = Vec::new();
+        for (language, source) in [
+            ("zh-CN", include_str!("../../locales/zh-CN/tools.json")),
+            ("zh-HK", include_str!("../../locales/zh-HK/tools.json")),
+            ("ja", include_str!("../../locales/ja/tools.json")),
+        ] {
+            let locale: Value = serde_json::from_str(source).expect("locale file is JSON");
+            walk(&locale, language, &mut offenders);
+        }
+        assert!(
+            offenders.is_empty(),
+            "translations must describe the tools as they are now, not their history:\n{}",
+            offenders.join("\n")
+        );
+    }
+
+    #[test]
+    fn history_wording_is_detected() {
+        for text in [
+            "The numeric state codes are still accepted.",
+            "Preferred over the deprecated strategy_name.",
+            "旧的状态代码 0–5 仍可用",
+        ] {
+            assert!(HISTORY_WORDING.is_match(text), "should flag: {text}");
+        }
+        for text in [
+            "Drops the legacy post-corporate-action contracts.",
+            "Omit for all states.",
+        ] {
+            assert!(!HISTORY_WORDING.is_match(text), "should not flag: {text}");
+        }
     }
 
     #[test]

@@ -1196,11 +1196,11 @@
     },
     "deposits": {
       "title": "入金履歴",
-      "description": "現在のアカウントの入金履歴を新しい順に取得します。{items[]{id, created_at, updated_at, currency, amount（ユーザーが通知・申請した金額）, receivable_amount（Longbridge の銀行で実際に受領した金額。0 は未着金）, state（状態テキスト）, state_code, state_label（processing/credited/failed/cancelled/invalidated/rejected）, sub_state_code, bank_operation_type_name（入金方法：eDDA、FPS、銀行振込など）, reference_no, can_cancel, voucher_count（アップロードされた証憑の枚数）}, has_more（満ページが返った）} を返します。1 ページ最大 20 件（超える値は 20 扱い）で総件数はありません。全件を一覧・合計するには、has_more が true の間 page + 1 で続きを取得してください。states：カンマ区切りの状態コード（0 処理中、1 入金済み、2 失敗、3 取消、4 無効、5 却下）。currencies：カンマ区切りの通貨コード。start/end：yyyy-mm-dd（香港の日付）または RFC3339（申請日時で絞り込み）。バックオフィスの備考は含みません。時刻は香港時間（+08:00）です。status（Pending / Finished / Failed：入金完了は Finished、入金されずに終わった状態はすべて Failed）を追加。states には Pending / Finished / Failed も指定可能（Failed はコード 2–5）。",
+      "description": "現在のアカウントの入金履歴を新しい順に取得します。{items[]{id, created_at, updated_at, currency, amount（ユーザーが通知・申請した金額）, receivable_amount（Longbridge の銀行で実際に受領した金額。0 は未着金）, state（状態テキスト）, state_code, state_label（processing/credited/failed/cancelled/invalidated/rejected）, sub_state_code, bank_operation_type_name（入金方法：eDDA、FPS、銀行振込など）, reference_no, can_cancel, voucher_count（アップロードされた証憑の枚数）}, has_more（満ページが返った）} を返します。1 ページ最大 20 件（超える値は 20 扱い）で総件数はありません。全件を一覧・合計するには、has_more が true の間 page + 1 で続きを取得してください。states：状態の配列。Pending / Finished / Failed（Failed は失敗・取消・無効・却下を含む）、または state_label：processing、credited、cancelled、invalidated、rejected。currencies：カンマ区切りの通貨コード。start/end：yyyy-mm-dd（香港の日付）または RFC3339（申請日時で絞り込み）。バックオフィスの備考は含みません。時刻は香港時間（+08:00）です。status（Pending / Finished / Failed：入金完了は Finished、入金されずに終わった状態はすべて Failed）も返します。",
       "properties": {
         "page": "ページ番号（デフォルト 1）",
         "size": "1 ページあたりの件数（デフォルト 20、最大 20。20 を超える値は 20 として扱います）",
-        "states": "状態フィルター。配列で指定可：Pending / Finished / Failed（Failed は失敗・取消・無効・却下を含む）、または processing、credited、cancelled、invalidated、rejected。従来の状態コード 0–5 も使用可",
+        "states": "状態フィルター。配列で指定可：Pending / Finished / Failed（Failed は失敗・取消・無効・却下を含む）、または個別の状態 processing、credited、cancelled、invalidated、rejected",
         "currencies": "通貨コードによるフィルター（カンマ区切り）。例：`\"USD,HKD\"`",
         "start": "申請日時の開始（yyyy-mm-dd または RFC3339）",
         "end": "申請日時の終了（yyyy-mm-dd または RFC3339）"
@@ -1220,10 +1220,10 @@
     },
     "stock_transfers_in": {
       "title": "株式移管（入庫）申請",
-      "description": "現在のアカウントの株式移管（他社から本アカウントへの入庫）申請を新しい順に一覧表示します。state フィルター / state_code：0 提出済み、1 取消、3 完了（入庫済み）、5 処理中、7 一部完了、8 失敗。start/end：yyyy-mm-dd（香港の日付）または RFC3339（作成日時で絞り込み）。{records[]{id, order_id, market, broker, broker_en, code（証券会社コード）, account（相手証券会社でのユーザーの口座番号。下 4 桁のみ）, state（状態テキスト）, state_code, state_label（submitted/cancelled/completed/processing/partially_completed/failed）, can_modify（1：アプリでまだ取消・変更可能）, app_state, user_notified_broker（ユーザーがアプリで「通知済み」をタップした。ユーザー自身の確認で、Longbridge の操作ではない）, stocks[]{code, name, amount, state, state_label（processing/succeeded/failed）}, created_at, updated_at, process_at, exec_at, days_in_process（作成から執行までの日数。取消・失敗は終了時まで、未完了は今日まで）, remark, reason}, total} を返します。失敗・取消の理由（あれば）は remark/reason にあります。時刻は香港時間（+08:00）です",
+      "description": "現在のアカウントの株式移管（他社から本アカウントへの入庫）申請を新しい順に一覧表示します。state は state_label で絞り込みます：submitted 提出済み、processing 処理中、completed 完了（入庫済み）、partially_completed 一部完了、failed 失敗、cancelled 取消。start/end：yyyy-mm-dd（香港の日付）または RFC3339（作成日時で絞り込み）。{records[]{id, order_id, market, broker, broker_en, code（証券会社コード）, account（相手証券会社でのユーザーの口座番号。下 4 桁のみ）, state（状態テキスト）, state_code, state_label（submitted/cancelled/completed/processing/partially_completed/failed）, can_modify（1：アプリでまだ取消・変更可能）, app_state, user_notified_broker（ユーザーがアプリで「通知済み」をタップした。ユーザー自身の確認で、Longbridge の操作ではない）, stocks[]{code, name, amount, state, state_label（processing/succeeded/failed）}, created_at, updated_at, process_at, exec_at, days_in_process（作成から執行までの日数。取消・失敗は終了時まで、未完了は今日まで）, remark, reason}, total} を返します。失敗・取消の理由（あれば）は remark/reason にあります。時刻は香港時間（+08:00）です",
       "properties": {
         "market": "市場フィルター：\"HK\"、\"US\"、\"CN\"、\"SG\"（既定：すべて）",
-        "state": "状態コードフィルター（既定：すべて）。値はツール説明を参照",
+        "state": "状態フィルター（既定：すべて）。値は state_label",
         "start": "作成日時の開始（yyyy-mm-dd または RFC3339）",
         "end": "作成日時の終了（yyyy-mm-dd または RFC3339）",
         "page": "ページ番号（既定 1）",
@@ -1232,10 +1232,10 @@
     },
     "stock_transfers_out": {
       "title": "株式移管（出庫）申請",
-      "description": "現在のアカウントの株式移管（本アカウントから他社への出庫）申請を新しい順に一覧表示します。state フィルター / state_code：0 提出済み、1 処理中、2 執行中、3 完了、4 取消、5 一部完了、6 失敗、7 却下。start/end：yyyy-mm-dd（香港の日付）または RFC3339（作成日時で絞り込み）。{records[]{id, broker, broker_en, code（証券会社コード）, account（相手証券会社でのユーザーの口座番号。下 4 桁のみ）, state（状態テキスト）, state_code（0 のみ取消可能）, state_label（submitted/processing/executing/completed/cancelled/partially_completed/failed/rejected）, app_state, user_notified_broker（入庫と同じ）, stocks[]{code, name, amount, state, state_label（processing/succeeded/failed）}, created_at, updated_at, agree_at, refuse_at, cancel_at, process_at, exec_at, days_in_process（入庫と同じ算出方法）, reason}} を返します。却下・取消の理由（あれば）は reason にあります。時刻は香港時間（+08:00）です",
+      "description": "現在のアカウントの株式移管（本アカウントから他社への出庫）申請を新しい順に一覧表示します。state は state_label で絞り込みます：submitted 提出済み、processing 処理中、executing 執行中、completed 完了、partially_completed 一部完了、failed 失敗、rejected 却下、cancelled 取消。start/end：yyyy-mm-dd（香港の日付）または RFC3339（作成日時で絞り込み）。{records[]{id, broker, broker_en, code（証券会社コード）, account（相手証券会社でのユーザーの口座番号。下 4 桁のみ）, state（状態テキスト）, state_code（submitted のみ取消可能）, state_label（submitted/processing/executing/completed/cancelled/partially_completed/failed/rejected）, app_state, user_notified_broker（入庫と同じ）, stocks[]{code, name, amount, state, state_label（processing/succeeded/failed）}, created_at, updated_at, agree_at, refuse_at, cancel_at, process_at, exec_at, days_in_process（入庫と同じ算出方法）, reason}} を返します。却下・取消の理由（あれば）は reason にあります。時刻は香港時間（+08:00）です",
       "properties": {
         "market": "市場フィルター：\"HK\"、\"US\"、\"CN\"、\"SG\"（既定：すべて）",
-        "state": "状態コードフィルター（既定：すべて）。値はツール説明を参照",
+        "state": "状態フィルター（既定：すべて）。値は state_label",
         "start": "作成日時の開始（yyyy-mm-dd または RFC3339）",
         "end": "作成日時の終了（yyyy-mm-dd または RFC3339）",
         "page": "ページ番号（既定 1）",
@@ -1473,8 +1473,7 @@
       "description": "戦略シグナルを照会します —— 戦略がカタリストに基づいて特定の銘柄について示した判断です。銘柄コード、戦略、カタリスト、期間で絞り込みでき、limit/offset でページングします。タイトル、要約、見通し、弱気/基準/強気の目標株価、およびページ送り用の total を返します。戦略分析の全文は signal_detail で取得してください",
       "properties": {
         "symbol": "銘柄コードで絞り込み（例：`AAPL.US`、`700.HK`）。省略するとすべての銘柄を返します",
-        "strategy_id": "戦略 id で絞り込み（例：buffett-value）。非推奨の strategy_name より優先され、両方指定した場合はこちらが適用されます",
-        "strategy_name": "戦略名で絞り込み。省略するとすべての戦略のヒット結果を返します",
+        "strategy_id": "戦略 id で絞り込み（例：buffett-value）。省略するとすべての戦略のヒット結果を返します",
         "catalyst_name": "シグナルをトリガーしたファクター名で絞り込み（例：`EARNINGS_RELEASED`、`macd_12_26_9`）——返却結果の `key_catalyst` の表示文言ではありません。省略すると制限なし",
         "catalyst_type": "シグナルをトリガーしたカタリストの種類で絞り込み（例：News、Fundamental、Technical）。省略するとカタリストの種類を制限しません",
         "start_time": "この時刻以降に作成されたヒット記録に絞り込み。タイムゾーン付き ISO 8601 形式（例：2024-01-15T10:30:00Z）。省略すると下限なし",

@@ -1196,11 +1196,11 @@
     },
     "deposits": {
       "title": "入款记录",
-      "description": "获取当前账户入款历史，按时间倒序。返回 {items[]{id, created_at, updated_at, currency, amount（用户通知/申请的金额）, receivable_amount（长桥银行实际到账金额，0 表示尚未收到）, state（状态文案）, state_code, state_label（processing/credited/failed/cancelled/invalidated/rejected）, sub_state_code, bank_operation_type_name（入金方式，如 eDDA、FPS、银行转账）, reference_no, can_cancel, voucher_count（已上传凭证张数）}, has_more（返回了满页）}。每页最多 20 条（超过按 20 处理），没有总条数：要列出或汇总全部入款，has_more 为 true 时用 page + 1 继续取。states：逗号分隔的状态码（0 处理中，1 已入账，2 失败，3 已撤销，4 已失效，5 已驳回）；currencies：逗号分隔的货币代码；start/end：yyyy-mm-dd（香港日期）或 RFC3339，按申请时间筛选。不含后台备注。时间为香港时间（+08:00）。新增 status（Pending / Finished / Failed：已到账为 Finished，未能到账的状态均为 Failed）；states 也可传 Pending / Finished / Failed（Failed 对应代码 2–5）。",
+      "description": "获取当前账户入款历史，按时间倒序。返回 {items[]{id, created_at, updated_at, currency, amount（用户通知/申请的金额）, receivable_amount（长桥银行实际到账金额，0 表示尚未收到）, state（状态文案）, state_code, state_label（processing/credited/failed/cancelled/invalidated/rejected）, sub_state_code, bank_operation_type_name（入金方式，如 eDDA、FPS、银行转账）, reference_no, can_cancel, voucher_count（已上传凭证张数）}, has_more（返回了满页）}。每页最多 20 条（超过按 20 处理），没有总条数：要列出或汇总全部入款，has_more 为 true 时用 page + 1 继续取。states：状态数组，可传 Pending / Finished / Failed（Failed 含失败、撤销、失效、驳回），或 state_label：processing、credited、cancelled、invalidated、rejected；currencies：逗号分隔的货币代码；start/end：yyyy-mm-dd（香港日期）或 RFC3339，按申请时间筛选。不含后台备注。时间为香港时间（+08:00）。返回的 status（Pending / Finished / Failed：已到账为 Finished，未能到账的状态均为 Failed）。",
       "properties": {
         "page": "页码（默认 1）",
         "size": "每页条数（默认 20，最多 20；超过 20 按 20 处理）",
-        "states": "按状态筛选，可传数组：Pending / Finished / Failed（Failed 含失败、撤销、作废、驳回），或 processing、credited、cancelled、invalidated、rejected；旧的状态代码 0–5 仍可用",
+        "states": "按状态筛选，可传数组：Pending / Finished / Failed（Failed 含失败、撤销、作废、驳回），或单个状态 processing、credited、cancelled、invalidated、rejected",
         "currencies": "货币代码过滤（逗号分隔），例如 `\"USD,HKD\"`",
         "start": "申请时间起（yyyy-mm-dd 或 RFC3339）",
         "end": "申请时间止（yyyy-mm-dd 或 RFC3339）"
@@ -1220,10 +1220,10 @@
     },
     "stock_transfers_in": {
       "title": "股票转入申请",
-      "description": "列出当前账户的股票转入申请（从其他券商转入本账户），按时间倒序。state 过滤 / state_code：0 已提交，1 已撤销，3 已完成（已入仓），5 处理中，7 部分完成，8 失败。start/end：yyyy-mm-dd（香港日期）或 RFC3339，按创建时间筛选。返回 {records[]{id, order_id, market, broker, broker_en, code（券商代码）, account（用户在对方券商的账号，仅后 4 位）, state（状态文案）, state_code, state_label（submitted/cancelled/completed/processing/partially_completed/failed）, can_modify（1：仍可在 App 内撤销或修改）, app_state, user_notified_broker（用户已在 App 内点击「我已通知」转出券商；是用户自己的确认，不是长桥的操作）, stocks[]{code, name, amount, state, state_label（processing/succeeded/failed）}, created_at, updated_at, process_at, exec_at, days_in_process（自创建到执行的天数；已撤销或失败的算到结束时，未结束的算到今天）, remark, reason}, total}。失败或撤销原因（如有）在 remark/reason 里。时间为香港时间（+08:00）",
+      "description": "列出当前账户的股票转入申请（从其他券商转入本账户），按时间倒序。state 按 state_label 过滤：submitted 已提交、processing 处理中、completed 已完成（已入仓）、partially_completed 部分完成、failed 失败、cancelled 已撤销。start/end：yyyy-mm-dd（香港日期）或 RFC3339，按创建时间筛选。返回 {records[]{id, order_id, market, broker, broker_en, code（券商代码）, account（用户在对方券商的账号，仅后 4 位）, state（状态文案）, state_code, state_label（submitted/cancelled/completed/processing/partially_completed/failed）, can_modify（1：仍可在 App 内撤销或修改）, app_state, user_notified_broker（用户已在 App 内点击「我已通知」转出券商；是用户自己的确认，不是长桥的操作）, stocks[]{code, name, amount, state, state_label（processing/succeeded/failed）}, created_at, updated_at, process_at, exec_at, days_in_process（自创建到执行的天数；已撤销或失败的算到结束时，未结束的算到今天）, remark, reason}, total}。失败或撤销原因（如有）在 remark/reason 里。时间为香港时间（+08:00）",
       "properties": {
         "market": "市场过滤：\"HK\"、\"US\"、\"CN\" 或 \"SG\"（默认全部）",
-        "state": "状态码过滤（默认全部），取值见工具说明",
+        "state": "按状态过滤（默认全部），取值为 state_label",
         "start": "创建时间起（yyyy-mm-dd 或 RFC3339）",
         "end": "创建时间止（yyyy-mm-dd 或 RFC3339）",
         "page": "页码（默认 1）",
@@ -1232,10 +1232,10 @@
     },
     "stock_transfers_out": {
       "title": "股票转出申请",
-      "description": "列出当前账户的股票转出申请（从本账户转到其他券商），按时间倒序。state 过滤 / state_code：0 已提交，1 处理中，2 执行中，3 已完成，4 已撤销，5 部分完成，6 失败，7 已拒绝。start/end：yyyy-mm-dd（香港日期）或 RFC3339，按创建时间筛选。返回 {records[]{id, broker, broker_en, code（券商代码）, account（用户在对方券商的账号，仅后 4 位）, state（状态文案）, state_code（仅 0 仍可撤销）, state_label（submitted/processing/executing/completed/cancelled/partially_completed/failed/rejected）, app_state, user_notified_broker（同股票转入）, stocks[]{code, name, amount, state, state_label（processing/succeeded/failed）}, created_at, updated_at, agree_at, refuse_at, cancel_at, process_at, exec_at, days_in_process（算法同股票转入）, reason}}。拒绝或撤销原因（如有）在 reason 里。时间为香港时间（+08:00）",
+      "description": "列出当前账户的股票转出申请（从本账户转到其他券商），按时间倒序。state 按 state_label 过滤：submitted 已提交、processing 处理中、executing 执行中、completed 已完成、partially_completed 部分完成、failed 失败、rejected 已拒绝、cancelled 已撤销。start/end：yyyy-mm-dd（香港日期）或 RFC3339，按创建时间筛选。返回 {records[]{id, broker, broker_en, code（券商代码）, account（用户在对方券商的账号，仅后 4 位）, state（状态文案）, state_code（仅 submitted 状态可撤销）, state_label（submitted/processing/executing/completed/cancelled/partially_completed/failed/rejected）, app_state, user_notified_broker（同股票转入）, stocks[]{code, name, amount, state, state_label（processing/succeeded/failed）}, created_at, updated_at, agree_at, refuse_at, cancel_at, process_at, exec_at, days_in_process（算法同股票转入）, reason}}。拒绝或撤销原因（如有）在 reason 里。时间为香港时间（+08:00）",
       "properties": {
         "market": "市场过滤：\"HK\"、\"US\"、\"CN\" 或 \"SG\"（默认全部）",
-        "state": "状态码过滤（默认全部），取值见工具说明",
+        "state": "按状态过滤（默认全部），取值为 state_label",
         "start": "创建时间起（yyyy-mm-dd 或 RFC3339）",
         "end": "创建时间止（yyyy-mm-dd 或 RFC3339）",
         "page": "页码（默认 1）",
@@ -1473,8 +1473,7 @@
       "description": "查询策略信号 —— 策略基于催化剂对某只证券给出的判断。支持按股票代码、策略、催化剂和时间范围筛选，用 limit/offset 分页。返回标题、摘要、看法与保守/基准/乐观目标价，以及用于翻页的 total。完整策略分析请用 signal_detail 获取",
       "properties": {
         "symbol": "按证券代码筛选，例如 `AAPL.US` 或 `700.HK`；省略则返回全部股票",
-        "strategy_id": "按策略 id 筛选，例如 buffett-value。优先于已废弃的 strategy_name，两者同时传入时以此为准",
-        "strategy_name": "按策略名称筛选；省略则返回全部策略的命中结果",
+        "strategy_id": "按策略 id 筛选，例如 buffett-value；省略则返回全部策略的命中结果",
         "catalyst_name": "按触发信号的因子名称筛选，例如 `EARNINGS_RELEASED`、`macd_12_26_9`——不是返回结果里 `key_catalyst` 的展示文案；省略则不限",
         "catalyst_type": "按触发信号的催化剂类型筛选，例如 News、Fundamental、Technical；省略则不限催化剂类型",
         "start_time": "筛选此时间之后创建的命中记录，ISO 8601 带时区格式，例如 2024-01-15T10:30:00Z；省略则不限下限",

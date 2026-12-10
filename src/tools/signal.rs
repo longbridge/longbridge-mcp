@@ -28,9 +28,13 @@ pub struct SignalsParam {
     // name stays accepted so existing callers keep working.
     #[serde(alias = "symbol_name")]
     pub symbol: Option<String>,
-    /// Filter by strategy id (e.g., "buffett-value"). Preferred over the deprecated strategy_name; takes precedence when both are provided.
+    /// Filter by strategy id (e.g., "buffett-value"). If omitted, returns
+    /// signals from all strategies.
     pub strategy_id: Option<String>,
-    /// Filter by strategy name. If omitted, returns signals from all strategies.
+    // Superseded by `strategy_id`; still read so existing callers keep
+    // working, but no longer advertised (`strategy_id` wins when both are
+    // given).
+    #[schemars(skip)]
     pub strategy_name: Option<String>,
     /// Filter by the name of the factor that triggered the signal, e.g. "EARNINGS_RELEASED" or "macd_12_26_9" — not the display label returned in key_catalyst. If omitted, signals with any catalyst name are returned.
     pub catalyst_name: Option<String>,

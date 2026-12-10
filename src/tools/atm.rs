@@ -255,8 +255,7 @@ pub struct DepositParam {
     /// Page size (default: 20, max 20; a larger value is treated as 20)
     pub size: Option<u32>,
     /// Filter by state: a `status` value (`Failed` covers failed, cancelled,
-    /// invalidated and rejected) or a single state. The state codes 0-5, also
-    /// as a comma-separated string, are still accepted.
+    /// invalidated and rejected) or a single state.
     #[serde(default, deserialize_with = "tolerant_option_csv")]
     #[schemars(extend(
         "type" = "array",
@@ -286,8 +285,7 @@ pub struct StockTransferInParam {
     /// Market filter. Omit for all markets.
     #[schemars(extend("enum" = MARKET_VALUES))]
     pub market: Option<String>,
-    /// State filter. Omit for all states. The numeric state codes are still
-    /// accepted.
+    /// State filter. Omit for all states.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     #[schemars(extend("enum" = TRANSFER_IN_STATE_VALUES))]
     pub state: Option<String>,
@@ -306,8 +304,7 @@ pub struct StockTransferOutParam {
     /// Market filter. Omit for all markets.
     #[schemars(extend("enum" = MARKET_VALUES))]
     pub market: Option<String>,
-    /// State filter. Omit for all states. The numeric state codes are still
-    /// accepted.
+    /// State filter. Omit for all states.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     #[schemars(extend("enum" = TRANSFER_OUT_STATE_VALUES))]
     pub state: Option<String>,
