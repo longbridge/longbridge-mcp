@@ -69,13 +69,15 @@ pub fn advertised(data: &Map<String, Value>, writes: bool) -> Map<String, Value>
             "type": "object",
             "description": "An error the tool reports without failing the call (for example no data or no market-data access).",
             "properties": {
-                "error_code": { "type": "string" },
+                "error_code": { "type": "string", "description": "Stable class to branch on, e.g. rate_limited, auth_expired, scope_missing, no_quote_access, no_data, invalid_params, upstream_unavailable." },
+                "upstream_code": { "type": ["integer", "null"], "description": "The upstream business code, when there is one." },
                 "message": { "type": "string" },
                 "recoverable": {
                     "type": "string",
                     "enum": ["backoff", "fix_params", "reauth", "unauthorized", "none"]
                 },
-                "hint": { "type": "string" },
+                "retryable": { "type": "boolean", "description": "Whether the same call can succeed later unchanged. false: do not retry it." },
+                "hint": { "type": ["string", "null"] },
                 "note": { "type": "string" }
             },
             "required": ["error_code", "recoverable"]

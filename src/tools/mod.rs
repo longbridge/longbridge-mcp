@@ -255,7 +255,8 @@ fn tool_error(name: &str, err: &McpError) -> CallToolResult {
         // `measured_tool_call` land here instead of calling `terminal_none_ok`).
         crate::metrics::record_terminal_degraded(name, openapi_error_code_of(err));
         let envelope = serde_json::json!({
-            "error_code": error_code_of(err),
+            "error_code": error_code_for(name, err),
+        "upstream_code": openapi_error_code_of(err),
             "message": message,
             "recoverable": "none",
             "hint": terminal_hint(name, err),
@@ -285,7 +286,8 @@ fn tool_error(name: &str, err: &McpError) -> CallToolResult {
             )
         };
     let envelope = serde_json::json!({
-        "error_code": error_code_of(err),
+        "error_code": error_code_for(name, err),
+        "upstream_code": openapi_error_code_of(err),
         "message": message,
         "recoverable": recoverable,
         "hint": hint,
@@ -419,29 +421,55 @@ const NO_DATA_HINT: &str = "Hint: there is no data of this kind for this symbol 
      (nothing filed, no coverage, or it is unknown or was deleted). Retrying or changing \
      parameters won't help — tell the user the data isn't available.";
 
-/// The envelope's `error_code`: the upstream business code (a number) when
-/// there is one, else a string — a tool-supplied `data.error_code` (e.g.
-/// `invalid_tech_values`), or the MCP error class — never `null`, so a caller
-/// can always branch on it.
-fn error_code_of(err: &McpError) -> serde_json::Value {
-    if let Some(code) = openapi_error_code_of(err) {
-        return code.into();
-    }
+/// The envelope's `error_code`: a stable string a caller can branch on.
+///
+/// A tool's own code in `data.error_code` (e.g. `invalid_tech_values`) wins;
+/// otherwise the upstream condition is classed (`rate_limited`,
+/// `auth_expired`, `scope_missing`, `no_quote_access`, `no_data`, …), and the
+/// raw upstream number, when there is one, goes in `upstream_code` (see
+/// [`openapi_error_code_of`]).
+fn error_code_for(name: &str, err: &McpError) -> String {
     if let Some(code) = err
         .data
         .as_ref()
         .and_then(|d| d.get("error_code"))
         .and_then(|c| c.as_str())
     {
-        return code.into();
+        return code.to_string();
     }
-    let class = match err.code {
-        rmcp::model::ErrorCode::INVALID_PARAMS => "invalid_params",
-        rmcp::model::ErrorCode::INVALID_REQUEST => "invalid_request",
-        rmcp::model::ErrorCode::METHOD_NOT_FOUND => "method_not_found",
-        _ => "internal_error",
+    let code = openapi_error_code_of(err);
+    let class = if is_no_data(name, err) {
+        "no_data"
+    } else if history_quota_exhausted(err).is_some() {
+        "history_quota_exhausted"
+    } else if is_index_unsupported(err) {
+        "index_unsupported"
+    } else if code == Some(403_308) || err.message.contains("not in authorized scopes") {
+        "scope_missing"
+    } else if is_terminal_none(err) {
+        if code == Some(301_603) {
+            "no_quote_data"
+        } else if code == Some(301_607) {
+            "no_history_access"
+        } else {
+            "no_quote_access"
+        }
+    } else if is_rate_limit(err) {
+        "rate_limited"
+    } else {
+        match recoverable_of(err) {
+            "reauth" => "auth_expired",
+            "backoff" => "upstream_unavailable",
+            "fix_params" => "invalid_params",
+            _ => match err.code {
+                rmcp::model::ErrorCode::INVALID_REQUEST => "invalid_request",
+                rmcp::model::ErrorCode::METHOD_NOT_FOUND => "method_not_found",
+                _ if code.is_some() => "upstream_error",
+                _ => "internal_error",
+            },
+        }
     };
-    class.into()
+    class.to_string()
 }
 
 /// The structured `openapi_error_code` from `McpError::data`, when present.
@@ -671,8 +699,11 @@ fn error_hint(err: &McpError) -> Option<&'static str> {
         return Some(
             "Hint: this account has used up its history-candlestick symbol quota for the current \
              period (requested:N/limit:N — N distinct symbols). Querying more symbols fails until \
-             it resets; splitting or retrying the call will not help. Tell the user, and suggest \
-             a higher market-data package if they need more symbols.",
+             it resets; splitting or retrying the call will not help, and candlesticks, \
+             history_candlesticks_by_date and history_candlesticks_by_offset share the same quota, \
+             so switching among them will not help either. Symbols already queried this period \
+             still work. Tell the user, and suggest a higher market-data package if they need \
+             more symbols.",
         );
     }
     if matches_error_class(
@@ -872,7 +903,8 @@ pub(crate) fn terminal_none_ok(name: &str, err: &McpError) -> Option<CallToolRes
     crate::metrics::record_terminal_degraded(name, openapi_error_code_of(err));
     let message = upstream_message_of(err).unwrap_or_else(|| err.message.as_ref());
     let envelope = serde_json::json!({
-        "error_code": error_code_of(err),
+        "error_code": error_code_for(name, err),
+        "upstream_code": openapi_error_code_of(err),
         "message": message,
         "recoverable": "none",
         "hint": terminal_hint(name, err),
@@ -1528,6 +1560,7 @@ fn public_result(
     if is_scope_error(&envelope) {
         let envelope = serde_json::json!({
             "error_code": envelope["error_code"],
+            "upstream_code": envelope["upstream_code"],
             "message": envelope["message"],
             "recoverable": "none",
             "hint": "The API behind this tool is not enabled for this caller. Do not retry; \
@@ -1550,7 +1583,8 @@ fn public_result(
 /// Whether a `reauth` envelope is a missing-scope `403308` rather than a
 /// rejected token.
 fn is_scope_error(envelope: &serde_json::Value) -> bool {
-    envelope["error_code"].as_i64() == Some(403_308)
+    envelope["upstream_code"].as_i64() == Some(403_308)
+        || envelope["error_code"] == "scope_missing"
         || envelope["message"]
             .as_str()
             .is_some_and(|m| m.contains("403308") || m.contains("not in authorized scopes"))
@@ -1835,6 +1869,36 @@ fn finish_result(name: &str, result: CallToolResult) -> CallToolResult {
         );
     }
     result.structured_content = None;
+    result
+}
+
+/// Adds `retryable` to an error envelope: `true` only when the same call can
+/// succeed later unchanged (`recoverable: backoff`). Callers can stop on it
+/// without reading the hint. Results that are not envelopes pass through.
+fn with_retryable(mut result: CallToolResult) -> CallToolResult {
+    /// Envelopes are small; larger text is data and is not parsed.
+    const MAX_ENVELOPE_BYTES: usize = 8_192;
+    let Some(text) = result
+        .content
+        .first()
+        .and_then(|block| block.as_text())
+        .filter(|text| {
+            text.text.len() <= MAX_ENVELOPE_BYTES && text.text.contains("\"recoverable\"")
+        })
+    else {
+        return result;
+    };
+    let Ok(serde_json::Value::Object(mut envelope)) =
+        serde_json::from_str::<serde_json::Value>(&text.text)
+    else {
+        return result;
+    };
+    if !envelope.contains_key("error_code") || envelope.contains_key("retryable") {
+        return result;
+    }
+    let retryable = envelope.get("recoverable") == Some(&serde_json::json!("backoff"));
+    envelope.insert("retryable".to_string(), retryable.into());
+    result.content[0] = ContentBlock::text(serde_json::Value::Object(envelope).to_string());
     result
 }
 
@@ -7793,7 +7857,9 @@ impl ServerHandler for Longbridge {
                     None => result,
                 };
                 Ok(CallToolResponse::from(attach_structured(
-                    &tool_name, with_jq, result,
+                    &tool_name,
+                    with_jq,
+                    with_retryable(result),
                 )))
             })
             .await
@@ -10269,7 +10335,8 @@ mod tool_error_tests {
             "array-rooted terminal must leave structuredContent unset"
         );
         let v: serde_json::Value = serde_json::from_str(&text_of(&result)).unwrap();
-        assert_eq!(v["error_code"], 301603);
+        assert_eq!(v["error_code"], "no_quote_data");
+        assert_eq!(v["upstream_code"], 301603);
     }
 
     #[test]
@@ -10287,7 +10354,8 @@ mod tool_error_tests {
             "terminal degraded result must be a success"
         );
         let v: serde_json::Value = serde_json::from_str(&text_of(&ok)).unwrap();
-        assert_eq!(v["error_code"], 301604);
+        assert_eq!(v["error_code"], "no_quote_access");
+        assert_eq!(v["upstream_code"], 301604);
         assert_eq!(v["recoverable"], "none");
 
         // 301607 with a zero history-candlestick quota (limit:0) is also terminal.
@@ -10766,29 +10834,90 @@ mod tool_error_tests {
     }
 
     #[test]
-    fn error_code_is_never_null() {
-        let upstream = McpError::internal_error(
-            "x",
-            Some(serde_json::json!({ "openapi_error_code": 301600 })),
+    fn error_code_is_a_stable_class() {
+        let code = |data: serde_json::Value, message: &str| {
+            super::error_code_for(
+                "quote",
+                &McpError::internal_error(message.to_string(), Some(data)),
+            )
+        };
+        assert_eq!(
+            code(
+                serde_json::json!({ "openapi_error_code": 429002 }),
+                "rate limit"
+            ),
+            "rate_limited",
+            "a 429 is rate_limited"
         );
-        assert_eq!(super::error_code_of(&upstream), serde_json::json!(301600));
+        assert_eq!(
+            code(
+                serde_json::json!({ "openapi_error_code": 301604 }),
+                "no quote access"
+            ),
+            "no_quote_access",
+            "301604 is no_quote_access"
+        );
+        assert_eq!(
+            code(serde_json::json!({ "openapi_error_code": 403308 }), "x"),
+            "scope_missing",
+            "403308 is scope_missing"
+        );
+        assert_eq!(
+            code(
+                serde_json::json!({ "openapi_error_code": 13 }),
+                "internal server error"
+            ),
+            "upstream_error",
+            "an unclassified upstream code is upstream_error"
+        );
         let tagged = McpError::invalid_params(
             "x",
             Some(serde_json::json!({ "error_code": "invalid_tech_values" })),
         );
         assert_eq!(
-            super::error_code_of(&tagged),
-            serde_json::json!("invalid_tech_values")
+            super::error_code_for("screener_search", &tagged),
+            "invalid_tech_values",
+            "a tool's own code wins"
         );
-        let plain = McpError::invalid_params("x", None);
         assert_eq!(
-            super::error_code_of(&plain),
-            serde_json::json!("invalid_params")
+            super::error_code_for("quote", &McpError::invalid_params("x", None)),
+            "invalid_params",
+            "an argument error is invalid_params"
         );
-        let internal = McpError::internal_error("x", None);
         assert_eq!(
-            super::error_code_of(&internal),
-            serde_json::json!("internal_error")
+            super::error_code_for("quote", &McpError::internal_error("x", None)),
+            "internal_error",
+            "a server fault with no upstream code is internal_error"
+        );
+    }
+
+    #[test]
+    fn error_envelopes_say_whether_to_retry() {
+        let envelope = |recoverable: &str| {
+            rmcp::model::CallToolResult::error(vec![rmcp::model::ContentBlock::text(
+                serde_json::json!({"error_code": "x", "recoverable": recoverable}).to_string(),
+            )])
+        };
+        let retryable = |result: rmcp::model::CallToolResult| {
+            let text = &result.content[0].as_text().expect("text").text;
+            serde_json::from_str::<serde_json::Value>(text).expect("json")["retryable"].clone()
+        };
+        assert_eq!(
+            retryable(super::with_retryable(envelope("backoff"))),
+            true,
+            "backoff can be retried"
+        );
+        assert_eq!(
+            retryable(super::with_retryable(envelope("none"))),
+            false,
+            "none must not be retried"
+        );
+        let data =
+            rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text("[1,2]")]);
+        assert_eq!(
+            super::with_retryable(data.clone()),
+            data,
+            "data passes through untouched"
         );
     }
 
