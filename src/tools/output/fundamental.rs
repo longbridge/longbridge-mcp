@@ -1919,13 +1919,12 @@ pub struct ValuationComparisonResponse {
     /// Compared stocks (primary + peers).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub list: Option<Vec<ValuationComparisonItem>>,
-    /// Requested peers whose request failed: the symbol may be wrong, or the
-    /// request hit a temporary error. The others are still compared. Absent
-    /// when none.
+    /// Requested peers whose own request failed (a temporary error); the
+    /// others are still compared. Absent when none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed_symbols: Option<Vec<String>>,
-    /// Requested peers the service returned no comparison data for. Absent
-    /// when none.
+    /// Requested peers with no comparison data, including unknown symbols.
+    /// Absent when none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub missing_symbols: Option<Vec<String>>,
     /// Explains `failed_symbols`, `missing_symbols` or history left out by
