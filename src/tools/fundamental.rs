@@ -5,6 +5,7 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 use rmcp::schemars::JsonSchema;
 use rmcp::serde::Deserialize;
+use serde_json::Value;
 
 use crate::serialize::convert_unix_paths;
 use crate::tools::support::exchange_time::{localize_result, localize_tool_output};
@@ -1413,7 +1414,8 @@ pub struct ValuationComparisonParam {
     /// Omit to let the server pick industry peers.
     pub comparison_symbols: Option<String>,
     /// Include each stock's PE/PB/PS history (about 5 KB per stock). Defaults
-    /// to true for up to 5 peers and false for more, so the result fits.
+    /// to true for up to 5 peers and false for more, so the result fits; with
+    /// more than 5 peers, true keeps each stock's latest 20 points.
     #[serde(default, deserialize_with = "tolerant_option_bool")]
     pub history: Option<bool>,
 }
@@ -1430,6 +1432,10 @@ const MAX_TOTAL_COMPARISON_SYMBOLS: usize = 15;
 /// Pause between upstream requests: the gateway rejects calls made too close
 /// together (429003, minimum interval 0.02 s).
 const BATCH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// History points kept per stock when history is asked for with more than
+/// [`MAX_COMPARISON_SYMBOLS`] peers (about 85 bytes each), so 16 stocks fit.
+const TRIMMED_HISTORY_POINTS: usize = 20;
 
 /// Upstream's "called too soon after the previous call" code.
 const RATE_LIMITED: i64 = 429_003;
@@ -1505,6 +1511,27 @@ async fn compare_once(
     }
 }
 
+/// Keep the `n` most recent points of a history series, in its own order.
+/// Points carry an RFC 3339 `date`; whichever end holds the later date is
+/// kept.
+fn keep_latest(history: &mut Vec<Value>, n: usize) {
+    if history.len() <= n {
+        return;
+    }
+    let date = |v: &Value| {
+        v.get("date")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let newest_first = date(&history[0]) > date(&history[history.len() - 1]);
+    if newest_first {
+        history.truncate(n);
+    } else {
+        history.drain(..history.len() - n);
+    }
+}
+
 /// Requested peers that came back in no result and did not fail outright:
 /// upstream has no comparison data for them.
 fn missing_symbols(
@@ -1554,6 +1581,8 @@ pub async fn valuation_comparison(
             // naming it: try each of the batch's peers alone to find it.
             Err(err) => match peers {
                 Some(peers) if peers.len() > 1 => {
+                    let failed_before = failed.len();
+                    let count = peers.len();
                     for peer in peers {
                         tokio::time::sleep(BATCH_INTERVAL).await;
                         calls += 1;
@@ -1564,6 +1593,12 @@ pub async fn valuation_comparison(
                                 first_error.get_or_insert(e);
                             }
                         }
+                    }
+                    // Every peer failed alone and nothing has come back yet:
+                    // the primary symbol or the service is the problem, so
+                    // stop rather than repeat it for every remaining batch.
+                    if list.is_empty() && failed.len() - failed_before == count {
+                        return Err(crate::error::Error::longbridge(err).into());
                     }
                 }
                 Some(peers) => {
@@ -1587,14 +1622,25 @@ pub async fn valuation_comparison(
     // (e.g. pe "41.0867665494152307"), on both the top-level metrics and every
     // `history` row; cap at 6 dp.
     let mut value = serde_json::to_value(&result).map_err(crate::error::Error::Serialize)?;
-    if !with_history && let Some(items) = value["list"].as_array_mut() {
+    if let Some(items) = value["list"].as_array_mut() {
         for item in items {
-            if let Some(item) = item.as_object_mut() {
-                item.remove("history");
+            if !with_history {
+                if let Some(item) = item.as_object_mut() {
+                    item.remove("history");
+                }
+            } else if requested.len() > MAX_COMPARISON_SYMBOLS
+                && let Some(history) = item.get_mut("history").and_then(Value::as_array_mut)
+            {
+                keep_latest(history, TRIMMED_HISTORY_POINTS);
             }
         }
     }
     if !failed.is_empty() {
+        tracing::warn!(
+            symbol = %p.symbol,
+            failed = ?failed,
+            "valuation_comparison peers failed"
+        );
         value["failed_symbols"] = failed.into();
     }
     if !missing.is_empty() {
@@ -1609,7 +1655,7 @@ pub async fn valuation_comparison(
 mod comparison_batch_tests {
     use longbridge::fundamental::types::ValuationComparisonItem;
 
-    use super::{comparison_batches, merge_comparison, missing_symbols};
+    use super::{comparison_batches, keep_latest, merge_comparison, missing_symbols};
 
     fn item(symbol: &str) -> ValuationComparisonItem {
         serde_json::from_value(serde_json::json!({
@@ -1675,6 +1721,33 @@ mod comparison_batch_tests {
             "names the limit: {}",
             err.message
         );
+    }
+
+    #[test]
+    fn trimmed_history_keeps_the_latest_points_in_order() {
+        let points = |dates: &[&str]| -> Vec<serde_json::Value> {
+            dates
+                .iter()
+                .map(|d| serde_json::json!({ "date": d }))
+                .collect()
+        };
+        let mut oldest_first = points(&["2026-01-01", "2026-02-01", "2026-03-01"]);
+        keep_latest(&mut oldest_first, 2);
+        assert_eq!(
+            oldest_first,
+            points(&["2026-02-01", "2026-03-01"]),
+            "tail kept"
+        );
+        let mut newest_first = points(&["2026-03-01", "2026-02-01", "2026-01-01"]);
+        keep_latest(&mut newest_first, 2);
+        assert_eq!(
+            newest_first,
+            points(&["2026-03-01", "2026-02-01"]),
+            "head kept"
+        );
+        let mut short = points(&["2026-01-01"]);
+        keep_latest(&mut short, 2);
+        assert_eq!(short.len(), 1, "shorter series untouched");
     }
 
     #[test]

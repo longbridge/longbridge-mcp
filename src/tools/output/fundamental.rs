@@ -1919,8 +1919,9 @@ pub struct ValuationComparisonResponse {
     /// Compared stocks (primary + peers).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub list: Option<Vec<ValuationComparisonItem>>,
-    /// Requested peers whose request failed (an unknown symbol fails the
-    /// upstream request); the others are still compared. Absent when none.
+    /// Requested peers whose request failed: the symbol may be wrong, or the
+    /// request hit a temporary error. The others are still compared. Absent
+    /// when none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed_symbols: Option<Vec<String>>,
     /// Requested peers the service returned no comparison data for. Absent
@@ -1956,7 +1957,7 @@ pub struct ValuationComparisonItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ps: Option<String>,
     /// Per-date valuation history. Left out for more than 5 peers unless
-    /// `history` is true.
+    /// `history` is true, which then keeps the latest 20 points.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub history: Option<Vec<ValuationComparisonHistoryPoint>>,
 }
