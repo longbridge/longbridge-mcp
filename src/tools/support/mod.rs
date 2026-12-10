@@ -7,6 +7,7 @@
 pub mod account;
 pub mod confirm;
 pub mod dry_run;
+pub mod enum_args;
 pub mod exchange_time;
 pub mod http_client;
 pub mod order_task;

@@ -1,0 +1,215 @@
+//! Rewrites a near-miss spelling of an `enum` argument to its canonical value
+//! before a tool call is deserialized.
+//!
+//! A model that writes `"hk"`, `"monthly"` or `"close-at-last"` where the
+//! schema advertises `"HK"`, `"Monthly"` or `"close_at_last"` means the
+//! advertised value; failing that call only makes it probe again. When a
+//! string matches exactly one advertised value once case, surrounding spaces
+//! and `_` / `-` / space separators are ignored, it is replaced by that value.
+//! Anything else is left untouched for the tool's own parser, so aliases and
+//! legacy codes that the enum does not list (`1h`, `"0"`) keep working.
+
+use serde_json::{Map, Value};
+
+/// Rewrites every string argument, or string item of an array argument, whose
+/// property in `input_schema` declares an `enum` and which loosely matches
+/// exactly one of its values.
+pub fn normalize_arguments(input_schema: &Map<String, Value>, arguments: &mut Map<String, Value>) {
+    let Some(properties) = input_schema.get("properties").and_then(Value::as_object) else {
+        return;
+    };
+    for (key, value) in arguments.iter_mut() {
+        let Some(property) = properties.get(key) else {
+            continue;
+        };
+        match value {
+            Value::String(_) => {
+                if let Some(allowed) = enum_of(property, input_schema) {
+                    canonicalize(value, allowed);
+                }
+            }
+            Value::Array(items) => {
+                let Some(allowed) = property
+                    .get("items")
+                    .and_then(|items| enum_of(items, input_schema))
+                else {
+                    continue;
+                };
+                for item in items {
+                    canonicalize(item, allowed);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The `enum` a property schema declares, directly, through a local `$ref`,
+/// or on one member of an `anyOf` / `oneOf`.
+fn enum_of<'a>(schema: &'a Value, root: &'a Map<String, Value>) -> Option<&'a Vec<Value>> {
+    if let Some(values) = schema.get("enum").and_then(Value::as_array) {
+        return Some(values);
+    }
+    if let Some(target) = schema
+        .get("$ref")
+        .and_then(Value::as_str)
+        .and_then(|reference| resolve_ref(reference, root))
+    {
+        return enum_of(target, root);
+    }
+    ["anyOf", "oneOf"]
+        .iter()
+        .filter_map(|key| schema.get(*key).and_then(Value::as_array))
+        .flatten()
+        .find_map(|member| enum_of(member, root))
+}
+
+/// The schema a local `#/$defs/<name>` or `#/definitions/<name>` reference
+/// points at.
+fn resolve_ref<'a>(reference: &str, root: &'a Map<String, Value>) -> Option<&'a Value> {
+    let path = reference.strip_prefix("#/")?;
+    let (section, name) = path.split_once('/')?;
+    root.get(section)?.get(name)
+}
+
+/// Replaces `value` with the one advertised value it loosely matches. Leaves
+/// it alone when it already matches exactly, matches none, or matches several.
+fn canonicalize(value: &mut Value, allowed: &[Value]) {
+    let Value::String(given) = value else {
+        return;
+    };
+    if allowed
+        .iter()
+        .any(|candidate| candidate.as_str() == Some(given))
+    {
+        return;
+    }
+    let key = loose_key(given);
+    if key.is_empty() {
+        return;
+    }
+    let mut matches = allowed
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|candidate| loose_key(candidate) == key);
+    if let (Some(only), None) = (matches.next(), matches.next()) {
+        *given = only.to_string();
+    }
+}
+
+/// `s` lowercased, with spaces, `_` and `-` removed.
+fn loose_key(s: &str) -> String {
+    s.chars()
+        .filter(|c| !matches!(c, ' ' | '_' | '-'))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn schema() -> Map<String, Value> {
+        json!({
+            "properties": {
+                "market": { "type": "string", "enum": ["US", "HK"] },
+                "event": { "type": "string", "enum": ["ignore", "close_at_last"] },
+                "kinds": { "type": "array", "items": { "type": "string", "enum": ["Call", "Put"] } },
+                "side": { "$ref": "#/$defs/Side" },
+                "mode": { "anyOf": [{ "type": "string", "enum": ["add", "remove"] }, { "type": "null" }] },
+                "free": { "type": "string" }
+            },
+            "$defs": { "Side": { "type": "string", "enum": ["Buy", "Sell"] } }
+        })
+        .as_object()
+        .expect("test schema is an object")
+        .clone()
+    }
+
+    fn normalized(arguments: Value) -> Value {
+        let mut arguments = arguments
+            .as_object()
+            .expect("test arguments are an object")
+            .clone();
+        normalize_arguments(&schema(), &mut arguments);
+        Value::Object(arguments)
+    }
+
+    #[test]
+    fn near_miss_spellings_become_the_advertised_value() {
+        assert_eq!(
+            normalized(json!({
+                "market": " hk ",
+                "event": "Close-At-Last",
+                "kinds": ["call", "PUT"],
+                "side": "sell",
+                "mode": "ADD"
+            })),
+            json!({
+                "market": "HK",
+                "event": "close_at_last",
+                "kinds": ["Call", "Put"],
+                "side": "Sell",
+                "mode": "add"
+            }),
+            "case, spaces and separators must not fail an enum argument"
+        );
+    }
+
+    #[test]
+    fn unknown_values_and_free_text_are_left_for_the_parser() {
+        let arguments = json!({ "market": "1h", "free": "hk", "kinds": ["0"] });
+        assert_eq!(
+            normalized(arguments.clone()),
+            arguments,
+            "aliases, legacy codes and params without an enum must pass through unchanged"
+        );
+    }
+
+    #[test]
+    fn an_ambiguous_match_is_not_guessed() {
+        let mut allowed = json!("in");
+        canonicalize(&mut allowed, &[json!("IN"), json!("In")]);
+        assert_eq!(
+            allowed,
+            json!("in"),
+            "a value matching two advertised values must stay as given"
+        );
+    }
+
+    #[test]
+    fn no_published_enum_has_two_values_that_differ_only_in_spelling() {
+        for tool in crate::tools::all_tools_full_cached() {
+            let schema = &tool.input_schema;
+            let Some(properties) = schema.get("properties").and_then(Value::as_object) else {
+                continue;
+            };
+            for (name, property) in properties {
+                let allowed = enum_of(property, schema).or_else(|| {
+                    property
+                        .get("items")
+                        .and_then(|items| enum_of(items, schema))
+                });
+                let Some(allowed) = allowed else {
+                    continue;
+                };
+                let mut keys: Vec<String> = allowed
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(loose_key)
+                    .collect();
+                let total = keys.len();
+                keys.sort();
+                keys.dedup();
+                assert_eq!(
+                    keys.len(),
+                    total,
+                    "{}.{name}: two enum values differ only in case or separators, so a near miss cannot be normalized",
+                    tool.name
+                );
+            }
+        }
+    }
+}

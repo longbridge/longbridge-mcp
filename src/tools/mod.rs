@@ -7486,6 +7486,11 @@ impl ServerHandler for Longbridge {
             // array the normalizer can rewrite after coercion.
             coerce_array_arguments(request.name.as_ref(), arguments);
             support::symbol_alias::normalize_arguments(arguments);
+            // `"hk"` for `"HK"`, `"monthly"` for `"Monthly"`: rewrite near-miss
+            // enum spellings so the call succeeds the first time.
+            if let Some(tool) = cached_router().get(request.name.as_ref()) {
+                support::enum_args::normalize_arguments(&tool.input_schema, arguments);
+            }
         }
         // Execution-layer gate for a restricted endpoint: a tool hidden from
         // `tools/list` must also be un-callable by name, or the listing filter
