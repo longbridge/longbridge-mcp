@@ -2179,7 +2179,7 @@ const CLAMPED: &str = "clamped";
 /// Adds `_meta.clamped: [{param, requested, used}]` to a result whose size
 /// arguments were moved into their published range (see
 /// `support::arg_bounds`), so the caller can tell it got a different number
-/// of rows than it asked for.
+/// of rows than it asked for. [`note_meta`] says the same in the text.
 fn report_clamps(
     mut result: CallToolResult,
     clamps: &[support::arg_bounds::Clamp],
@@ -2195,6 +2195,49 @@ fn report_clamps(
         .meta
         .get_or_insert_with(rmcp::model::MetaObject::default)
         .insert(CLAMPED.to_string(), serde_json::Value::Array(list));
+    result
+}
+
+/// Repeats in a text note what a successful result's `_meta` says about rows
+/// left out: size arguments clamped (`_meta.clamped`) and an order list cut
+/// to a page (`_meta.page`). Most clients show the model only the content,
+/// never `_meta`, so without the note a model reads a partial list as the
+/// whole answer. The note goes first; the data stays the last text block,
+/// where [`attach_structured`] and truncation expect it.
+fn note_meta(mut result: CallToolResult) -> CallToolResult {
+    if result.is_error == Some(true) {
+        return result;
+    }
+    let Some(meta) = result.meta.as_ref() else {
+        return result;
+    };
+    let mut notes = Vec::new();
+    if let Some(clamps) = meta.get(CLAMPED).and_then(serde_json::Value::as_array) {
+        for clamp in clamps {
+            notes.push(format!(
+                "{} was {} and ran as {}.",
+                clamp["param"].as_str().unwrap_or("a size argument"),
+                clamp["requested"],
+                clamp["used"]
+            ));
+        }
+    }
+    if let Some(page) = meta.get("page")
+        && page["has_more"] == serde_json::Value::Bool(true)
+    {
+        notes.push(format!(
+            "This is page {} ({} per page) of {} items; call again with page={} for more.",
+            page["page"],
+            page["page_size"],
+            page["total"],
+            page["page"].as_u64().map_or(2, |p| p + 1)
+        ));
+    }
+    if !notes.is_empty() {
+        result
+            .content
+            .insert(0, ContentBlock::text(format!("Note: {}", notes.join(" "))));
+    }
     result
 }
 
@@ -3317,7 +3360,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get the minute-by-minute net capital inflow of a symbol for the latest trading day only; there is no history for earlier days (use candlesticks volume and turnover for those). Returns a top-level array of {timestamp, inflow}. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
+        description = "Get the minute-by-minute net capital inflow of a symbol for the latest trading day only; there is no history for earlier days (use candlesticks volume and turnover for those). Returns a top-level array of {timestamp, inflow}. inflow is currently about 10,000 times too small (an upstream defect being fixed): compare points with each other, do not quote it as an amount. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
     )]
     async fn capital_flow(
         &self,
@@ -3336,7 +3379,7 @@ impl Longbridge {
         title = "Capital Distribution",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true),
         output_schema = schema_for::<output::CapitalDistributionResponse>(),
-        description = "Get the large/medium/small order capital split of a symbol for the latest trading day only (no history). Returns {timestamp, capital_in{large, medium, small}, capital_out{large, medium, small}, data_available} (decimal strings in settlement currency). data_available is false for symbols with no capital-flow data (e.g. indices) — the other fields are still present but meaningless zeros in that case. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
+        description = "Get the large/medium/small order capital split of a symbol for the latest trading day only (no history). Returns {timestamp, capital_in{large, medium, small}, capital_out{large, medium, small}, data_available} (decimal strings; currently about 10,000 times too small, an upstream defect being fixed: use them for the split between sizes, not as amounts). data_available is false for symbols with no capital-flow data (e.g. indices) — the other fields are still present but meaningless zeros in that case. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
     )]
     async fn capital_distribution(
         &self,
@@ -4053,7 +4096,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::us_market::FinancialReportResponse>(),
-        description = "Get statement line items as time series: each item's values across periods, with yoy, share of total and industry ranking. kind picks IS, BS, CF or all three (default). Use it to follow items over time or across statements; financial_statement lays out one statement per period, financial_report_latest gives the latest headline figures. Quarterly values are single-quarter; no TTM. periods (default 8) caps each series. Returns {report, list{i_s|b_s|c_f{indicators[]{accounts[]{name, values[]}}}}}. A US account querying a .US symbol without kind gets a US shape (is_list/bs_list/cf_list)."
+        description = "Get statement line items as time series: each item's values across periods, with yoy (in percent), share of total and industry ranking. kind picks IS, BS, CF or all (default). Use it to follow items over time or across statements; financial_statement lays out one statement per period, financial_report_latest gives the latest headline figures. Quarterly values are single-quarter; no TTM. periods (default 8) caps each series. Returns {report, list{i_s|b_s|c_f{indicators[]{accounts[]{name, values[]}}}}}. A US account querying a .US symbol without kind gets a US shape (is_list/bs_list/cf_list)."
     )]
     async fn financial_report(
         &self,
@@ -4269,7 +4312,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::IndustryValuationResponse>(),
-        description = "Get industry valuation comparison for peers in the same industry. Returns list[]{symbol, name, market, currency, price_close, market_value, pe, pb, ps, div_yld (dividend yield, %), roe, roa, net_margin, eps, bps, dps, div_payout_ratio, net_income, …, history[]{date, pe, pb, ps}}. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
+        description = "Get industry valuation comparison for peers in the same industry. Returns list[]{symbol, name, market, currency, price_close, market_value, pe, pb, ps, div_yld, roe, roa, net_margin, eps, bps, dps, div_payout_ratio, net_income, …, history[]{date, pe, pb, ps}}; div_yld, roe, roa and div_payout_ratio are in percent. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
     )]
     async fn industry_valuation(
         &self,
@@ -7392,7 +7435,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::FinancialReportSnapshotResponse>(),
-        description = "Get financial report snapshot: report_desc (text summary), fo_revenue/fo_ebit/fo_eps (actual vs forecast with yoy/cmp), fr_* financial ratios (ROE, margins, assets, cash flow). report_period: qf/saf/af. Returns a flat object: name, ticker, market, currency, report, fiscal_year, fiscal_period, fp_start, fp_end, opt_reports, report_desc, fo_* as {value, yoy, …}, and fr_* either a plain string (ratios) or {value, yoy} (amounts)."
+        description = "Get financial report snapshot: report_desc (text summary), fo_revenue/fo_ebit/fo_eps (actual vs forecast with yoy/cmp), fr_* financial ratios (ROE, margins, assets, cash flow). report_period: qf/saf/af. Returns a flat object: name, ticker, market, currency, report, fiscal_year, fiscal_period, fp_start, fp_end, opt_reports, report_desc, fo_* as {value, yoy, …}, and fr_* either a plain string (ratios) or {value, yoy} (amounts). Ratios and every yoy are in percent (12.5 = 12.5%)."
     )]
     async fn financial_report_snapshot(
         &self,
@@ -7559,7 +7602,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::market::RankListResponse>(),
-        description = "Get ranked stock list by leaderboard tab key. key: from rank_categories second_tags[].key (e.g. \"hot_all-us\", \"hot_up-hk\", \"trade_heat-us\"). market: inferred from key suffix (-us/-hk) or pass explicitly. limit: results (default 20). Returns lists[]{symbol, name, last_done, chg(decimal), inflow, market_cap, pre_post_price, pre_post_chg, amplitude, turnover_rate, volume_rate, five_day_chg, ten_day_chg, twenty_day_chg, this_year_chg, industry}, updated_at."
+        description = "Get ranked stock list by leaderboard tab key. key: from rank_categories second_tags[].key (e.g. \"hot_all-us\", \"hot_up-hk\", \"trade_heat-us\"). market: inferred from key suffix (-us/-hk) or pass explicitly. limit: results (default 20). Returns lists[]{symbol, name, last_done, chg, inflow, market_cap, pre_post_price, pre_post_chg, amplitude, turnover_rate, volume_rate, five_day_chg, ten_day_chg, twenty_day_chg, this_year_chg, industry}, updated_at. Every *_chg is a fraction (0.0523 = +5.23%)."
     )]
     async fn rank_list(
         &self,
@@ -7696,7 +7739,7 @@ impl Longbridge {
 
 #[tool_handler(
     name = "longbridge-mcp",
-    instructions = "Longbridge OpenAPI MCP — market data, trading, analysis. Every tool with an `execute` parameter is two-step: call it without `execute` to get a preview and a `confirmation_code`, show the preview, and re-call with `execute` set to that code only after the user confirms. When the client asks the user with a confirmation form instead, `execute` is ignored. On failure, tools return a JSON envelope with `error_code` and `recoverable`: `reauth` (re-authenticate, then retry), `backoff` (wait, then retry), `fix_params` (fix the arguments, then retry) or `none` (do not retry; tell the user)."
+    instructions = "Longbridge OpenAPI MCP — market data, trading, analysis. Every tool with an `execute` parameter is two-step: call it without `execute` to get a preview and a `confirmation_code`, show the preview, and re-call with `execute` set to that code only after the user confirms. When the client asks the user with a confirmation form instead, `execute` is ignored. On failure, tools return a JSON envelope with `error_code`, `error_reason` (what went wrong, e.g. `no_data`, `scope_missing`, `history_quota_exhausted`) and `recoverable`, which says what to do next: `reauth` (re-authenticate, then retry), `backoff` (wait, then retry), `fix_params` (fix the arguments, then retry) or `none` (do not retry; tell the user). `retryable` only says whether the identical call could succeed later; `retryable: false` with `fix_params` still means fix the arguments and call again."
 )]
 impl ServerHandler for Longbridge {
     // `get_info` mirrors the `#[tool_handler]` default tool metadata, plus the
@@ -7728,7 +7771,7 @@ impl ServerHandler for Longbridge {
             env!("CARGO_PKG_VERSION"),
         ))
         .with_instructions(
-            "Longbridge OpenAPI MCP — market data, trading, analysis. Every tool with an `execute` parameter is two-step: call it without `execute` to get a preview and a `confirmation_code`, show the preview, and re-call with `execute` set to that code only after the user confirms. When the client asks the user with a confirmation form instead, `execute` is ignored. On failure, tools return a JSON envelope with `error_code` and `recoverable`: `reauth` (re-authenticate, then retry), `backoff` (wait, then retry), `fix_params` (fix the arguments, then retry) or `none` (do not retry; tell the user).",
+            "Longbridge OpenAPI MCP — market data, trading, analysis. Every tool with an `execute` parameter is two-step: call it without `execute` to get a preview and a `confirmation_code`, show the preview, and re-call with `execute` set to that code only after the user confirms. When the client asks the user with a confirmation form instead, `execute` is ignored. On failure, tools return a JSON envelope with `error_code`, `error_reason` (what went wrong, e.g. `no_data`, `scope_missing`, `history_quota_exhausted`) and `recoverable`, which says what to do next: `reauth` (re-authenticate, then retry), `backoff` (wait, then retry), `fix_params` (fix the arguments, then retry) or `none` (do not retry; tell the user). `retryable` only says whether the identical call could succeed later; `retryable: false` with `fix_params` still means fix the arguments and call again.",
         )
     }
 
@@ -7999,10 +8042,10 @@ impl ServerHandler for Longbridge {
                     Some(context) => public_result(context, &tool_name, result),
                     None => result,
                 };
-                Ok(CallToolResponse::from(report_clamps(
+                Ok(CallToolResponse::from(note_meta(report_clamps(
                     attach_structured(&tool_name, with_jq, complete_envelope(result)),
                     &clamps,
-                )))
+                ))))
             })
             .await
     }
@@ -12246,6 +12289,50 @@ mod write_result_contract_tests {
         );
         let untouched = report_clamps(CallToolResult::success(vec![]), &[]);
         assert!(untouched.meta.is_none(), "no clamp, no _meta");
+    }
+
+    #[test]
+    fn meta_about_left_out_rows_is_repeated_in_the_text() {
+        let clamp = support::arg_bounds::Clamp {
+            param: "count".into(),
+            requested: json!(5000),
+            used: json!(1000),
+        };
+        let result = note_meta(report_clamps(
+            CallToolResult::success(vec![ContentBlock::text("[1]")]),
+            &[clamp],
+        ));
+        let texts: Vec<_> = result
+            .content
+            .iter()
+            .filter_map(|content| content.as_text())
+            .map(|text| text.text.clone())
+            .collect();
+        assert_eq!(texts.len(), 2, "a note, then the data: {texts:?}");
+        assert!(
+            texts[0].contains("count was 5000 and ran as 1000"),
+            "{}",
+            texts[0]
+        );
+        assert_eq!(texts[1], "[1]", "the data stays last");
+
+        let mut paged = CallToolResult::success(vec![ContentBlock::text("[1]")]);
+        paged
+            .meta
+            .get_or_insert_with(rmcp::model::MetaObject::default)
+            .insert(
+                "page".into(),
+                json!({"page": 1, "page_size": 50, "total": 120, "has_more": true}),
+            );
+        let paged = note_meta(paged);
+        let note = &paged.content[0].as_text().expect("a note").text;
+        assert!(
+            note.contains("page 1") && note.contains("of 120") && note.contains("page=2"),
+            "{note}"
+        );
+
+        let plain = note_meta(CallToolResult::success(vec![ContentBlock::text("[1]")]));
+        assert_eq!(plain.content.len(), 1, "nothing left out, no note");
     }
 
     #[test]

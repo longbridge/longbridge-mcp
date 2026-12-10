@@ -77,7 +77,6 @@ pub fn advertised(data: &Map<String, Value>, writes: bool) -> Map<String, Value>
     let data_branch = if is_array_schema(&data) {
         json!({
             "type": "object",
-            "description": "The tool's response (a JSON array) under `items`.",
             "properties": { ITEMS: Value::Object(data), TRUNCATED: marker_schema() },
             "required": [ITEMS]
         })
@@ -91,20 +90,19 @@ pub fn advertised(data: &Map<String, Value>, writes: bool) -> Map<String, Value>
         data_branch,
         json!({
             "type": "object",
-            "description": "With `_jq`: the filter's output, any JSON value.",
             "properties": { JQ_RESULT: {}, TRUNCATED: marker_schema() },
             "required": [JQ_RESULT],
             "additionalProperties": false
         }),
         json!({
             "type": "object",
-            "description": "An error the tool reports without failing the call (for example no data or no market-data access).",
+            "description": "An error reported without failing the call.",
             "properties": {
-                "error_code": { "type": ["integer", "string"], "description": "The upstream business code (a number), or this server's own code (a string)." },
-                "error_reason": { "type": "string", "enum": ERROR_REASONS, "description": "What happened, stable across upstream codes: branch on this." },
-                "message": { "type": "string", "description": "The error message, as upstream or this server words it." },
-                "recoverable": { "type": "string", "enum": RECOVERABLE_ACTIONS, "description": "What fixes it: backoff (retry later), reauth (reconnect to re-authorize), unauthorized (the token is not allowed), fix_params (change the arguments) or none (nothing the caller can do)." },
-                "retryable": { "type": "boolean", "description": "Whether the same call can succeed later unchanged. false: do not retry it." },
+                "error_code": { "type": ["integer", "string"] },
+                "error_reason": { "type": "string", "enum": ERROR_REASONS, "description": "Stable across upstream codes: branch on this." },
+                "message": { "type": "string" },
+                "recoverable": { "type": "string", "enum": RECOVERABLE_ACTIONS, "description": "What to do next." },
+                "retryable": { "type": "boolean", "description": "Whether the identical call can succeed later; with fix_params, change the arguments and call again." },
                 "hint": { "type": ["string", "null"] },
                 "note": { "type": "string" }
             },
@@ -112,7 +110,7 @@ pub fn advertised(data: &Map<String, Value>, writes: bool) -> Map<String, Value>
         }),
         json!({
             "type": "object",
-            "description": "The response did not match the declared schema; it is passed through unchanged.",
+            "description": "Response passed through unchanged: it did not match the schema.",
             "properties": {
                 UNVALIDATED: {},
                 "schema_violation": { "type": "string" }

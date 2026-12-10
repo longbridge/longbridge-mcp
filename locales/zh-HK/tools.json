@@ -1,6 +1,6 @@
 {
   "$schema": "../tools.schema.json",
-  "server_instructions": "長橋 OpenAPI MCP —— 市場數據、交易與分析。凡是帶 `execute` 參數的工具都需兩步確認：先不帶 `execute` 呼叫，取得預覽和 `confirmation_code`，向用戶展示預覽，待用戶確認後再以 `execute` 設為該確認碼再次呼叫。若客戶端改為直接向用戶彈出確認表單，則 `execute` 會被忽略。調用失敗時，工具會返回帶 `error_code` 與 `recoverable` 欄位的 JSON 信封：`reauth`（重新鑑權後重試）、`backoff`（等待後重試）、`fix_params`（修正參數後重試）或 `none`（不要重試，告知用戶）。\n\n所有工具均接受可選的 `_jq` 參數：一個使用 jq CLI 語法、作用於響應的篩選表達式；只有一個輸出時原樣返回，多個輸出時以 JSON 數組返回。各工具的響應結構不同（有的是頂層數組，有的是物件；大多數沒有 `data` 外層包裝），多數工具描述已說明其返回內容。如不確定，可先用 keys（物件）或 .[0] | keys（數組）低成本探查結構，而不是拉取完整響應。省略 `_jq` 則返回完整 JSON 響應。",
+  "server_instructions": "長橋 OpenAPI MCP —— 市場數據、交易與分析。凡是帶 `execute` 參數的工具都需兩步確認：先不帶 `execute` 呼叫，取得預覽和 `confirmation_code`，向用戶展示預覽，待用戶確認後再以 `execute` 設為該確認碼再次呼叫。若客戶端改為直接向用戶彈出確認表單，則 `execute` 會被忽略。調用失敗時，工具會返回 JSON 信封，其中 `error_code` 為錯誤碼，`error_reason` 說明原因（如 `no_data`、`scope_missing`、`history_quota_exhausted`），`recoverable` 說明下一步怎麼做：`reauth`（重新鑑權後重試）、`backoff`（等待後重試）、`fix_params`（修正參數後重試）或 `none`（不要重試，告知用戶）。`retryable` 只表示原樣再調一次能否成功；`retryable: false` 且為 `fix_params` 時，仍應修正參數後再調用。\n\n所有工具均接受可選的 `_jq` 參數：一個使用 jq CLI 語法、作用於響應的篩選表達式；只有一個輸出時原樣返回，多個輸出時以 JSON 數組返回。各工具的響應結構不同（有的是頂層數組，有的是物件；大多數沒有 `data` 外層包裝），多數工具描述已說明其返回內容。篩選作用於文字內容中的響應本身，而不是 `structuredContent` 裡的 `items` / `jq_result` 包裝。如不確定，可先用 keys（物件）或 .[0] | keys（數組）低成本探查結構，而不是拉取完整響應。省略 `_jq` 則返回完整 JSON 響應。",
   "tools": {
     "create_watchlist_group": {
       "title": "新建自選分組",
@@ -458,14 +458,14 @@
     },
     "capital_distribution": {
       "title": "資金分佈",
-      "description": "獲取資金分佈（大/中/小單流入流出），返回 {timestamp, capital_in{large, medium, small}, capital_out{large, medium, small}, data_available}（僅最近一個交易日，無歷史）。data_available 為 false 時表示該標的（如指數）沒有資金流數據，此時其餘欄位仍會返回但都是無意義的零值時間戳為交易所當地時間（港股/A 股/新加坡 +08:00，美股為美東時區）。",
+      "description": "獲取資金分佈（大/中/小單流入流出），返回 {timestamp, capital_in{large, medium, small}, capital_out{large, medium, small}, data_available}（僅最近一個交易日，無歷史）。data_available 為 false 時表示該標的（如指數）沒有資金流數據，此時其餘欄位仍會返回但都是無意義的零值。各數值目前約小了 10000 倍（上游缺陷，修復中）：只用於比較大/中/小單的佔比，不要當作金額。時間戳為交易所當地時間（港股/A 股/新加坡 +08:00，美股為美東時區）。",
       "properties": {
         "symbol": "證券代碼，例如 `\"700.HK\"`。請用規範代碼，補零的代碼（如 \"00700.HK\"）會返回空記錄而非報錯"
       }
     },
     "capital_flow": {
       "title": "資金流向",
-      "description": "獲取標的最近一個交易日的分鐘級資金淨流入；沒有更早日期的歷史（更早的日子請看 candlesticks 的成交量和成交額）。返回頂層數組 {timestamp, inflow}。時間為交易所當地時間（HK/CN/SG +08:00，US America/New_York）",
+      "description": "獲取標的最近一個交易日的分鐘級資金淨流入；沒有更早日期的歷史（更早的日子請看 candlesticks 的成交量和成交額）。返回頂層數組 {timestamp, inflow}。inflow 目前約小了 10000 倍（上游缺陷，修復中）：只用於各時點之間的比較，不要當作金額報給用戶。時間為交易所當地時間（HK/CN/SG +08:00，US America/New_York）",
       "properties": {
         "symbol": "證券代碼，例如 `\"700.HK\"`。請用規範代碼，補零的代碼（如 \"00700.HK\"）會返回空記錄而非報錯"
       }
@@ -575,7 +575,7 @@
     },
     "financial_report": {
       "title": "財務報表",
-      "description": "以時間序列取得報表科目：每個科目跨報告期的數值，附按年變化、佔比和行業排名。kind 選擇 IS、BS、CF 或三張全部（預設）。要追蹤科目隨時間的變化或跨報表查看用本工具；financial_statement 按報告期列出一張報表，financial_report_latest 提供最新一期核心數據。季度數據為單季值；不提供 TTM。periods（預設 8）限制每個序列的期數。返回 {report, list{i_s|b_s|c_f{indicators[]{accounts[]{name, values[]}}}}}。美股賬戶查詢 `.US` 標的且不傳 kind 時返回美股結構（is_list/bs_list/cf_list）。",
+      "description": "以時間序列取得報表科目：每個科目跨報告期的數值，附按年變化（百分數）、佔比和行業排名。kind 選擇 IS、BS、CF 或三張全部（預設）。要追蹤科目隨時間的變化或跨報表查看用本工具；financial_statement 按報告期列出一張報表，financial_report_latest 提供最新一期核心數據。季度數據為單季值；不提供 TTM。periods（預設 8）限制每個序列的期數。返回 {report, list{i_s|b_s|c_f{indicators[]{accounts[]{name, values[]}}}}}。美股賬戶查詢 `.US` 標的且不傳 kind 時返回美股結構（is_list/bs_list/cf_list）。",
       "properties": {
         "symbol": "證券代碼，例如 `\"AAPL.US\"`",
         "kind": "報表種類，不區分大小寫：`IS`（損益表）、`BS`（資產負債表）、`CF`（現金流量表）、`ALL`（預設全部）。其他取值會報錯",
@@ -774,7 +774,7 @@
     },
     "industry_valuation": {
       "title": "行業估值",
-      "description": "獲取同行業可比公司的估值對比，返回 list[]{symbol, name, market, currency, price_close, market_value, pe, pb, ps, div_yld（股息率，%）, roe, roa, net_margin, eps, bps, dps, div_payout_ratio, net_income, …, history[]{date, pe, pb, ps}}時間戳為交易所當地時間（港股/A 股/新加坡 +08:00，美股為美東時區）。",
+      "description": "獲取同行業可比公司的估值對比，返回 list[]{symbol, name, market, currency, price_close, market_value, pe, pb, ps, div_yld（股息率）, roe, roa, net_margin, eps, bps, dps, div_payout_ratio, net_income, …, history[]{date, pe, pb, ps}}；div_yld、roe、roa、div_payout_ratio 為百分數。時間戳為交易所當地時間（港股/A 股/新加坡 +08:00，美股為美東時區）。",
       "properties": {
         "symbol": "證券代碼，例如 `\"700.HK\"`。請用規範代碼，補零的代碼（如 \"00700.HK\"）會返回空記錄而非報錯"
       }
@@ -1364,7 +1364,7 @@
     },
     "financial_report_snapshot": {
       "title": "財報快照",
-      "description": "獲取財報快照：report_desc（文字摘要）、fo_revenue/fo_ebit/fo_eps（實際 vs 預期，含同比 / 對比）、fr_* 財務比率（ROE、利潤率、資產、現金流）。report_period：qf/saf/af。返回扁平物件：name、ticker、market、currency、report、fiscal_year、fiscal_period、fp_start、fp_end、opt_reports、report_desc，fo_* 為 {value, yoy, …}，fr_* 為純字符串（比率）或 {value, yoy}（金額）",
+      "description": "獲取財報快照：report_desc（文字摘要）、fo_revenue/fo_ebit/fo_eps（實際 vs 預期，含同比 / 對比）、fr_* 財務比率（ROE、利潤率、資產、現金流）。report_period：qf/saf/af。返回扁平物件：name、ticker、market、currency、report、fiscal_year、fiscal_period、fp_start、fp_end、opt_reports、report_desc，fo_* 為 {value, yoy, …}，fr_* 為純字符串（比率）或 {value, yoy}（金額）。比率和所有 yoy 均為百分數（12.5 即 12.5%）",
       "properties": {
         "symbol": "證券代碼，例如 `\"AAPL.US\"`",
         "report_period": "報告期：`qf`（季報）、`saf`（半年報）、`af`（年報）",
@@ -1446,7 +1446,7 @@
     },
     "rank_list": {
       "title": "熱度榜股票列表",
-      "description": "按熱度榜 key 獲取股票排名列表。key 來自 rank_categories 的 second_tags[].key（如 hot_all-us、hot_up-hk、trade_heat-us）。market: 從 key 後綴推斷或顯式傳入。limit: 返回數量（預設 20）。返回 lists[]{symbol, name, last_done, chg(小數), inflow, market_cap, pre_post_price, pre_post_chg, amplitude, turnover_rate, volume_rate, five_day_chg, ten_day_chg, twenty_day_chg, this_year_chg, industry}, updated_at。",
+      "description": "按熱度榜 key 獲取股票排名列表。key 來自 rank_categories 的 second_tags[].key（如 hot_all-us、hot_up-hk、trade_heat-us）。market: 從 key 後綴推斷或顯式傳入。limit: 返回數量（預設 20）。返回 lists[]{symbol, name, last_done, chg, inflow, market_cap, pre_post_price, pre_post_chg, amplitude, turnover_rate, volume_rate, five_day_chg, ten_day_chg, twenty_day_chg, this_year_chg, industry}, updated_at。所有 *_chg 均為小數比例（0.0523 即 +5.23%）。",
       "properties": {
         "key": "榜單 key，來自 rank_categories 的 second_tags[].key，如 hot_all-us、hot_up-hk；不帶市場後綴的 key（如 hot_all）會按 market 補全",
         "market": "市場覆蓋：US/HK/CN/SG；key 自帶市場後綴時以後綴為準，否則預設 US",

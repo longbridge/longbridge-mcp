@@ -1,6 +1,6 @@
 {
   "$schema": "../tools.schema.json",
-  "server_instructions": "Longbridge OpenAPI MCP —— マーケットデータ、取引、分析。`execute` パラメータを持つツールはすべて 2 段階確認です。まず `execute` を付けずに呼び出してプレビューと `confirmation_code` を取得し、プレビューをユーザーに提示します。ユーザーが確認した後に限り、`execute` にその確認コードを指定して再度呼び出してください。クライアントが確認フォームでユーザーに直接確認する場合、`execute` は無視されます。呼び出しに失敗した場合、ツールは `error_code` と `recoverable` を含む JSON エンベロープを返します：`reauth`（再認証してから再試行）、`backoff`（待機してから再試行）、`fix_params`（パラメータを修正してから再試行）、`none`（再試行せず、ユーザーに伝える）。\n\nすべてのツールはオプションのパラメータ `_jq` を受け付けます。これは jq CLI 構文によるフィルター式で、レスポンスに適用されます。出力が 1 つの場合はそのまま、複数の場合は JSON 配列として返されます。レスポンスの構造はツールごとに異なり（トップレベルが配列のものもあればオブジェクトのものもあり、大半は `data` ラッパーを持ちません）、多くのツールの説明に返却内容が記載されています。不明な場合は、完全なレスポンスを取得する前に keys（オブジェクト）または .[0] | keys（配列）で低コストに構造を確認してください。省略すると完全な JSON レスポンスが返されます。",
+  "server_instructions": "Longbridge OpenAPI MCP —— マーケットデータ、取引、分析。`execute` パラメータを持つツールはすべて 2 段階確認です。まず `execute` を付けずに呼び出してプレビューと `confirmation_code` を取得し、プレビューをユーザーに提示します。ユーザーが確認した後に限り、`execute` にその確認コードを指定して再度呼び出してください。クライアントが確認フォームでユーザーに直接確認する場合、`execute` は無視されます。呼び出しに失敗した場合、ツールは JSON エンベロープを返します。`error_code` はエラーコード、`error_reason` は原因（`no_data`、`scope_missing`、`history_quota_exhausted` など）、`recoverable` は次に取るべき対応です：`reauth`（再認証してから再試行）、`backoff`（待機してから再試行）、`fix_params`（パラメータを修正してから再試行）、`none`（再試行せず、ユーザーに伝える）。`retryable` は同じ呼び出しをそのまま繰り返して成功しうるかだけを示します。`retryable: false` でも `fix_params` ならパラメータを修正して再度呼び出してください。\n\nすべてのツールはオプションのパラメータ `_jq` を受け付けます。これは jq CLI 構文によるフィルター式で、レスポンスに適用されます。出力が 1 つの場合はそのまま、複数の場合は JSON 配列として返されます。レスポンスの構造はツールごとに異なり（トップレベルが配列のものもあればオブジェクトのものもあり、大半は `data` ラッパーを持ちません）、多くのツールの説明に返却内容が記載されています。フィルターはテキストコンテンツに含まれるレスポンスそのものに適用され、`structuredContent` の `items` / `jq_result` ラッパーには適用されません。不明な場合は、完全なレスポンスを取得する前に keys（オブジェクト）または .[0] | keys（配列）で低コストに構造を確認してください。省略すると完全な JSON レスポンスが返されます。",
   "tools": {
     "create_watchlist_group": {
       "title": "ウォッチリストグループを作成",
@@ -458,14 +458,14 @@
     },
     "capital_distribution": {
       "title": "資金分布",
-      "description": "資金分布（大口・中口・小口注文の流入・流出）を取得し、{timestamp, capital_in{large, medium, small}, capital_out{large, medium, small}, data_available} を返します（直近の取引日のみ、履歴なし）。data_available が false の場合、その銘柄（指数など）には資金フローデータがないことを示し、その他のフィールドは返されますがすべて意味のないゼロ値です",
+      "description": "資金分布（大口・中口・小口注文の流入・流出）を取得し、{timestamp, capital_in{large, medium, small}, capital_out{large, medium, small}, data_available} を返します（直近の取引日のみ、履歴なし）。data_available が false の場合、その銘柄（指数など）には資金フローデータがないことを示し、その他のフィールドは返されますがすべて意味のないゼロ値です。各数値は現在約 10000 倍小さく返されます（上流の不具合で修正中）。大口・中口・小口の比率の比較にのみ使い、金額として扱わないでください",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
       }
     },
     "capital_flow": {
       "title": "資金フロー",
-      "description": "銘柄の直近の取引日の分単位の資金純流入を取得します。それより前の日の履歴はありません（過去の日は candlesticks の出来高と売買代金を使います）。トップレベル配列 {timestamp, inflow} を返します。時刻は取引所の現地時間（HK/CN/SG +08:00、US America/New_York）です",
+      "description": "銘柄の直近の取引日の分単位の資金純流入を取得します。それより前の日の履歴はありません（過去の日は candlesticks の出来高と売買代金を使います）。トップレベル配列 {timestamp, inflow} を返します。inflow は現在約 10000 倍小さく返されます（上流の不具合で修正中）。時点間の比較にのみ使い、金額としてユーザーに伝えないでください。時刻は取引所の現地時間（HK/CN/SG +08:00、US America/New_York）です",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
       }
@@ -575,7 +575,7 @@
     },
     "financial_report": {
       "title": "財務諸表",
-      "description": "財務諸表の科目を時系列で取得します。各科目の報告期ごとの値に前年比、構成比、業種内順位が付きます。kind で IS、BS、CF、または 3 つすべて（既定）を選びます。科目の推移を追う、または諸表をまたいで見るときに使います。financial_statement は 1 つの諸表を報告期ごとに、financial_report_latest は最新期の主要数値を返します。四半期の値は単独四半期で、TTM はありません。periods（既定 8）で各系列の期数を制限します。返り値は {report, list{i_s|b_s|c_f{indicators[]{accounts[]{name, values[]}}}}}。米国口座が kind を指定せずに `.US` 銘柄を照会すると米国向けの形（is_list/bs_list/cf_list）になります。",
+      "description": "財務諸表の科目を時系列で取得します。各科目の報告期ごとの値に前年比（パーセント値）、構成比、業種内順位が付きます。kind で IS、BS、CF、または 3 つすべて（既定）を選びます。科目の推移を追う、または諸表をまたいで見るときに使います。financial_statement は 1 つの諸表を報告期ごとに、financial_report_latest は最新期の主要数値を返します。四半期の値は単独四半期で、TTM はありません。periods（既定 8）で各系列の期数を制限します。返り値は {report, list{i_s|b_s|c_f{indicators[]{accounts[]{name, values[]}}}}}。米国口座が kind を指定せずに `.US` 銘柄を照会すると米国向けの形（is_list/bs_list/cf_list）になります。",
       "properties": {
         "symbol": "銘柄コード。例：`\"AAPL.US\"`",
         "kind": "諸表の種類（大文字・小文字を区別しない）：`IS`（損益計算書）、`BS`（貸借対照表）、`CF`（キャッシュフロー計算書）、`ALL`（デフォルト、すべて）。それ以外の値はエラーになります",
@@ -774,7 +774,7 @@
     },
     "industry_valuation": {
       "title": "業種バリュエーション",
-      "description": "同業種の比較対象企業とのバリュエーション比較を取得します。list[]{symbol, name, market, currency, price_close, market_value, pe, pb, ps, div_yld（配当利回り、%）, roe, roa, net_margin, eps, bps, dps, div_payout_ratio, net_income, …, history[]{date, pe, pb, ps}} を返します",
+      "description": "同業種の比較対象企業とのバリュエーション比較を取得します。list[]{symbol, name, market, currency, price_close, market_value, pe, pb, ps, div_yld（配当利回り）, roe, roa, net_margin, eps, bps, dps, div_payout_ratio, net_income, …, history[]{date, pe, pb, ps}} を返します。div_yld、roe、roa、div_payout_ratio はパーセント値です",
       "properties": {
         "symbol": "銘柄コード（例：`\"700.HK\"`）。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
       }
@@ -1364,7 +1364,7 @@
     },
     "financial_report_snapshot": {
       "title": "決算スナップショット",
-      "description": "決算スナップショットを取得します：report_desc（テキスト要約）、fo_revenue/fo_ebit/fo_eps（実績 vs 予想、yoy/cmp を含む）、fr_* 財務比率（ROE、利益率、資産、キャッシュフロー）。report_period：qf/saf/af。フラットなオブジェクトを返します：name、ticker、market、currency、report、fiscal_year、fiscal_period、fp_start、fp_end、opt_reports、report_desc。fo_* は {value, yoy, …}、fr_* は単純な文字列（比率）または {value, yoy}（金額）です",
+      "description": "決算スナップショットを取得します：report_desc（テキスト要約）、fo_revenue/fo_ebit/fo_eps（実績 vs 予想、yoy/cmp を含む）、fr_* 財務比率（ROE、利益率、資産、キャッシュフロー）。report_period：qf/saf/af。フラットなオブジェクトを返します：name、ticker、market、currency、report、fiscal_year、fiscal_period、fp_start、fp_end、opt_reports、report_desc。fo_* は {value, yoy, …}、fr_* は単純な文字列（比率）または {value, yoy}（金額）です。比率とすべての yoy はパーセント値です（12.5 は 12.5%）",
       "properties": {
         "symbol": "銘柄コード。例：`\"AAPL.US\"`",
         "report_period": "決算期間：`qf`（四半期決算）、`saf`（半期決算）、`af`（通期決算）",
@@ -1446,7 +1446,7 @@
     },
     "rank_list": {
       "title": "注目度ランキング銘柄一覧",
-      "description": "注目度ランキングの key を指定して銘柄ランキング一覧を取得します。key は rank_categories の second_tags[].key から取得します（例：hot_all-us、hot_up-hk、trade_heat-us）。market: key の接尾辞から推定、または明示的に指定。limit: 返却件数（デフォルト 20）。lists[]{symbol, name, last_done, chg(小数), inflow, market_cap, pre_post_price, pre_post_chg, amplitude, turnover_rate, volume_rate, five_day_chg, ten_day_chg, twenty_day_chg, this_year_chg, industry}, updated_at を返します。",
+      "description": "注目度ランキングの key を指定して銘柄ランキング一覧を取得します。key は rank_categories の second_tags[].key から取得します（例：hot_all-us、hot_up-hk、trade_heat-us）。market: key の接尾辞から推定、または明示的に指定。limit: 返却件数（デフォルト 20）。lists[]{symbol, name, last_done, chg, inflow, market_cap, pre_post_price, pre_post_chg, amplitude, turnover_rate, volume_rate, five_day_chg, ten_day_chg, twenty_day_chg, this_year_chg, industry}, updated_at を返します。*_chg はすべて小数の比率です（0.0523 は +5.23%）。",
       "properties": {
         "key": "ランキング key。rank_categories の second_tags[].key から取得。例：hot_all-us、hot_up-hk。市場接尾辞のない key（例：hot_all）は market に基づいて補完されます",
         "market": "市場の指定：US/HK/CN/SG。key に市場接尾辞がある場合は接尾辞が優先され、それ以外はデフォルト US",

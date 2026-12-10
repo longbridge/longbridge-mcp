@@ -98,7 +98,9 @@ to be an object, so the schema is an object with one branch per outcome:
   market-data access) is the error envelope itself: `error_code`,
   `error_reason` (a fixed list, branch on it), `message`, `recoverable`
   (`backoff`, `reauth`, `unauthorized`, `fix_params` or `none`) and
-  `retryable`. A call with `_jq` gets this branch too: errors are never filtered.
+  `retryable` (whether the identical call could succeed later; a `fix_params`
+  error is still meant to be called again with corrected arguments). A call
+  with `_jq` gets this branch too: errors are never filtered.
 - **Dry run**: the preview of a write that needs confirmation, with
   `dry_run: true` and the `confirmation_code`, with or without `_jq`.
 - **Unvalidated**: a response that does not match the declared schema is still
@@ -112,6 +114,11 @@ and a machine-readable `_truncated` marker (`arrays[{path, kept, total,
 kept_items, rest_jq}]`, `full_bytes`) appears in the result `_meta` and in
 `structuredContent` next to the data, `items` or `jq_result`. `rest_jq` is a
 `_jq` slice of the full response that returns the items left out.
+
+A size argument outside its published range (`limit`, `count`, `page_size`,
+`size`) is clamped into it and reported in `_meta.clamped`; an AP order list
+cut to a page reports `_meta.page`. Because most clients show the model only
+the content, both are also repeated in a `Note:` text block before the data.
 
 `structuredContent` repeats the data that is already in the text content, so a
 client that reads both receives roughly twice the payload. Clients that pass

@@ -355,25 +355,27 @@ fn marker(cuts: &[Cut], full_bytes: usize, hint: RestHint) -> Value {
 
 /// The JSON schema of [`marker`], declared in every published output schema.
 pub fn marker_schema() -> Value {
+    // Repeated in every tool's `outputSchema`: field names carry the meaning,
+    // so only the fields that need explaining get a description.
     serde_json::json!({
         "type": "object",
-        "description": "Present only when the response was trimmed to fit the client's size limit: the listed arrays are partial.",
+        "description": "Only when trimmed: the listed arrays are partial.",
         "properties": {
             "arrays": {
                 "type": "array",
                 "items": {
                     "type": "object",
                     "properties": {
-                        "path": { "type": "string", "description": "jq path of the cut array in the returned data; `.` is the data itself." },
-                        "kept": { "type": "integer", "description": "Items returned." },
-                        "total": { "type": "integer", "description": "Items in the full response." },
-                        "kept_items": { "type": "string", "enum": ["first", "latest"], "description": "Whether the returned items are the first ones or the latest (time series)." },
-                        "rest_jq": { "type": "string", "description": "A `_jq` slice that returns the items left out, applied to the tool's full response." }
+                        "path": { "type": "string", "description": "jq path of the cut array in the returned data." },
+                        "kept": { "type": "integer" },
+                        "total": { "type": "integer" },
+                        "kept_items": { "type": "string", "enum": ["first", "latest"] },
+                        "rest_jq": { "type": "string", "description": "`_jq` on the full response that returns the rest." }
                     },
                     "required": ["path", "kept", "total", "kept_items"]
                 }
             },
-            "full_bytes": { "type": "integer", "description": "Size of the full response in bytes." }
+            "full_bytes": { "type": "integer" }
         },
         "required": ["arrays", "full_bytes"]
     })
