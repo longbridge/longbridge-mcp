@@ -28,6 +28,29 @@ use serde_json::{Map, Value, json};
 
 use crate::tools::support::response_limit::{TRUNCATED, marker_schema};
 
+/// Every `error_reason` an error envelope can carry.
+pub const ERROR_REASONS: &[&str] = &[
+    "rate_limited",
+    "auth_expired",
+    "unauthorized",
+    "scope_missing",
+    "region_restricted",
+    "account_restricted",
+    "wrong_account_mode",
+    "not_available",
+    "no_quote_access",
+    "no_quote_data",
+    "no_history_access",
+    "history_quota_exhausted",
+    "index_unsupported",
+    "no_data",
+    "invalid_params",
+    "invalid_request",
+    "upstream_unavailable",
+    "upstream_error",
+    "internal_error",
+];
+
 /// Key of the branch that carries a `_jq` filter's output.
 pub const JQ_RESULT: &str = "jq_result";
 
@@ -69,13 +92,8 @@ pub fn advertised(data: &Map<String, Value>, writes: bool) -> Map<String, Value>
             "type": "object",
             "description": "An error the tool reports without failing the call (for example no data or no market-data access).",
             "properties": {
-                "error_code": { "type": "string", "description": "Stable class to branch on, e.g. rate_limited, auth_expired, scope_missing, no_quote_access, no_data, invalid_params, upstream_unavailable." },
-                "upstream_code": { "type": ["integer", "null"], "description": "The upstream business code, when there is one." },
-                "message": { "type": "string" },
-                "recoverable": {
-                    "type": "string",
-                    "enum": ["backoff", "fix_params", "reauth", "unauthorized", "none"]
-                },
+                "error_code": { "type": ["integer", "string"], "description": "The upstream business code (a number), or this server's own code (a string)." },
+                "error_reason": { "type": "string", "enum": ERROR_REASONS, "description": "What happened, stable across upstream codes: branch on this." },
                 "retryable": { "type": "boolean", "description": "Whether the same call can succeed later unchanged. false: do not retry it." },
                 "hint": { "type": ["string", "null"] },
                 "note": { "type": "string" }
