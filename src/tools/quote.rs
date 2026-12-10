@@ -13,6 +13,7 @@ use crate::tools::support::http_client::{
     http_post_tool_reshape, http_post_value,
 };
 use crate::tools::support::parse;
+use crate::tools::support::parse::{PERIOD_VALUES, TRADE_SESSIONS_VALUES};
 use crate::tools::support::tolerant::{
     tolerant_bool, tolerant_i64, tolerant_option_string, tolerant_option_usize,
     tolerant_option_vec_i32, tolerant_option_vec_string, tolerant_usize, tolerant_vec_string,
@@ -64,8 +65,9 @@ pub struct SymbolCountParam {
 pub struct CandlesticksParam {
     /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
     pub symbol: String,
-    /// Period: 1m, 5m, 15m, 30m, 60m, day, week, month, year (default: day)
+    /// Candle period. Minute periods are `1m`–`60m` (`60m` is one hour); `120m`–`240m` are 2–4 hours.
     #[serde(default = "default_candlestick_period")]
+    #[schemars(extend("enum" = PERIOD_VALUES, "default" = "day"))]
     pub period: String,
     /// Number of candlesticks (optional, max 1000; default 100)
     #[serde(
@@ -76,8 +78,9 @@ pub struct CandlesticksParam {
     /// Whether to forward-adjust for splits/dividends (default: false / no adjust)
     #[serde(default, deserialize_with = "tolerant_bool")]
     pub forward_adjust: bool,
-    /// Trade sessions: "intraday" (regular hours only) or "all" (include pre-market and post-market; default "all")
+    /// Trade sessions: `intraday` is regular hours only; `all` adds pre-market and post-market.
     #[serde(default = "default_trade_sessions")]
+    #[schemars(extend("enum" = TRADE_SESSIONS_VALUES, "default" = "all"))]
     pub trade_sessions: String,
 }
 
@@ -97,8 +100,9 @@ fn default_trade_sessions() -> String {
 pub struct HistoryCandlesticksByOffsetParam {
     /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
     pub symbol: String,
-    /// Period: 1m, 5m, 15m, 30m, 60m, day, week, month, year (default: day)
+    /// Candle period. Minute periods are `1m`–`60m` (`60m` is one hour); `120m`–`240m` are 2–4 hours.
     #[serde(default = "default_candlestick_period")]
+    #[schemars(extend("enum" = PERIOD_VALUES, "default" = "day"))]
     pub period: String,
     /// Whether to forward-adjust for splits/dividends (default: false / no adjust)
     #[serde(default, deserialize_with = "tolerant_bool")]
@@ -114,8 +118,9 @@ pub struct HistoryCandlesticksByOffsetParam {
         deserialize_with = "tolerant_usize"
     )]
     pub count: usize,
-    /// Trade sessions: "intraday" (regular hours only) or "all" (include pre-market and post-market; default "all")
+    /// Trade sessions: `intraday` is regular hours only; `all` adds pre-market and post-market.
     #[serde(default = "default_trade_sessions")]
+    #[schemars(extend("enum" = TRADE_SESSIONS_VALUES, "default" = "all"))]
     pub trade_sessions: String,
 }
 
@@ -123,8 +128,9 @@ pub struct HistoryCandlesticksByOffsetParam {
 pub struct HistoryCandlesticksByDateParam {
     /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
     pub symbol: String,
-    /// Period: 1m, 5m, 15m, 30m, 60m, day, week, month, year (default: day)
+    /// Candle period. Minute periods are `1m`–`60m` (`60m` is one hour); `120m`–`240m` are 2–4 hours.
     #[serde(default = "default_candlestick_period")]
+    #[schemars(extend("enum" = PERIOD_VALUES, "default" = "day"))]
     pub period: String,
     /// Whether to forward-adjust for splits/dividends (default: false / no adjust)
     #[serde(default, deserialize_with = "tolerant_bool")]
@@ -133,8 +139,9 @@ pub struct HistoryCandlesticksByDateParam {
     pub start: Option<String>,
     /// End date (yyyy-mm-dd), optional
     pub end: Option<String>,
-    /// Trade sessions: "intraday" (regular hours only) or "all" (include pre-market and post-market; default "all")
+    /// Trade sessions: `intraday` is regular hours only; `all` adds pre-market and post-market.
     #[serde(default = "default_trade_sessions")]
+    #[schemars(extend("enum" = TRADE_SESSIONS_VALUES, "default" = "all"))]
     pub trade_sessions: String,
 }
 

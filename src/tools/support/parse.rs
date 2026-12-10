@@ -83,6 +83,17 @@ pub fn parse_period(s: &str) -> Result<Period, McpError> {
     }
 }
 
+/// The canonical `period` values [`parse_period`] accepts, most used first:
+/// the published `enum` (a client shows only the first few). Aliases such as
+/// `1d` or `daily` are still accepted but not advertised.
+pub const PERIOD_VALUES: &[&str] = &[
+    "day", "week", "month", "1m", "5m", "15m", "30m", "60m", "year", "quarter", "2m", "3m", "10m",
+    "20m", "45m", "120m", "180m", "240m",
+];
+
+/// The `trade_sessions` values [`parse_trade_sessions`] accepts.
+pub const TRADE_SESSIONS_VALUES: &[&str] = &["all", "intraday"];
+
 pub fn parse_trade_sessions(s: &str) -> Result<TradeSessions, McpError> {
     match s.trim().to_lowercase().as_str() {
         "intraday" => Ok(TradeSessions::Intraday),
@@ -93,6 +104,10 @@ pub fn parse_trade_sessions(s: &str) -> Result<TradeSessions, McpError> {
         )),
     }
 }
+
+/// The market codes [`parse_market`] accepts. A tool that supports only some
+/// markets, or more, publishes its own list instead.
+pub const MARKET_VALUES: &[&str] = &["US", "HK", "CN", "SG"];
 
 pub fn parse_market(s: &str) -> Result<Market, McpError> {
     s.trim().to_uppercase().parse::<Market>().map_err(|_| {
@@ -629,6 +644,28 @@ mod tests {
             parse_trade_sessions(" INTRADAY ").unwrap(),
             TradeSessions::Intraday
         ));
+    }
+
+    #[test]
+    fn every_advertised_period_and_session_parses() {
+        for value in PERIOD_VALUES {
+            assert!(
+                parse_period(value).is_ok(),
+                "advertised period {value} must parse"
+            );
+        }
+        for value in MARKET_VALUES {
+            assert!(
+                parse_market(value).is_ok(),
+                "advertised market {value} must parse"
+            );
+        }
+        for value in TRADE_SESSIONS_VALUES {
+            assert!(
+                parse_trade_sessions(value).is_ok(),
+                "advertised trade_sessions {value} must parse"
+            );
+        }
     }
 
     #[test]
