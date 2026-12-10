@@ -888,6 +888,8 @@ pub(crate) use jq_sandbox::{
 mod fund;
 mod fundamental;
 mod fx;
+#[cfg(test)]
+mod governance;
 mod grid;
 mod ipo;
 mod jq;
