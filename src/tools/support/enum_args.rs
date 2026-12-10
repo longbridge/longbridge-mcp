@@ -4,8 +4,10 @@
 //! A model that writes `"hk"`, `"monthly"` or `"close-at-last"` where the
 //! schema advertises `"HK"`, `"Monthly"` or `"close_at_last"` means the
 //! advertised value; failing that call only makes it probe again. When a
-//! string matches exactly one advertised value once case, surrounding spaces
-//! and `_` / `-` / space separators are ignored, it is replaced by that value.
+//! string matches exactly one advertised value once surrounding spaces and
+//! `_` / `-` / space separators are ignored (and, for values without a digit,
+//! case), it is replaced by that value. Case is kept for values with a digit,
+//! where it carries meaning: `1M` (a month) must not become `1m` (a minute).
 //! Anything else is left untouched for the tool's own parser, so aliases and
 //! legacy codes that the enum does not list (`1h`, `"0"`) keep working.
 
@@ -97,12 +99,16 @@ fn canonicalize(value: &mut Value, allowed: &[Value]) {
     }
 }
 
-/// `s` lowercased, with spaces, `_` and `-` removed.
-fn loose_key(s: &str) -> String {
-    s.chars()
-        .filter(|c| !matches!(c, ' ' | '_' | '-'))
-        .flat_map(char::to_lowercase)
-        .collect()
+/// The key two spellings of one choice share: `s` with spaces, `_` and `-`
+/// removed, lowercased unless it contains a digit. In `1m` / `1M` case is the
+/// difference between a minute and a month, so it must match exactly.
+pub fn loose_key(s: &str) -> String {
+    let kept = s.chars().filter(|c| !matches!(c, ' ' | '_' | '-'));
+    if s.chars().any(|c| c.is_ascii_digit()) {
+        kept.collect()
+    } else {
+        kept.flat_map(char::to_lowercase).collect()
+    }
 }
 
 #[cfg(test)]
@@ -166,6 +172,44 @@ mod tests {
             arguments,
             "aliases, legacy codes and params without an enum must pass through unchanged"
         );
+    }
+
+    #[test]
+    fn case_is_kept_for_values_with_a_digit() {
+        let periods = [json!("1m"), json!("5m"), json!("day")];
+        let mut month = json!("1M");
+        canonicalize(&mut month, &periods);
+        assert_eq!(
+            month,
+            json!("1M"),
+            "1M (a month) must not become 1m (a minute)"
+        );
+        let mut minute = json!(" 1-m ");
+        canonicalize(&mut minute, &periods);
+        assert_eq!(minute, json!("1m"), "separators are still ignored");
+        let mut day = json!("DAY");
+        canonicalize(&mut day, &periods);
+        assert_eq!(day, json!("day"), "letters-only values still fold case");
+    }
+
+    #[test]
+    fn quant_run_and_ah_premium_keep_a_month_period_as_given() {
+        for name in ["quant_run", "ah_premium"] {
+            let tool = crate::tools::all_tools_full_cached()
+                .iter()
+                .find(|tool| tool.name == name)
+                .expect("the tool is registered");
+            let mut arguments = json!({"period": "1M"})
+                .as_object()
+                .expect("arguments are an object")
+                .clone();
+            normalize_arguments(&tool.input_schema, &mut arguments);
+            assert_eq!(
+                arguments["period"],
+                json!("1M"),
+                "{name}: 1M must reach the tool as given, not as 1m"
+            );
+        }
     }
 
     #[test]

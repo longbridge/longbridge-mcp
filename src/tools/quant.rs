@@ -178,6 +178,10 @@ mod tests {
             period_to_line_type("60m").ok(),
             "1h is still accepted as 60m"
         );
+        assert!(
+            period_to_line_type("1M").is_err(),
+            "1M is refused rather than read as a minute"
+        );
     }
 
     #[test]

@@ -16,6 +16,50 @@ use std::collections::BTreeMap;
 
 use rmcp::schemars::JsonSchema;
 use rmcp::serde::Serialize;
+use serde_json::Value;
+
+/// Every `trade_status` of a quote row: the names of the SDK's quote
+/// `TradeStatus` the tools map the wire code to.
+pub const TRADE_STATUS_VALUES: &[&str] = &[
+    "Normal",
+    "Halted",
+    "Delisted",
+    "Fuse",
+    "PrepareList",
+    "CodeMoved",
+    "ToBeOpened",
+    "SplitStockHalts",
+    "Expired",
+    "WarrantPrepareList",
+    "SuspendTrade",
+];
+
+/// Every `trade_session`: the names of the SDK's `TradeSession`.
+pub const TRADE_SESSION_VALUES: &[&str] = &["Intraday", "Pre", "Post", "Overnight"];
+
+/// Every `direction` of a trade tick: the names of the SDK's
+/// `TradeDirection`.
+pub const TRADE_DIRECTION_VALUES: &[&str] = &["Neutral", "Down", "Up"];
+
+/// Every `warrant_type`: the names of the SDK's `WarrantType`.
+pub const WARRANT_TYPE_VALUES: &[&str] = &["Unknown", "Call", "Put", "Bull", "Bear", "Inline"];
+
+/// Every warrant listing `status`: the names of the SDK's `WarrantStatus`.
+pub const WARRANT_STATUS_VALUES: &[&str] = &["Unknown", "Suspend", "PrepareList", "Normal"];
+
+/// Every candlestick `adjust` label, set by the tool from the request.
+pub const ADJUST_VALUES: &[&str] = &["none", "forward"];
+
+/// The `enum` of an optional field: `values`, plus `null`, which the field's
+/// type already admits. It narrows the strings the field can hold, not
+/// whether it may be empty.
+pub fn nullable_enum(values: &[&str]) -> Vec<Value> {
+    values
+        .iter()
+        .map(|value| Value::from(*value))
+        .chain([Value::Null])
+        .collect()
+}
 
 /// Returned by `ah_premium`: A/H premium K-lines for a dual-listed stock.
 #[derive(Debug, Serialize, JsonSchema)]
@@ -247,9 +291,11 @@ pub struct Candlestick {
     pub turnover: Option<String>,
     /// Trading session of the bar: Intraday, Pre, Post or Overnight.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("enum" = nullable_enum(TRADE_SESSION_VALUES)))]
     pub trade_session: Option<String>,
     /// Price adjustment: "none" (raw prices) or "forward" (forward-adjusted
     /// for splits and dividends).
+    #[schemars(extend("enum" = ADJUST_VALUES))]
     pub adjust: String,
 }
 
@@ -538,6 +584,7 @@ pub struct OptionQuoteRow {
     pub timestamp: Option<String>,
     /// Trading status name, e.g. "Normal".
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("enum" = nullable_enum(TRADE_STATUS_VALUES)))]
     pub trade_status: Option<String>,
     /// Implied volatility (decimal string).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -661,9 +708,8 @@ pub struct Participant {
 /// One `quote` row.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct QuoteRow {
-    /// Security symbol, e.g. "700.HK".
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub symbol: Option<String>,
+    /// Security symbol, e.g. "700.HK". Every row carries it.
+    pub symbol: String,
     /// Latest price of the regular session (decimal string).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_done: Option<String>,
@@ -690,6 +736,7 @@ pub struct QuoteRow {
     pub timestamp: Option<String>,
     /// Trading status name, e.g. "Normal".
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("enum" = nullable_enum(TRADE_STATUS_VALUES)))]
     pub trade_status: Option<String>,
     /// US pre-market session; absent when it has not traded.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -930,9 +977,11 @@ pub struct TradeTick {
     pub trade_type: Option<String>,
     /// Neutral, Down or Up.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("enum" = nullable_enum(TRADE_DIRECTION_VALUES)))]
     pub direction: Option<String>,
     /// Intraday, Pre, Post or Overnight.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("enum" = nullable_enum(TRADE_SESSION_VALUES)))]
     pub trade_session: Option<String>,
 }
 
@@ -958,6 +1007,7 @@ pub struct TradingSessionWindow {
     pub end_time: Option<String>,
     /// Intraday, Pre, Post or Overnight.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("enum" = nullable_enum(TRADE_SESSION_VALUES)))]
     pub trade_session: Option<String>,
 }
 
@@ -987,9 +1037,11 @@ pub struct WarrantListRow {
     pub name: Option<String>,
     /// Call, Put, Bull, Bear or Inline.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("enum" = nullable_enum(WARRANT_TYPE_VALUES)))]
     pub warrant_type: Option<String>,
     /// Listing status name, e.g. "Normal".
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("enum" = nullable_enum(WARRANT_STATUS_VALUES)))]
     pub status: Option<String>,
     /// Latest price (decimal string).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1088,6 +1140,7 @@ pub struct WarrantQuoteRow {
     pub timestamp: Option<String>,
     /// Trading status name, e.g. "Normal".
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("enum" = nullable_enum(TRADE_STATUS_VALUES)))]
     pub trade_status: Option<String>,
     /// Implied volatility (decimal string).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1140,6 +1193,107 @@ mod tests {
             .expect("a schema serializes to JSON");
         let result = validate(&value, &schema, &schema, "");
         assert!(result.is_ok(), "{value} must match the schema: {result:?}");
+    }
+
+    /// The names `serde` gives every variant `P::try_from` decodes from a
+    /// wire code in `codes`, converted to the SDK type `S`.
+    fn names<P, S>(codes: std::ops::RangeInclusive<i32>) -> Vec<String>
+    where
+        P: TryFrom<i32>,
+        S: From<P> + Serialize,
+    {
+        let mut names: Vec<String> = Vec::new();
+        for code in codes {
+            if let Ok(decoded) = P::try_from(code) {
+                let name = serde_json::to_value(S::from(decoded))
+                    .expect("an SDK enum serializes")
+                    .as_str()
+                    .expect("an SDK enum serializes to its name")
+                    .to_string();
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+        names.sort();
+        names
+    }
+
+    fn sorted(values: &[&str]) -> Vec<String> {
+        let mut values: Vec<String> = values.iter().map(|v| v.to_string()).collect();
+        values.sort();
+        values
+    }
+
+    /// The published enums are exactly what the tools' code-to-name mapping
+    /// (`map_enum_path`) can produce with this SDK; an SDK upgrade that adds
+    /// a variant fails here instead of pushing responses to `unvalidated`.
+    #[test]
+    fn returned_enums_match_the_sdk() {
+        use longbridge::quote::{
+            TradeDirection, TradeSession, TradeStatus, WarrantStatus, WarrantType,
+        };
+        let codes = -10..=1_000;
+        assert_eq!(
+            names::<TradeStatus, TradeStatus>(codes.clone()),
+            sorted(TRADE_STATUS_VALUES),
+            "trade_status"
+        );
+        assert_eq!(
+            names::<longbridge_proto::quote::TradeSession, TradeSession>(codes.clone()),
+            sorted(TRADE_SESSION_VALUES),
+            "trade_session"
+        );
+        assert_eq!(
+            names::<TradeDirection, TradeDirection>(codes.clone()),
+            sorted(TRADE_DIRECTION_VALUES),
+            "direction"
+        );
+        assert_eq!(
+            names::<WarrantType, WarrantType>(codes.clone()),
+            sorted(WARRANT_TYPE_VALUES),
+            "warrant_type"
+        );
+        assert_eq!(
+            names::<WarrantStatus, WarrantStatus>(codes),
+            sorted(WARRANT_STATUS_VALUES),
+            "warrant status"
+        );
+    }
+
+    #[test]
+    fn state_fields_publish_their_values() {
+        let quote = serde_json::to_value(rmcp::schemars::schema_for!(Vec<QuoteRow>))
+            .expect("a schema serializes to JSON");
+        let row = &quote["$defs"]["QuoteRow"];
+        assert_eq!(
+            row["required"],
+            serde_json::json!(["symbol"]),
+            "every quote row names its symbol"
+        );
+        assert_eq!(
+            row["properties"]["trade_status"]["enum"],
+            serde_json::json!(nullable_enum(TRADE_STATUS_VALUES)),
+            "trade_status lists its values"
+        );
+        check::<Vec<QuoteRow>>(
+            serde_json::json!([{ "symbol": "700.HK", "trade_status": "Halted" }]),
+        );
+        let wrong = serde_json::json!([{ "symbol": "700.HK", "trade_status": "Paused" }]);
+        assert!(
+            validate(&wrong, &quote, &quote, "").is_err(),
+            "a status outside the SDK's names is a schema violation"
+        );
+        check::<Vec<Candlestick>>(serde_json::json!([
+            { "close": "1", "trade_session": "Overnight", "adjust": "forward" }
+        ]));
+        let candles = serde_json::to_value(rmcp::schemars::schema_for!(Vec<Candlestick>))
+            .expect("a schema serializes to JSON");
+        let wrong = serde_json::json!([{ "close": "1", "adjust": "backward" }]);
+        assert!(
+            validate(&wrong, &candles, &candles, "").is_err(),
+            "adjust is none or forward"
+        );
     }
 
     #[test]

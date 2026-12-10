@@ -21,6 +21,7 @@ use crate::error::Error;
 use crate::serialize::{strip_nulls, strip_trailing_zeros};
 use crate::tools::support::confirm::{Confirmer, Decision};
 use crate::tools::support::dry_run;
+use crate::tools::support::enum_args::loose_key;
 use crate::tools::support::http_client::http_get_tool;
 use crate::tools::support::parse;
 use crate::tools::support::tolerant::{
@@ -72,35 +73,83 @@ pub struct TodayOrdersParam {
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct OrderPageParam {
     /// Only orders of this side. Omit for both.
-    #[serde(alias = "us_action")]
     #[schemars(extend("enum" = SIDE_VALUES))]
     pub side: Option<String>,
-    /// Return just this page, counted from 1 (default: every order, up to
-    /// 500).
-    #[serde(alias = "us_page")]
+    /// Return just this page, counted from 1 (default: every order).
     #[schemars(range(min = 1))]
     pub page: Option<i32>,
     /// Orders per page when paging (default 50).
-    #[serde(alias = "us_limit")]
     #[schemars(range(min = 1, max = 500))]
     pub page_size: Option<i32>,
+    /// Side filter for US accounts only; ignored for AP accounts.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub us_action: Option<String>,
+    /// Page for US accounts only; ignored for AP accounts.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub us_page: Option<i32>,
+    /// Page size for US accounts only; ignored for AP accounts.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub us_limit: Option<i32>,
+}
+
+/// The paging an AP order list was cut to, reported in the result's
+/// `_meta.page` when orders remain beyond the page.
+#[derive(Debug, PartialEq)]
+struct ApPage {
+    page: usize,
+    page_size: usize,
+    total: usize,
+    has_more: bool,
+}
+
+impl ApPage {
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "page": self.page,
+            "page_size": self.page_size,
+            "total": self.total,
+            "has_more": self.has_more,
+        })
+    }
 }
 
 impl OrderPageParam {
-    /// The side filter for the US order endpoint.
+    /// The side filter for the US order endpoint: `side`, else the US-only
+    /// `us_action`.
     fn us_side(&self) -> longbridge::trade::OrderSide {
-        match self.side.as_deref().map(str::trim) {
+        match self
+            .side
+            .as_deref()
+            .or(self.us_action.as_deref())
+            .map(str::trim)
+        {
             Some(s) if s.eq_ignore_ascii_case("buy") => longbridge::trade::OrderSide::Buy,
             Some(s) if s.eq_ignore_ascii_case("sell") => longbridge::trade::OrderSide::Sell,
             _ => longbridge::trade::OrderSide::Unknown,
         }
     }
 
+    /// The page for the US order endpoint: `page`, else the US-only `us_page`.
+    fn us_page(&self) -> Option<i32> {
+        self.page.or(self.us_page)
+    }
+
+    /// The page size for the US order endpoint: `page_size`, else the US-only
+    /// `us_limit`.
+    fn us_page_size(&self) -> Option<i32> {
+        self.page_size.or(self.us_limit)
+    }
+
     /// Applies the side filter and the page to an AP order list, which the
-    /// upstream returns whole and unfiltered by side.
-    fn apply_to_ap(&self, mut orders: serde_json::Value) -> serde_json::Value {
+    /// upstream returns whole and unfiltered by side. The US-only names are
+    /// ignored here. Paging applies only when `page` or `page_size` is given;
+    /// the page is returned when it leaves orders out.
+    fn apply_to_ap(&self, mut orders: serde_json::Value) -> (serde_json::Value, Option<ApPage>) {
         let Some(list) = orders.as_array_mut() else {
-            return orders;
+            return (orders, None);
         };
         if let Some(side) = self.side.as_deref().map(str::trim) {
             list.retain(|order| {
@@ -109,16 +158,41 @@ impl OrderPageParam {
                     .is_some_and(|value| value.eq_ignore_ascii_case(side))
             });
         }
-        if self.page.is_some() || self.page_size.is_some() {
-            let size =
-                usize::try_from(self.page_size.unwrap_or(US_ORDER_PAGE_SIZE).max(1)).unwrap_or(1);
-            let page = usize::try_from(self.page.unwrap_or(1).max(1)).unwrap_or(1);
-            let start = (page - 1).saturating_mul(size).min(list.len());
-            let end = start.saturating_add(size).min(list.len());
-            *list = list.drain(start..end).collect();
+        if self.page.is_none() && self.page_size.is_none() {
+            return (orders, None);
         }
-        orders
+        let size =
+            usize::try_from(self.page_size.unwrap_or(US_ORDER_PAGE_SIZE).max(1)).unwrap_or(1);
+        let page = usize::try_from(self.page.unwrap_or(1).max(1)).unwrap_or(1);
+        let total = list.len();
+        let start = (page - 1).saturating_mul(size).min(total);
+        let end = start.saturating_add(size).min(total);
+        *list = list.drain(start..end).collect();
+        let cut = end - start < total;
+        let paging = cut.then_some(ApPage {
+            page,
+            page_size: size,
+            total,
+            has_more: end < total,
+        });
+        (orders, paging)
     }
+}
+
+/// An AP order list as a tool result, with `_meta.page` when paging cut it.
+fn ap_orders_result(
+    page: &OrderPageParam,
+    orders: serde_json::Value,
+) -> Result<CallToolResult, McpError> {
+    let (orders, paging) = page.apply_to_ap(orders);
+    let mut result = tool_json(&orders)?;
+    if let Some(paging) = paging {
+        result
+            .meta
+            .get_or_insert_with(rmcp::model::MetaObject::default)
+            .insert("page".to_string(), paging.to_json());
+    }
+    Ok(result)
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -671,7 +745,7 @@ pub async fn today_orders(
             page: 1,
             limit: US_ORDER_PAGE_SIZE,
         };
-        let mut orders = us_orders(&ctx, opts, p.page.page, p.page.page_size).await?;
+        let mut orders = us_orders(&ctx, opts, p.page.us_page(), p.page.us_page_size()).await?;
         // The US endpoint has no order-ID filter; apply it here so order_id
         // narrows the result as it does for AP accounts.
         if let Some(order_id) = p.order_id.as_deref() {
@@ -690,10 +764,7 @@ pub async fn today_orders(
         opts = opts.is_attached();
     }
     let result = ctx.today_orders(opts).await.map_err(Error::longbridge)?;
-    tool_json(
-        &p.page
-            .apply_to_ap(ap_orders_json(&result).map_err(Error::Serialize)?),
-    )
+    ap_orders_result(&p.page, ap_orders_json(&result).map_err(Error::Serialize)?)
 }
 
 /// The AP `today_orders`/`history_orders` output. Plain market/limit orders
@@ -978,7 +1049,7 @@ pub async fn history_orders(
             page: 1,
             limit: US_ORDER_PAGE_SIZE,
         };
-        let orders = us_orders(&ctx, opts, p.page.page, p.page.page_size).await?;
+        let orders = us_orders(&ctx, opts, p.page.us_page(), p.page.us_page_size()).await?;
         return tool_json(&us_orders_json(&orders));
     }
     let mut opts = longbridge::trade::GetHistoryOrdersOptions::new()
@@ -988,10 +1059,7 @@ pub async fn history_orders(
         opts = opts.symbol(symbol);
     }
     let result = ctx.history_orders(opts).await.map_err(Error::longbridge)?;
-    tool_json(
-        &p.page
-            .apply_to_ap(ap_orders_json(&result).map_err(Error::Serialize)?),
-    )
+    ap_orders_result(&p.page, ap_orders_json(&result).map_err(Error::Serialize)?)
 }
 
 /// Parse a history tool's `start_time`/`end_time` for the account's region.
@@ -1807,19 +1875,14 @@ pub const MULTI_LEG_STRATEGY_VALUES: &[&str] = &[
 /// Order types a multi-leg order can be placed as.
 pub const MULTI_LEG_ORDER_TYPE_VALUES: &[&str] = &["LO", "MO"];
 
-/// The canonical spelling of `value` among `choices`, ignoring case, `_`, `-`
-/// and spaces; an unknown value lists the choices.
+/// The canonical spelling of `value` among `choices`, by the same loose
+/// match the argument normalizer uses (`enum_args::loose_key`); an unknown
+/// value lists the choices.
 fn canonical_choice(field: &str, value: &str, choices: &[&str]) -> Result<String, McpError> {
-    let key = |s: &str| {
-        s.chars()
-            .filter(|c| !matches!(c, '_' | '-' | ' '))
-            .collect::<String>()
-            .to_lowercase()
-    };
-    let wanted = key(value);
+    let wanted = loose_key(value);
     choices
         .iter()
-        .find(|c| key(c) == wanted)
+        .find(|c| loose_key(c) == wanted)
         .map(|c| (*c).to_string())
         .ok_or_else(|| {
             McpError::invalid_params(
@@ -3672,7 +3735,7 @@ mod ap_output_tests {
     use serde_json::Value;
 
     use super::{
-        HistoryOrdersParam, OrderPageParam, TodayOrdersParam, ap_account_balance_json,
+        ApPage, HistoryOrdersParam, OrderPageParam, TodayOrdersParam, ap_account_balance_json,
         ap_order_detail_json, ap_orders_json, ap_stock_positions_json, risk_assessment_json,
     };
     use crate::serialize::to_tool_json;
@@ -3801,23 +3864,74 @@ mod ap_output_tests {
                 .expect("order paging params deserialize");
         assert_eq!(
             param.page.apply_to_ap(orders.clone()),
-            serde_json::json!([{"order_id": "4", "side": "Buy"}]),
-            "side filters before paging"
+            (
+                serde_json::json!([{"order_id": "4", "side": "Buy"}]),
+                Some(ApPage {
+                    page: 2,
+                    page_size: 2,
+                    total: 3,
+                    has_more: false
+                })
+            ),
+            "side filters before paging, and a cut list reports its page"
         );
-        let older: HistoryOrdersParam = serde_json::from_value(serde_json::json!({
-            "start_at": "2026-01-01", "end_at": "2026-01-02", "us_page": 1, "us_limit": 1
-        }))
-        .expect("the former US paging names still deserialize");
+        let first: TodayOrdersParam = serde_json::from_value(serde_json::json!({"page_size": 3}))
+            .expect("page_size alone deserializes");
+        let (_, paging) = first.page.apply_to_ap(orders.clone());
         assert_eq!(
-            (older.page.page, older.page.page_size),
-            (Some(1), Some(1)),
-            "us_page and us_limit map to page and page_size"
+            paging,
+            Some(ApPage {
+                page: 1,
+                page_size: 3,
+                total: 4,
+                has_more: true
+            }),
+            "page_size alone pages from the first page and says more remain"
         );
         let all = OrderPageParam::default();
         assert_eq!(
             all.apply_to_ap(orders.clone()),
-            orders,
+            (orders.clone(), None),
             "no filter keeps every order"
+        );
+    }
+
+    #[test]
+    fn us_only_paging_names_are_ignored_for_ap_accounts() {
+        let orders = serde_json::json!([
+            {"order_id": "1", "side": "Buy"},
+            {"order_id": "2", "side": "Sell"},
+        ]);
+        let older: HistoryOrdersParam = serde_json::from_value(serde_json::json!({
+            "start_time": "2026-01-01", "end_time": "2026-01-02",
+            "us_page": 2, "us_limit": 1, "us_action": "Sell"
+        }))
+        .expect("the US-only names still deserialize");
+        assert_eq!(
+            older.page.apply_to_ap(orders.clone()),
+            (orders, None),
+            "on AP every order comes back, unfiltered, as before"
+        );
+        assert_eq!(
+            (older.page.us_page(), older.page.us_page_size()),
+            (Some(2), Some(1)),
+            "the US path still reads us_page and us_limit"
+        );
+        assert_eq!(
+            older.page.us_side(),
+            longbridge::trade::OrderSide::Sell,
+            "the US path still filters by us_action"
+        );
+        let both: HistoryOrdersParam = serde_json::from_value(serde_json::json!({
+            "start_time": "2026-01-01", "end_time": "2026-01-02",
+            "page": 3, "us_page": 2, "side": "Buy", "us_action": "Sell"
+        }))
+        .expect("current and US-only names together deserialize");
+        assert_eq!(both.page.us_page(), Some(3), "page wins over us_page");
+        assert_eq!(
+            both.page.us_side(),
+            longbridge::trade::OrderSide::Buy,
+            "side wins over us_action"
         );
     }
 }

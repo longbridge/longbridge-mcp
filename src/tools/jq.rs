@@ -15,6 +15,7 @@ use serde_json::Value;
 use tokio::sync::Semaphore;
 
 use crate::tools::jq_sandbox::{self, Reply, SandboxError};
+use crate::tools::support::response_limit::TRUNCATED;
 
 type Filter = jaq_core::Filter<data::JustLut<Val>>;
 pub(super) const INSTRUCTIONS: &str = "All tools accept optional `_jq`, a filter expression using jq CLI syntax applied to the response; one output is returned as-is, several as a JSON array. Response shapes differ per tool (some are a top-level array, some an object; most have no `data` wrapper) and most tool descriptions say what they return. If unsure, probe cheaply with keys (object) or .[0] | keys (array) rather than fetching the full response. Omit it for the full JSON response.";
@@ -308,9 +309,15 @@ where
         Err(error) => ("busy", Failure::Busy(error.to_string())),
         Ok(slot) => match jq_sandbox::run(slot, &code, input, read_only).await {
             Ok(Reply::Values(values)) => return Ok(finish(result, values)),
-            Ok(Reply::Trimmed(blocks)) => {
+            Ok(Reply::Trimmed { blocks, marker }) => {
                 result.content = blocks.into_iter().map(ContentBlock::text).collect();
                 result.structured_content = None;
+                if let Some(marker) = marker {
+                    result
+                        .meta
+                        .get_or_insert_with(Default::default)
+                        .insert(TRUNCATED.to_string(), marker);
+                }
                 return Ok(result);
             }
             Ok(Reply::FilterError(message)) => (
@@ -663,6 +670,11 @@ fn trim(value: Value, read_only: bool) -> Reply {
         CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
         hint,
     );
+    let marker = trimmed
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.get(TRUNCATED))
+        .cloned();
     let blocks: Vec<String> = trimmed
         .content
         .iter()
@@ -680,7 +692,7 @@ fn trim(value: Value, read_only: bool) -> Reply {
              (no array to cut); narrow the _jq expression"
         ));
     }
-    Reply::Trimmed(blocks)
+    Reply::Trimmed { blocks, marker }
 }
 
 #[cfg(test)]
@@ -997,6 +1009,22 @@ mod tests {
         let kept = serde_json::from_str::<Value>(texts[1]).unwrap();
         assert!(kept.as_array().unwrap().len() < 3000);
         assert!(texts[1].len() <= MAX_RESPONSE_BYTES, "{}", texts[1].len());
+        // An array has nowhere to carry the marker in its JSON: the worker
+        // hands it back so `_meta` (and from it `structuredContent`) has it.
+        let marker = result
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.get(TRUNCATED))
+            .expect("the truncation marker survives the worker");
+        assert_eq!(
+            marker["arrays"][0]["total"], 3000,
+            "the marker counts the filter output"
+        );
+        assert_eq!(
+            marker["arrays"][0]["kept"],
+            kept.as_array().unwrap().len(),
+            "the marker matches what was kept"
+        );
         // Just under the limit passes untouched.
         let result = filtered(r#"[range(100)] | map("x" * 300)"#, json!(null)).await;
         assert_eq!(result.content.len(), 1);
@@ -1365,7 +1393,7 @@ mod tests {
             let instructions = init["result"]["instructions"].as_str().unwrap();
             assert_eq!(instructions.matches("_jq").count(), 1);
             writer.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n").await.unwrap();
-            for (id, jq, expected) in [(2, ". | {kind: type}", json!({"kind":"object"})), (3, "empty", json!([]))] {
+            for (id, jq, expected) in [(2, ". | {kind: type}", json!({"kind":"string"})), (3, "empty", json!([]))] {
                 let call = json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"now","arguments":{"_jq":jq}}});
                 writer.write_all(format!("{call}\n").as_bytes()).await.unwrap();
                 line.clear();

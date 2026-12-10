@@ -1704,13 +1704,19 @@ fn papertrading_rejection(name: &str, account_channel: &str) -> (String, serde_j
 /// than on [`longbridge::DcRegion`].
 const HK_HIDDEN_TOOLS: &[&str] = &["signals", "signal_detail"];
 
-/// Whether `account_channel` is a Longbridge Hong Kong channel: `lb` or
-/// `lb_hk`, case-insensitive and trimmed. [`McpContext::account_channel`]
-/// falls back to `lb` for a token that names no channel, so such a token
-/// counts as Hong Kong too.
+/// The Longbridge Hong Kong account channels, which [`HK_HIDDEN_TOOLS`] are
+/// withheld from. Also published as those tools' `excluded_channels` label.
+const HK_CHANNELS: &[&str] = &["lb", "lb_hk"];
+
+/// Whether `account_channel` is a Longbridge Hong Kong channel (one of
+/// [`HK_CHANNELS`]), case-insensitive and trimmed.
+/// [`McpContext::account_channel`] falls back to `lb` for a token that names
+/// no channel, so such a token counts as Hong Kong too.
 fn is_hong_kong_channel(account_channel: &str) -> bool {
     let channel = account_channel.trim();
-    channel.eq_ignore_ascii_case("lb") || channel.eq_ignore_ascii_case("lb_hk")
+    HK_CHANNELS
+        .iter()
+        .any(|hk| channel.eq_ignore_ascii_case(hk))
 }
 
 /// True when `name` is withheld from accounts on `account_channel` — i.e. it
@@ -1829,12 +1835,10 @@ fn region_note(region: longbridge::DcRegion) -> &'static str {
 /// `support::response_limit`). `structured_content` is dropped here and set
 /// again from the final text by [`attach_structured`].
 fn finish_result(name: &str, result: CallToolResult) -> CallToolResult {
-    let bytes = result
-        .content
-        .iter()
-        .filter_map(|c| c.as_text())
-        .map(|t| t.text.len())
-        .sum();
+    // A `_jq` output over the limit arrives already trimmed by its worker:
+    // count it as trimmed, at the size of the full output.
+    let bytes = support::response_limit::full_bytes(&result);
+    let trimmed_by_jq = support::response_limit::is_trimmed(&result);
     // A non-read-only tool has already run: the truncation note must not
     // suggest calling it again (with `_jq`) to get the rest.
     let hint = if is_read_only_tool(name) {
@@ -1843,6 +1847,7 @@ fn finish_result(name: &str, result: CallToolResult) -> CallToolResult {
         support::response_limit::RestHint::None
     };
     let (mut result, truncated) = support::response_limit::limit_with(result, hint);
+    let truncated = truncated || trimmed_by_jq;
     crate::metrics::record_response_size(tool_label(name), bytes, truncated);
     if truncated {
         tracing::info!(
@@ -1913,25 +1918,39 @@ fn attach_structured(name: &str, with_jq: bool, mut result: CallToolResult) -> C
         return result;
     };
     // A trimmed result is a note followed by the data: the data is last.
-    let value = result
+    let text = result
         .content
         .iter()
         .rev()
         .find_map(|content| content.as_text())
-        .map(|text| {
-            serde_json::from_str(&text.text)
-                .unwrap_or_else(|_| serde_json::Value::String(text.text.clone()))
-        })
-        .unwrap_or(serde_json::Value::Null);
-    let (mut structured, violation) = support::output_contract::structured(schema, value, with_jq);
-    // A trimmed array response carries its truncation marker only in `_meta`.
+        .map(|text| text.text.clone());
+    let (mut structured, violation) = match text.map(|text| (serde_json::from_str(&text), text)) {
+        Some((Ok(value), _)) => support::output_contract::structured(schema, value, with_jq),
+        // Text that is not JSON only because the size limit cut it is not a
+        // schema problem: deliver it as unvalidated without counting it.
+        Some((Err(_), text)) if support::response_limit::is_trimmed(&result) => {
+            (support::output_contract::clipped_text(text), None)
+        }
+        // `now` answers with a bare timestamp in its text; its output schema
+        // (an object root, as MCP requires) carries it as `{now}`.
+        Some((Err(_), now)) if name == "now" && !with_jq => {
+            support::output_contract::structured(schema, serde_json::json!({ "now": now }), false)
+        }
+        Some((Err(_), text)) => {
+            support::output_contract::structured(schema, serde_json::Value::String(text), with_jq)
+        }
+        None => support::output_contract::structured(schema, serde_json::Value::Null, with_jq),
+    };
+    // A trimmed array (or `_jq`) response carries its truncation marker only
+    // in `_meta`.
     if let (Some(marker), Some(object)) = (
         result
             .meta
             .as_ref()
             .and_then(|meta| meta.get(support::response_limit::TRUNCATED)),
         structured.as_object_mut(),
-    ) && object.contains_key(support::output_contract::ITEMS)
+    ) && (object.contains_key(support::output_contract::ITEMS)
+        || object.contains_key(support::output_contract::JQ_RESULT))
     {
         object.insert(
             support::response_limit::TRUNCATED.to_string(),
@@ -2128,7 +2147,55 @@ fn rejected_call(
         code,
         "tool call rejected before routing"
     );
-    tool_error(name, &McpError::invalid_request(message, Some(data)))
+    complete_envelope(tool_error(
+        name,
+        &McpError::invalid_request(message, Some(data)),
+    ))
+}
+
+/// Brings a call's arguments in line with the tool's published schema before
+/// it is deserialized: an older parameter name becomes its current name (and
+/// is counted), so it goes through the same checks; a near-miss enum spelling
+/// (`"hk"` for `"HK"`) becomes the advertised value; a size out of range is
+/// clamped, and returned to be reported in `_meta`. Any other value out of
+/// bounds is refused with the bound named.
+fn prepare_arguments(
+    name: &str,
+    arguments: &mut serde_json::Map<String, serde_json::Value>,
+) -> Result<Vec<support::arg_bounds::Clamp>, McpError> {
+    let Some(tool) = cached_router().get(name) else {
+        return Ok(Vec::new());
+    };
+    for old in support::legacy_params::rewrite(&tool.input_schema, arguments) {
+        crate::metrics::record_legacy_param(tool_label(name), old);
+    }
+    support::enum_args::normalize_arguments(&tool.input_schema, arguments);
+    support::arg_bounds::check(&tool.input_schema, arguments)
+}
+
+/// Key of the size arguments clamped into range, in a result's `_meta`.
+const CLAMPED: &str = "clamped";
+
+/// Adds `_meta.clamped: [{param, requested, used}]` to a result whose size
+/// arguments were moved into their published range (see
+/// `support::arg_bounds`), so the caller can tell it got a different number
+/// of rows than it asked for.
+fn report_clamps(
+    mut result: CallToolResult,
+    clamps: &[support::arg_bounds::Clamp],
+) -> CallToolResult {
+    if clamps.is_empty() {
+        return result;
+    }
+    let list = clamps
+        .iter()
+        .map(support::arg_bounds::Clamp::to_json)
+        .collect();
+    result
+        .meta
+        .get_or_insert_with(rmcp::model::MetaObject::default)
+        .insert(CLAMPED.to_string(), serde_json::Value::Array(list));
+    result
 }
 
 fn extract_context(ctx: &RequestContext<RoleServer>) -> Result<McpContext, McpError> {
@@ -2657,8 +2724,6 @@ fn cached_router() -> &'static rmcp::handler::server::router::tool::ToolRouter<L
     ROUTER.get_or_init(Longbridge::tool_router)
 }
 
-/// Recursively remove `"null"` from JSON Schema `type` arrays.
-/// When the array is left with a single element it is unwrapped to a plain string.
 /// Replace every occurrence of `from` with `to` in all strings of a JSON value.
 /// Used to retarget URLs baked into static tool metadata (see
 /// [`all_tools_full_cached`]); descriptions live both at the top level of a
@@ -2684,9 +2749,16 @@ fn replace_in_json_strings(value: &mut serde_json::Value, from: &str, to: &str) 
     }
 }
 
+/// Recursively remove `"null"` from JSON Schema `type` arrays.
+/// When the array is left with a single element it is unwrapped to a plain string.
+/// A `"default": null` goes too: with `null` gone from the type it would not
+/// match the schema it defaults (and omitting the parameter already means none).
 fn strip_null_from_type_arrays(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Object(map) => {
+            if map.get("default").is_some_and(serde_json::Value::is_null) {
+                map.remove("default");
+            }
             if let Some(serde_json::Value::Array(types)) = map.get_mut("type") {
                 let filtered: Vec<serde_json::Value> = types
                     .iter()
@@ -2878,7 +2950,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::NowResponse>(),
-        description = "Get the current UTC time. Returns {now} with an RFC3339 timestamp (e.g. \"2025-01-15T08:30:00Z\"). Use to determine current date/time before making date-based queries."
+        description = "Get the current UTC time as a bare RFC3339 string (e.g. \"2025-01-15T08:30:00Z\"); structured content carries it as {now}. Use to determine current date/time before making date-based queries."
     )]
     async fn now(&self) -> Result<CallToolResult, McpError> {
         let now = time::OffsetDateTime::now_utc()
@@ -2886,7 +2958,9 @@ impl Longbridge {
             .map_err(|e| {
                 McpError::internal_error(format!("failed to format the time: {e}"), None)
             })?;
-        tool_json(&output::NowResponse { now })
+        // The text is the bare timestamp; only `structuredContent` wraps it
+        // (see `attach_structured`).
+        Ok(CallToolResult::success(vec![ContentBlock::text(now)]))
     }
 
     /// Identify the trading account the bearer token is bound to.
@@ -3152,7 +3226,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get OHLCV candlesticks of one symbol between a start and an end date. Use it when the question names a calendar period (a year, a quarter, a month); for the latest N bars use candlesticks, for bars before or after a given time history_candlesticks_by_offset. Without start and end it returns the latest 100 bars. Returns the same bar array as candlesticks, timestamp being the bar open in exchange local time. Fails once the history-candlestick symbol quota shared with candlesticks is used up for new symbols; without quote or history access it returns an error_code placeholder."
+        description = "Get OHLCV candlesticks of one symbol between a start and an end date. Use it when the question names a calendar period (a year, a quarter, a month); for the latest N bars use candlesticks, for bars before or after a given time history_candlesticks_by_offset. Without start_date and end_date it returns the latest 100 bars. Returns the same bar array as candlesticks, timestamp being the bar open in exchange local time. Fails once the history-candlestick symbol quota shared with candlesticks is used up for new symbols; without quote or history access it returns an error_code placeholder."
     )]
     async fn history_candlesticks_by_date(
         &self,
@@ -3171,7 +3245,7 @@ impl Longbridge {
         title = "Trading Days",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true),
         output_schema = schema_for::<output::TradingDaysResponse>(),
-        description = "List the trading days and half trading days of one market between two dates. Use it to check whether a date is a trading day, find holidays or count sessions; use trading_session for trading hours, market_status for whether a market is open right now, finance_calendar (closed) for closures across markets. start and end are yyyy-mm-dd; one call covers at most 400 days and a longer span is refused, so split it into consecutive ranges. Returns {trade_days: [date], half_trade_days: [date]}, dates as yyyy-mm-dd."
+        description = "List the trading days and half trading days of one market between two dates. Use it to check whether a date is a trading day, find holidays or count sessions; use trading_session for trading hours, market_status for whether a market is open right now, finance_calendar (closed) for closures across markets. start_date and end_date are yyyy-mm-dd; one call covers at most 400 days and a longer span is refused, so split it into consecutive ranges. Returns {trade_days: [date], half_trade_days: [date]}, dates as yyyy-mm-dd."
     )]
     async fn trading_days(
         &self,
@@ -3691,7 +3765,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::account::OrderRow>>(),
-        description = "List orders placed today with status, fills and take-profit/stop-loss legs. Use it for open orders and to check state before resending an unconfirmed write; earlier days are in history_orders, fills in today_executions. Filter by symbol, side or order_id (with is_attached=true it names an attached leg). Returns a top-level array of every order (US: up to 500) unless page/page_size pick one page. US accounts get a US-specific variant: today starts 20:00 New York time yesterday, so overnight orders also appear in yesterday's history_orders (dedupe by order_id); is_attached is ignored."
+        description = "List orders placed today with status, fills and take-profit/stop-loss legs. Use it for open orders and before resending an unconfirmed write; earlier days are in history_orders, fills in today_executions. Filter by symbol, side or order_id (with is_attached=true, an attached leg). Returns a top-level array of every order (US: up to 500) unless page/page_size pick one page; _meta.page says when more remain. US accounts get a US-specific variant: today starts 20:00 New York time yesterday, so overnight orders also appear in yesterday's history_orders (dedupe by order_id); is_attached is ignored."
     )]
     async fn today_orders(
         &self,
@@ -3786,7 +3860,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::account::OrderRow>>(),
-        description = "List the account's orders submitted between start_time and end_time, excluding today. Use today_orders for today, order_detail for one order's fills and charges, history_executions for fills. A bare yyyy-mm-dd is a UTC day. Returns a top-level array of {order_id, symbol, side, status, quantity, price, submitted_at}: every order up to 500, or one page with page/page_size. US accounts get a US-specific variant: a bare date is a New York day, a range covering today includes it, and orders from 20:00 ET yesterday also appear in today_orders (dedupe by order_id)."
+        description = "List the account's orders submitted between start_time and end_time, excluding today. Use today_orders for today, order_detail for one order's fills and charges, history_executions for fills. A bare yyyy-mm-dd is a UTC day. Returns a top-level array of {order_id, symbol, side, status, quantity, price, submitted_at}: every order (US: up to 500), or one page with page/page_size (_meta.page has the total). US accounts get a US-specific variant: a bare date is a New York day, a range covering today includes it, and orders from 20:00 ET yesterday also appear in today_orders (dedupe by order_id)."
     )]
     async fn history_orders(
         &self,
@@ -4599,7 +4673,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::market::FinanceCalendarResponse>(),
-        description = "List scheduled events by day for one category: earnings (report), macro releases like CPI, NFP, rate decisions (macrodata), dividends, splits, IPOs or market closures (closed). For one stock's own events use corp_action. start defaults to today (UTC), end to start + 7 days; at most 31 days per call (longer returns the first 31 with partial: true). Pass market when only one matters: unfiltered earnings get truncated. Returns {list[]{date, count, infos[]}}; fewer infos than count means an incomplete day. report, macrodata, closed times are market-local; others UTC."
+        description = "List scheduled events by day for one category: earnings (report), macro releases like CPI, NFP, rate decisions (macrodata), dividends, splits, IPOs or market closures (closed). For one stock's own events use corp_action. start_date defaults to today (UTC), end_date to start_date + 7 days; at most 31 days per call (longer returns the first 31 with partial: true). Pass market when only one matters: unfiltered earnings get truncated. Returns {list[]{date, count, infos[]}}; fewer infos than count means an incomplete day. report, macrodata, closed times are market-local; others UTC."
     )]
     async fn finance_calendar(
         &self,
@@ -5692,7 +5766,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::social::TopicReplyItem>>(),
-        description = "Get replies to a discussion topic, paginated (page default 1, size default 20, range 1-50). Returns a top-level array of {id, topic_id, body, reply_to_id, author: {member_id, name}, images, likes_count, comments_count, created_at}."
+        description = "Get replies to a discussion topic, paginated (page default 1, page_size default 20, range 1-50). Returns a top-level array of {id, topic_id, body, reply_to_id, author: {member_id, name}, images, likes_count, comments_count, created_at}."
     )]
     async fn topic_replies(
         &self,
@@ -6627,7 +6701,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::us_market::FinancialStatementResponse>(),
-        description = "Get one financial statement (income, balance sheet or cash flow) by reporting period, newest first, with every line item. Use it for one statement in full; financial_report gives line items as series across statements, financial_report_latest only the latest headline figures. kind is required: one statement per call, no combined value. Quarterly values are single-quarter; no TTM. A report outside its enum returns an empty list. Returns {report, currency, list[]{fields[]{name, field, value, yoy}}}. Indices, ETFs and other symbols without a company record get a no-data result: do not retry."
+        description = "Get one financial statement (income, balance sheet or cash flow) by reporting period, newest first, with every line item. Use it for one statement in full; financial_report gives line items as series across statements, financial_report_latest only the latest headline figures. kind is required: one statement per call, no combined value. Quarterly values are single-quarter; no TTM. A report_period outside its enum is refused. Returns {report, currency, list[]{fields[]{name, field, value, yoy}}}. Indices, ETFs and other symbols without a company record get a no-data result: do not retry."
     )]
     async fn financial_statement(
         &self,
@@ -6651,7 +6725,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::us_market::FinancialReportKeyMetricsResponse>(),
-        description = "Get key financial metrics (fin-keyfactor) for a US symbol. report: af (annual, default), saf, qf, q1/q2/q3. Returns {currency, report, empty_fields, list: [{ff_year, ff_period, fp_end, report_txt, rpt_date, fields: [{field, name, value, yoy, …}]}]}. US accounts only; errors with DcRegionRestricted for AP accounts."
+        description = "Get key financial metrics (fin-keyfactor) for a US symbol. report_period: af (annual, default), saf, qf, q1/q2/q3. Returns {currency, report, empty_fields, list: [{ff_year, ff_period, fp_end, report_txt, rpt_date, fields: [{field, name, value, yoy, …}]}]}. US accounts only; errors with DcRegionRestricted for AP accounts."
     )]
     async fn financial_report_key_metrics(
         &self,
@@ -6723,7 +6797,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get daily valuation rank (PE/PB/PS/dividend yield industry percentile) for a security over a date range. start/end in yyyymmdd format; defaults to the last 30 days. Returns {kline_type, max_num, pe, pb, ps, dvd}, each series a list of {timestamp, rank} (rank out of max_num). Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
+        description = "Get daily valuation rank (PE/PB/PS/dividend yield industry percentile) for a security over a date range. start_date/end_date in yyyymmdd format; defaults to the last 30 days. Returns {kline_type, max_num, pe, pb, ps, dvd}, each series a list of {timestamp, rank} (rank out of max_num). Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
     )]
     async fn valuation_rank(
         &self,
@@ -7318,7 +7392,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::FinancialReportSnapshotResponse>(),
-        description = "Get financial report snapshot: report_desc (text summary), fo_revenue/fo_ebit/fo_eps (actual vs forecast with yoy/cmp), fr_* financial ratios (ROE, margins, assets, cash flow). report: qf/saf/af. Returns a flat object: name, ticker, market, currency, report, fiscal_year, fiscal_period, fp_start, fp_end, opt_reports, report_desc, fo_* as {value, yoy, …}, and fr_* either a plain string (ratios) or {value, yoy} (amounts)."
+        description = "Get financial report snapshot: report_desc (text summary), fo_revenue/fo_ebit/fo_eps (actual vs forecast with yoy/cmp), fr_* financial ratios (ROE, margins, assets, cash flow). report_period: qf/saf/af. Returns a flat object: name, ticker, market, currency, report, fiscal_year, fiscal_period, fp_start, fp_end, opt_reports, report_desc, fo_* as {value, yoy, …}, and fr_* either a plain string (ratios) or {value, yoy} (amounts)."
     )]
     async fn financial_report_snapshot(
         &self,
@@ -7485,7 +7559,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::market::RankListResponse>(),
-        description = "Get ranked stock list by leaderboard tab key. key: from rank_categories second_tags[].key (e.g. \"hot_all-us\", \"hot_up-hk\", \"trade_heat-us\"). market: inferred from key suffix (-us/-hk) or pass explicitly. size: results (default 20). Returns lists[]{symbol, name, last_done, chg(decimal), inflow, market_cap, pre_post_price, pre_post_chg, amplitude, turnover_rate, volume_rate, five_day_chg, ten_day_chg, twenty_day_chg, this_year_chg, industry}, updated_at."
+        description = "Get ranked stock list by leaderboard tab key. key: from rank_categories second_tags[].key (e.g. \"hot_all-us\", \"hot_up-hk\", \"trade_heat-us\"). market: inferred from key suffix (-us/-hk) or pass explicitly. limit: results (default 20). Returns lists[]{symbol, name, last_done, chg(decimal), inflow, market_cap, pre_post_price, pre_post_chg, amplitude, turnover_rate, volume_rate, five_day_chg, ten_day_chg, twenty_day_chg, this_year_chg, industry}, updated_at."
     )]
     async fn rank_list(
         &self,
@@ -7745,6 +7819,7 @@ impl ServerHandler for Longbridge {
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
         let client = client_bucket_from_context(&context);
+        let mut clamps = Vec::new();
         // Rewrite non-canonical US index spellings (`SPX.US`, `^GSPC.US`, …) to
         // the dotted form upstream accepts, so they don't fail as invalid symbols.
         if let Some(arguments) = request.arguments.as_mut() {
@@ -7752,18 +7827,17 @@ impl ServerHandler for Longbridge {
             // array the normalizer can rewrite after coercion.
             coerce_array_arguments(request.name.as_ref(), arguments);
             support::symbol_alias::normalize_arguments(arguments);
-            // `"hk"` for `"HK"`, `"monthly"` for `"Monthly"`: rewrite near-miss
-            // enum spellings so the call succeeds the first time.
-            if let Some(tool) = cached_router().get(request.name.as_ref()) {
-                support::enum_args::normalize_arguments(&tool.input_schema, arguments);
-                // A size or list over its published bound is refused with the
-                // bound named, instead of being clamped somewhere unseen.
-                if let Err(err) = support::arg_bounds::check(&tool.input_schema, arguments) {
+            match prepare_arguments(request.name.as_ref(), arguments) {
+                Ok(found) => clamps = found,
+                Err(err) => {
                     let label = tool_label(request.name.as_ref());
                     crate::metrics::CURRENT_CLIENT.sync_scope(client, || {
                         crate::metrics::record_tool_call(label, 0.0, true);
                     });
-                    return Ok(CallToolResponse::from(tool_error(&request.name, &err)));
+                    return Ok(CallToolResponse::from(complete_envelope(tool_error(
+                        &request.name,
+                        &err,
+                    ))));
                 }
             }
         }
@@ -7925,10 +7999,9 @@ impl ServerHandler for Longbridge {
                     Some(context) => public_result(context, &tool_name, result),
                     None => result,
                 };
-                Ok(CallToolResponse::from(attach_structured(
-                    &tool_name,
-                    with_jq,
-                    complete_envelope(result),
+                Ok(CallToolResponse::from(report_clamps(
+                    attach_structured(&tool_name, with_jq, complete_envelope(result)),
+                    &clamps,
                 )))
             })
             .await
@@ -11754,11 +11827,112 @@ mod tool_data_tests {
 }
 
 #[cfg(test)]
+mod structured_content_tests {
+    use super::*;
+
+    /// The schema `tools/list` publishes for `tool`.
+    fn published_schema(tool: &str) -> serde_json::Value {
+        let data = output_schema_map()
+            .get(tool)
+            .unwrap_or_else(|| panic!("{tool} publishes an output schema"));
+        serde_json::Value::Object(support::output_contract::advertised(
+            data,
+            !is_read_only_tool(tool),
+        ))
+    }
+
+    fn assert_conforms(tool: &str, structured: &serde_json::Value) {
+        let schema = published_schema(tool);
+        assert_eq!(
+            support::output_contract::validate(structured, &schema, &schema, ""),
+            Ok(()),
+            "{tool}: structured content must match the published schema: {structured}"
+        );
+    }
+
+    #[test]
+    fn a_jq_call_without_access_gets_the_error_branch() {
+        // quote(["700.HK"], _jq=...) without HK quote access: `jq::call`
+        // returns the envelope unfiltered, and so must structuredContent.
+        let err = McpError::internal_error(
+            "WsResponseErrorDetail { code: 301604, msg: \"no quote access\" }".to_string(),
+            Some(serde_json::json!({ "openapi_error_code": 301604 })),
+        );
+        let result = complete_envelope(tool_error("quote", &err));
+        let sc = super::attach_structured("quote", true, result)
+            .structured_content
+            .expect("a terminal envelope carries structuredContent");
+        assert!(
+            sc.get("jq_result").is_none(),
+            "the envelope must not be hidden under jq_result: {sc}"
+        );
+        assert_eq!(sc["error_reason"], "no_quote_access", "{sc}");
+        assert_eq!(sc["retryable"], false, "{sc}");
+        assert_conforms("quote", &sc);
+    }
+
+    #[test]
+    fn a_trimmed_jq_output_keeps_its_marker_in_structured_content() {
+        use support::response_limit::{RestHint, TRUNCATED, limit_with};
+        // What the `_jq` worker hands back for a large filter output: a note,
+        // the trimmed array, and the marker in `_meta`.
+        let bars: Vec<serde_json::Value> = (0..3_000)
+            .map(|i| serde_json::json!({ "timestamp": i, "close": "123.456789" }))
+            .collect();
+        let (trimmed, cut) = limit_with(
+            CallToolResult::success(vec![ContentBlock::text(
+                serde_json::Value::Array(bars).to_string(),
+            )]),
+            RestHint::AppendToFilter,
+        );
+        assert!(cut, "the output is over the limit");
+        let result = finish_result("candlesticks", trimmed);
+        assert!(
+            support::response_limit::is_trimmed(&result),
+            "finish_result keeps an already trimmed result as it is"
+        );
+        let sc = super::attach_structured("candlesticks", true, result)
+            .structured_content
+            .expect("structuredContent");
+        assert!(sc["jq_result"].is_array(), "{sc}");
+        assert_eq!(
+            sc[TRUNCATED]["arrays"][0]["total"], 3_000,
+            "the marker is machine-readable next to jq_result"
+        );
+        assert_conforms("candlesticks", &sc);
+    }
+
+    #[test]
+    fn clipped_text_is_unvalidated_but_not_a_violation() {
+        let result = finish_result(
+            "quote",
+            CallToolResult::success(vec![ContentBlock::text("x".repeat(50_000))]),
+        );
+        assert!(
+            support::response_limit::is_trimmed(&result),
+            "text over the limit is clipped"
+        );
+        let sc = super::attach_structured("quote", false, result)
+            .structured_content
+            .expect("structuredContent");
+        assert_eq!(
+            sc["schema_violation"],
+            "the response was cut to fit the size limit and is no longer valid JSON",
+            "the clip, not a schema mismatch, is named: {}",
+            sc["schema_violation"]
+        );
+        assert_conforms("quote", &sc);
+    }
+}
+
+#[cfg(test)]
 mod output_contract_fixture_tests {
     use super::*;
 
     /// The expected outputs kept as fixtures, by the tool that returns them.
-    /// `orders` is the shape of both order lists.
+    /// `orders` is the shape of both order lists. The `market` fixtures are
+    /// responses of the most-called public market-data tools, recorded from
+    /// production (long lists shortened, news text replaced).
     const FIXTURES: &[(&str, &str)] = &[
         (
             "account_balance",
@@ -11847,6 +12021,57 @@ mod output_contract_fixture_tests {
         (
             "withdrawals",
             include_str!("fixtures/account/withdrawals.expected.json"),
+        ),
+        ("quote", include_str!("fixtures/market/quote.expected.json")),
+        (
+            "candlesticks",
+            include_str!("fixtures/market/candlesticks.expected.json"),
+        ),
+        ("news", include_str!("fixtures/market/news.expected.json")),
+        (
+            "finance_calendar",
+            include_str!("fixtures/market/finance_calendar.expected.json"),
+        ),
+        (
+            "calc_indexes",
+            include_str!("fixtures/market/calc_indexes.expected.json"),
+        ),
+        (
+            "static_info",
+            include_str!("fixtures/market/static_info.expected.json"),
+        ),
+        (
+            "valuation",
+            include_str!("fixtures/market/valuation.expected.json"),
+        ),
+        (
+            "financial_statement",
+            include_str!("fixtures/market/financial_statement.expected.json"),
+        ),
+        (
+            "market_status",
+            include_str!("fixtures/market/market_status.expected.json"),
+        ),
+        (
+            "trades",
+            include_str!("fixtures/market/trades.expected.json"),
+        ),
+        (
+            "intraday",
+            include_str!("fixtures/market/intraday.expected.json"),
+        ),
+        ("depth", include_str!("fixtures/market/depth.expected.json")),
+        (
+            "trading_session",
+            include_str!("fixtures/market/trading_session.expected.json"),
+        ),
+        (
+            "history_candlesticks_by_date",
+            include_str!("fixtures/market/candlesticks.expected.json"),
+        ),
+        (
+            "history_candlesticks_by_offset",
+            include_str!("fixtures/market/candlesticks.expected.json"),
         ),
     ];
 
@@ -11964,6 +12189,118 @@ mod write_result_contract_tests {
             let (_, violation) = support::output_contract::structured(schema, value, false);
             assert!(violation.is_none(), "{tool}: {violation:?}");
         }
+    }
+
+    fn arguments(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+        value
+            .as_object()
+            .expect("test arguments are an object")
+            .clone()
+    }
+
+    #[test]
+    fn older_parameter_names_go_through_the_same_checks() {
+        let mut args = arguments(json!({"size": 5000, "market": "us"}));
+        let clamps = prepare_arguments("screener_search", &mut args).expect("a size is clamped");
+        assert_eq!(
+            serde_json::Value::Object(args),
+            json!({"page_size": 100, "market": "US"}),
+            "size becomes page_size, is clamped to its maximum, and the market is normalized"
+        );
+        assert_eq!(
+            clamps
+                .iter()
+                .map(support::arg_bounds::Clamp::to_json)
+                .collect::<Vec<_>>(),
+            vec![json!({"param": "page_size", "requested": 5000, "used": 100})],
+            "the clamp is reported under the current name"
+        );
+        let mut args = arguments(json!({"size": 5000, "page_size": 10}));
+        prepare_arguments("screener_search", &mut args).expect("within bounds");
+        assert_eq!(
+            serde_json::Value::Object(args),
+            json!({"page_size": 10}),
+            "the current name wins over an older duplicate"
+        );
+    }
+
+    #[test]
+    fn clamps_are_reported_in_the_result_meta() {
+        let clamp = support::arg_bounds::Clamp {
+            param: "count".into(),
+            requested: json!(0),
+            used: json!(1),
+        };
+        let result = report_clamps(
+            CallToolResult::success(vec![ContentBlock::text("[]")]),
+            &[clamp],
+        );
+        assert_eq!(
+            result
+                .meta
+                .as_ref()
+                .and_then(|meta| meta.get(CLAMPED))
+                .cloned(),
+            Some(json!([{"param": "count", "requested": 0, "used": 1}])),
+            "_meta.clamped lists each clamp"
+        );
+        let untouched = report_clamps(CallToolResult::success(vec![]), &[]);
+        assert!(untouched.meta.is_none(), "no clamp, no _meta");
+    }
+
+    #[test]
+    fn refusals_before_routing_carry_retryable_and_error_reason() {
+        let envelope = |result: CallToolResult| -> serde_json::Value {
+            let text = result
+                .content
+                .first()
+                .and_then(|content| content.as_text())
+                .map(|text| text.text.clone())
+                .expect("a refusal carries a text envelope");
+            serde_json::from_str(&text).expect("the envelope is JSON")
+        };
+        let rejected = envelope(rejected_call(
+            "submit_order",
+            "unknown",
+            "not here".to_string(),
+            json!({"error_code": "tool_not_on_endpoint"}),
+        ));
+        let mut args = arguments(json!({"symbols": vec!["A.US"; 1000]}));
+        let bound = prepare_arguments("quote", &mut args).expect_err("too many symbols");
+        let bound = envelope(complete_envelope(tool_error("quote", &bound)));
+        for (label, envelope) in [("rejected_call", rejected), ("bounds", bound)] {
+            assert_eq!(
+                envelope["retryable"],
+                json!(false),
+                "{label}: retryable is set: {envelope}"
+            );
+            assert!(
+                envelope["error_reason"].is_string(),
+                "{label}: error_reason is set: {envelope}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn now_text_is_the_bare_timestamp_and_structured_content_wraps_it() {
+        let result = Longbridge.now().await.expect("now never fails");
+        let text = result
+            .content
+            .first()
+            .and_then(|content| content.as_text())
+            .map(|text| text.text.clone())
+            .expect("now answers with text");
+        assert!(
+            time::OffsetDateTime::parse(&text, &time::format_description::well_known::Rfc3339)
+                .is_ok(),
+            "the text is a bare RFC3339 timestamp: {text}"
+        );
+        let result = attach_structured("now", false, result);
+        assert_eq!(
+            result.structured_content,
+            Some(json!({ "now": text })),
+            "structuredContent carries the timestamp as {{now}}"
+        );
     }
 
     #[test]

@@ -27,6 +27,40 @@
 use rmcp::schemars::JsonSchema;
 use rmcp::serde::Serialize;
 
+/// Every `market_status` trading status label: the names the SDK's market
+/// `TradeStatus` gives the upstream codes (unknown codes are `Unknown`).
+pub const MARKET_TRADE_STATUS_VALUES: &[&str] = &[
+    "Unknown",
+    "Open Bid",
+    "Morning Break",
+    "Trading",
+    "Mid-Day Break",
+    "Close Bid",
+    "Closed",
+    "Dark Wait",
+    "Dark Trading",
+    "Closing",
+    "After Fix",
+    "Not Open",
+    "Temporary Break",
+    "Pre-Market",
+    "Post-Market",
+    "Stop",
+    "Overnight",
+    "Refresh",
+    "Delist",
+    "Prepare",
+    "Code Change",
+    "Will Open",
+    "Common Suspend",
+    "Expire",
+    "No Quote",
+    "Not Listed",
+    "Terminated",
+    "Wait Listing",
+    "Fuse",
+];
+
 /// Returned by `market_status`. Wraps a `market_time` array, one entry per
 /// market. Subset of the wire response — `trade_status` is mapped from the
 /// upstream numeric code to a human label, and `timestamp` is converted to
@@ -47,12 +81,14 @@ pub struct MarketStatusEntry {
     /// Trading status label, e.g. Trading / Closed / Mid-Day Break /
     /// Pre-Market / Post-Market / Overnight / Unknown.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("enum" = MARKET_TRADE_STATUS_VALUES))]
     pub trade_status: Option<String>,
     /// Status snapshot timestamp (RFC3339).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timestamp: Option<String>,
     /// Delayed-quote trading status label (same value set as `trade_status`).
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("enum" = MARKET_TRADE_STATUS_VALUES))]
     pub delay_trade_status: Option<String>,
     /// Delayed-quote status timestamp (RFC3339).
     #[serde(skip_serializing_if = "Option::is_none")]

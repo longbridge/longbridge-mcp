@@ -107,19 +107,29 @@ pub const AH_PREMIUM_PERIOD_VALUES: &[&str] = &[
     "day", "week", "month", "1m", "5m", "15m", "30m", "60m", "year",
 ];
 
-/// The upstream `line_type` of an `ah_premium` period. Anything else is a day.
-fn ah_premium_line_type(period: &str) -> &'static str {
-    match period {
+/// The upstream `line_type` of an `ah_premium` period. Any other period is
+/// refused with the accepted values, rather than quietly read as a day.
+fn ah_premium_line_type(period: &str) -> Result<&'static str, McpError> {
+    Ok(match period {
         "1m" => "1",
         "5m" => "5",
         "15m" => "15",
         "30m" => "30",
         "60m" => "60",
+        "day" => "1000",
         "week" => "2000",
         "month" => "3000",
         "year" => "4000",
-        _ => "1000", // day
-    }
+        other => {
+            return Err(McpError::invalid_params(
+                format!(
+                    "invalid period: '{other}', expected one of: {}",
+                    AH_PREMIUM_PERIOD_VALUES.join(", ")
+                ),
+                None,
+            ));
+        }
+    })
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -229,7 +239,7 @@ pub async fn ah_premium(
     p: AhPremiumParam,
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
-    let line_type = ah_premium_line_type(p.period.as_deref().unwrap_or("day"));
+    let line_type = ah_premium_line_type(p.period.as_deref().unwrap_or("day"))?;
     let count_str = p.count.unwrap_or(100).to_string();
     let result = http_get_tool_unix_dropping(
         &client,
@@ -423,7 +433,9 @@ pub struct IndustryRankParam {
     #[schemars(extend("enum" = INDUSTRY_RANK_INDICATOR_VALUES, "default" = "leading"))]
     pub indicator: Option<String>,
     /// Number of results to return (default: returns all)
-    pub limit: Option<String>,
+    #[serde(default, deserialize_with = "tolerant_option_usize")]
+    #[schemars(range(min = 1, max = 1000))]
+    pub limit: Option<usize>,
     /// `single_level` ranks one level of industries; `multi_level` ranks the
     /// industry hierarchy.
     #[schemars(extend("enum" = INDUSTRY_RANK_SORT_TYPE_VALUES, "default" = "single_level"))]
@@ -476,9 +488,9 @@ pub async fn industry_rank(
         ("indicator", indicator.as_str()),
         ("sort_type", sort_type.as_str()),
     ];
-    let limit = p.limit.unwrap_or_default();
-    if !limit.is_empty() {
-        params.push(("limit", limit.as_str()));
+    let limit = p.limit.map(|limit| limit.to_string());
+    if let Some(limit) = limit.as_deref() {
+        params.push(("limit", limit));
     }
     // Use the raw HTTP response so the industry `symbol` (`IN00258.US`) and the
     // leading stock's fields reach the caller untouched by `transform_json`'s
@@ -545,7 +557,9 @@ pub struct ShortTradesParam {
     /// Query cutoff timestamp in seconds (pass current timestamp for latest data)
     pub last_timestamp: String,
     /// Page size: 1–100 (default: 20)
-    pub page_size: Option<String>,
+    #[serde(default, deserialize_with = "tolerant_option_usize")]
+    #[schemars(range(min = 1, max = 100))]
+    pub page_size: Option<usize>,
 }
 
 pub async fn short_trades(
@@ -553,7 +567,7 @@ pub async fn short_trades(
     p: ShortTradesParam,
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
-    let page_size = p.page_size.unwrap_or_else(|| "20".to_string());
+    let page_size = p.page_size.unwrap_or(20).to_string();
     let is_hk = hk_or_us_symbol(&p.symbol)?;
     let path = if is_hk {
         "/v1/quote/short-trades/hk"
@@ -705,16 +719,23 @@ pub struct StockEventsParam {
 pub const TOP_MOVERS_SORT_VALUES: &[&str] = &["popularity", "change", "time"];
 
 /// The upstream sort code of a `top_movers` `sort`: a readable name or the
-/// numeric code itself. Anything else sorts by popularity.
-fn top_movers_sort(sort: Option<&str>) -> u32 {
+/// numeric code itself (`0`–`2`). Anything else is refused with the accepted
+/// values, rather than quietly sorted by popularity.
+fn top_movers_sort(sort: Option<&str>) -> Result<u32, McpError> {
     let Some(sort) = sort.map(str::trim) else {
-        return 2;
+        return Ok(2);
     };
     match sort.to_ascii_lowercase().as_str() {
-        "popularity" => 2,
-        "change" => 1,
-        "time" => 0,
-        other => other.parse().unwrap_or(2),
+        "popularity" | "2" => Ok(2),
+        "change" | "1" => Ok(1),
+        "time" | "0" => Ok(0),
+        _ => Err(McpError::invalid_params(
+            format!(
+                "invalid sort: '{sort}', expected one of: {}",
+                TOP_MOVERS_SORT_VALUES.join(", ")
+            ),
+            None,
+        )),
     }
 }
 
@@ -725,7 +746,7 @@ pub async fn top_movers(
     let client = mctx.create_http_client();
     // ~2.6KB per event: 20 was ~51KB, past one tool result.
     let limit = p.limit.unwrap_or(10);
-    let sort = top_movers_sort(p.sort.as_deref());
+    let sort = top_movers_sort(p.sort.as_deref())?;
     let markets: Vec<serde_json::Value> = p
         .markets
         .as_deref()
@@ -965,9 +986,17 @@ mod tests {
         );
         for (period, line_type) in AH_PREMIUM_PERIOD_VALUES.iter().zip(expected) {
             assert_eq!(
-                ah_premium_line_type(period),
+                ah_premium_line_type(period).expect("an advertised period maps"),
                 line_type,
                 "period {period} must map to line_type {line_type}"
+            );
+        }
+        for period in ["1h", "1M", "daily"] {
+            let error = ah_premium_line_type(period).expect_err("an unknown period is refused");
+            assert!(
+                error.message.contains("expected one of: day, week"),
+                "{period}: {}",
+                error.message
             );
         }
     }
@@ -1033,23 +1062,103 @@ mod tests {
     }
 
     #[test]
+    fn size_params_take_integers_or_numeric_strings() {
+        for limit in [serde_json::json!(5), serde_json::json!("5")] {
+            let p: super::IndustryRankParam =
+                serde_json::from_value(serde_json::json!({"market": "US", "limit": limit}))
+                    .expect("industry_rank limit deserializes");
+            assert_eq!(p.limit, Some(5), "limit {limit} is the integer 5");
+        }
+        for page_size in [serde_json::json!(30), serde_json::json!("30")] {
+            let p: super::ShortTradesParam = serde_json::from_value(serde_json::json!({
+                "symbol": "AAPL.US", "last_timestamp": "0", "page_size": page_size
+            }))
+            .expect("short_trades page_size deserializes");
+            assert_eq!(
+                p.page_size,
+                Some(30),
+                "page_size {page_size} is the integer 30"
+            );
+        }
+        for (tool, param, max) in [
+            ("industry_rank", "limit", 1000),
+            ("short_trades", "page_size", 100),
+        ] {
+            let schema = tool_schema(tool);
+            let property = &schema["properties"][param];
+            assert_eq!(
+                property["type"], "integer",
+                "{tool}.{param} is published as an integer: {property}"
+            );
+            assert_eq!(
+                property["maximum"], max,
+                "{tool}.{param} publishes its maximum"
+            );
+        }
+    }
+
+    #[test]
+    fn top_movers_markets_schema_is_an_array_without_a_null_default() {
+        let schema = tool_schema("top_movers");
+        let markets = &schema["properties"]["markets"];
+        assert_eq!(markets["type"], "array", "markets is an array: {markets}");
+        assert!(
+            markets.get("default").is_none(),
+            "a null default contradicts type array: {markets}"
+        );
+        let p: super::StockEventsParam =
+            serde_json::from_value(serde_json::json!({"markets": ["hk", "US"]}))
+                .expect("an array of markets deserializes");
+        assert_eq!(
+            p.markets.as_deref(),
+            Some("hk,US"),
+            "an array is read as a list"
+        );
+        let p: super::StockEventsParam =
+            serde_json::from_value(serde_json::json!({})).expect("markets may be omitted");
+        assert_eq!(p.markets, None, "no markets means all markets");
+    }
+
+    fn tool_schema(name: &str) -> serde_json::Value {
+        let tool = crate::tools::all_tools_full_cached()
+            .iter()
+            .find(|tool| tool.name == name)
+            .expect("the tool is registered");
+        serde_json::Value::Object((*tool.input_schema).clone())
+    }
+
+    #[test]
     fn top_movers_sort_maps_readable_names_and_keeps_codes() {
         let codes: Vec<u32> = TOP_MOVERS_SORT_VALUES
             .iter()
-            .map(|name| top_movers_sort(Some(name)))
+            .map(|name| top_movers_sort(Some(name)).expect("an advertised sort maps"))
             .collect();
         assert_eq!(codes, [2, 1, 0], "sort names must map to their codes");
-        assert_eq!(top_movers_sort(None), 2, "default is popularity");
         assert_eq!(
-            top_movers_sort(Some("Time")),
+            top_movers_sort(None).expect("no sort is the default"),
+            2,
+            "default is popularity"
+        );
+        assert_eq!(
+            top_movers_sort(Some("Time")).expect("case does not matter"),
             0,
             "names are case-insensitive"
         );
         for (code, expected) in [("0", 0), ("1", 1), ("2", 2)] {
             assert_eq!(
-                top_movers_sort(Some(code)),
+                top_movers_sort(Some(code)).expect("a numeric code maps"),
                 expected,
                 "numeric sort code {code} is still accepted"
+            );
+        }
+        for unknown in ["hot", "3"] {
+            let error = top_movers_sort(Some(unknown)).expect_err("an unknown sort is refused");
+            assert!(
+                error
+                    .message
+                    .contains("expected one of: popularity, change, time"),
+                "{unknown}: {}",
+                error.message
             );
         }
     }
@@ -1212,6 +1321,21 @@ mod tests {
             v,
             serde_json::json!({ "klines": [] }),
             "empty input is unchanged"
+        );
+    }
+
+    /// The labels `market_status` can return are the ones its schema lists.
+    #[test]
+    fn trade_status_labels_are_the_published_enum() {
+        use crate::tools::output::market::MARKET_TRADE_STATUS_VALUES;
+        let mut labels: Vec<&str> = (-10..=10_000).map(trade_status_label).collect();
+        labels.sort_unstable();
+        labels.dedup();
+        let mut published = MARKET_TRADE_STATUS_VALUES.to_vec();
+        published.sort_unstable();
+        assert_eq!(
+            labels, published,
+            "the schema's enum must be exactly the labels the SDK produces"
         );
     }
 

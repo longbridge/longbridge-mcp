@@ -620,8 +620,8 @@
     "risk_tier": "R1"
   },
   "security_list": {
-    "domain": "watchlist_alerts",
-    "risk_tier": "R2"
+    "domain": "market_data",
+    "risk_tier": "R0"
   },
   "shareholder": {
     "domain": "fundamentals",

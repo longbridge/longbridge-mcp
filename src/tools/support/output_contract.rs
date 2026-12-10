@@ -11,15 +11,19 @@
 //! - the tool's data: its own object schema, or `{items: [...]}` for a tool
 //!   whose response is an array;
 //! - `{jq_result}`: the output of the caller's `_jq` filter, any JSON value;
-//! - `{error_code, recoverable, ...}`: an error returned with `isError: false`;
-//! - `{dry_run: true, ...}`: the preview of a write that needs confirmation;
+//! - `{error_code, error_reason, message, recoverable, retryable, ...}`: an
+//!   error returned with `isError: false` (with or without `_jq`, which never
+//!   filters it);
+//! - `{dry_run: true, ...}`: the preview of a write that needs confirmation
+//!   (with or without `_jq`, which never filters it);
 //! - `{unvalidated, schema_violation}`: a response that does not match the
 //!   declared schema. The data is still delivered, and the mismatch is logged
 //!   and counted so the schema gets fixed, rather than failing a client that
 //!   validates `structuredContent`.
 //!
 //! A response trimmed to fit the client's size limit carries `_truncated`
-//! (see `support::response_limit`) next to its data, declared in the schema.
+//! (see `support::response_limit`) next to its data or `jq_result`, declared
+//! in the schema.
 //!
 //! The text content keeps the tool's response as it is, so clients that read
 //! text (and `_jq` filters) see the same shape as before.
@@ -50,6 +54,10 @@ pub const ERROR_REASONS: &[&str] = &[
     "upstream_error",
     "internal_error",
 ];
+
+/// Every `recoverable` action an error envelope can carry.
+pub const RECOVERABLE_ACTIONS: &[&str] =
+    &["backoff", "reauth", "unauthorized", "fix_params", "none"];
 
 /// Key of the branch that carries a `_jq` filter's output.
 pub const JQ_RESULT: &str = "jq_result";
@@ -84,7 +92,7 @@ pub fn advertised(data: &Map<String, Value>, writes: bool) -> Map<String, Value>
         json!({
             "type": "object",
             "description": "With `_jq`: the filter's output, any JSON value.",
-            "properties": { JQ_RESULT: {} },
+            "properties": { JQ_RESULT: {}, TRUNCATED: marker_schema() },
             "required": [JQ_RESULT],
             "additionalProperties": false
         }),
@@ -94,11 +102,13 @@ pub fn advertised(data: &Map<String, Value>, writes: bool) -> Map<String, Value>
             "properties": {
                 "error_code": { "type": ["integer", "string"], "description": "The upstream business code (a number), or this server's own code (a string)." },
                 "error_reason": { "type": "string", "enum": ERROR_REASONS, "description": "What happened, stable across upstream codes: branch on this." },
+                "message": { "type": "string", "description": "The error message, as upstream or this server words it." },
+                "recoverable": { "type": "string", "enum": RECOVERABLE_ACTIONS, "description": "What fixes it: backoff (retry later), reauth (reconnect to re-authorize), unauthorized (the token is not allowed), fix_params (change the arguments) or none (nothing the caller can do)." },
                 "retryable": { "type": "boolean", "description": "Whether the same call can succeed later unchanged. false: do not retry it." },
                 "hint": { "type": ["string", "null"] },
                 "note": { "type": "string" }
             },
-            "required": ["error_code", "recoverable"]
+            "required": ["error_code", "error_reason", "message", "recoverable", "retryable"]
         }),
         json!({
             "type": "object",
@@ -139,11 +149,13 @@ pub fn structured(
     value: Value,
     with_jq: bool,
 ) -> (Value, Option<String>) {
-    if with_jq {
-        return (single(JQ_RESULT, value), None);
-    }
+    // `_jq` never filters an error envelope or a dry run (see `jq::call`),
+    // so they keep their own branches even when a filter was requested.
     if is_error_envelope(&value) || is_dry_run(&value) {
         return (value, None);
+    }
+    if with_jq {
+        return (single(JQ_RESULT, value), None);
     }
     let root = Value::Object(data.clone());
     match validate(&value, &root, &root, "") {
@@ -155,6 +167,16 @@ pub fn structured(
         ),
         Err(problem) => (unvalidated(value, problem.clone()), Some(problem)),
     }
+}
+
+/// The `structuredContent` for a response whose text is not JSON only
+/// because the size limit cut it: delivered as unvalidated, and not a schema
+/// violation (the tool's response itself was valid).
+pub fn clipped_text(text: String) -> Value {
+    unvalidated(
+        Value::String(text),
+        "the response was cut to fit the size limit and is no longer valid JSON".into(),
+    )
 }
 
 /// An error returned with `isError: false`.
@@ -417,6 +439,61 @@ mod tests {
         );
     }
 
+    fn envelope() -> Value {
+        json!({
+            "error_code": 301604,
+            "error_reason": "no_quote_access",
+            "message": "no quote access",
+            "recoverable": "none",
+            "retryable": false,
+            "hint": null,
+            "note": "no access"
+        })
+    }
+
+    #[test]
+    fn jq_never_hides_an_error_envelope_or_a_dry_run() {
+        // `jq::call` returns both unfiltered, so a `_jq` request must not
+        // put them under `jq_result`, where no client would look for them.
+        assert_eq!(
+            structured(&array_schema(), envelope(), true).0,
+            envelope(),
+            "an envelope returned to a `_jq` call keeps the error branch"
+        );
+        let preview = json!({ "dry_run": true, "confirmation_code": "123", "symbol": "700.HK" });
+        let (value, _) = structured(&object_schema(), preview.clone(), true);
+        assert_eq!(
+            value, preview,
+            "a dry run returned to a `_jq` call keeps confirmation_code at the top"
+        );
+        assert_eq!(
+            value["confirmation_code"], "123",
+            "the code stays reachable"
+        );
+    }
+
+    #[test]
+    fn the_error_branch_declares_every_field_it_requires() {
+        let published = advertised(&object_schema(), false);
+        let branches = published["anyOf"].as_array().expect("branches");
+        let error = branches
+            .iter()
+            .find(|branch| branch["properties"].get("error_code").is_some())
+            .expect("an error branch");
+        for key in error["required"].as_array().expect("required") {
+            let key = key.as_str().expect("a field name");
+            assert!(
+                error["properties"].get(key).is_some(),
+                "required `{key}` must be declared"
+            );
+        }
+        assert_eq!(
+            error["properties"]["recoverable"]["enum"],
+            json!(RECOVERABLE_ACTIONS),
+            "recoverable lists its values"
+        );
+    }
+
     #[test]
     fn every_structured_value_matches_the_advertised_schema() {
         for (data, writes) in [(object_schema(), false), (array_schema(), true)] {
@@ -427,8 +504,13 @@ mod tests {
                 (json!({ "list": "wrong" }), false),
                 (json!("text"), false),
                 (json!([1, 2]), true),
-                (json!({ "error_code": "x", "recoverable": "none" }), false),
+                (envelope(), false),
+                (envelope(), true),
+                (json!({ "dry_run": true, "confirmation_code": "1" }), true),
             ] {
+                if value.get("dry_run").is_some() && !writes {
+                    continue;
+                }
                 let (structured, _) = structured(&data, value, with_jq);
                 assert_eq!(
                     validate(&structured, &published, &published, ""),

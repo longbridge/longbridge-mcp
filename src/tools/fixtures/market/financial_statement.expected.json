@@ -1,0 +1,34 @@
+{
+  "currency": "HKD",
+  "report": "af",
+  "list": [
+    {
+      "ff_year": 2025,
+      "ff_period": "4",
+      "fields": [
+        {
+          "name": "收入",
+          "level": 1
+        },
+        {
+          "name": "总营业收入",
+          "field": "total_rev",
+          "level": 2,
+          "value": "821940973404.01",
+          "yoy": "0.149924"
+        },
+        {
+          "name": "主营业务收入",
+          "field": "rev",
+          "level": 3,
+          "value": "813110011053.78",
+          "yoy": "0.151097"
+        }
+      ],
+      "report_txt": "FY 2025",
+      "fp_end": "2025-12-31",
+      "rpt_date": "2026-03-18"
+    }
+  ],
+  "empty_fields": []
+}

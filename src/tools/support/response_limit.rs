@@ -21,11 +21,91 @@ pub const MAX_RESPONSE_BYTES: usize = 36_000;
 
 /// One array that was cut to fit.
 struct Cut {
-    path: String,
+    /// Where the array is in the trimmed response (pointer-like,
+    /// `/list/0/infos`), kept current as enclosing arrays are cut.
     pointer: String,
+    /// Where the array is in the full response, which a `rest_jq` slice is
+    /// applied to. Differs from `pointer` once an enclosing array lost items
+    /// from its front.
+    original: String,
     kept: usize,
     total: usize,
     kept_latest: bool,
+}
+
+impl Cut {
+    /// The pointer-like path the note names; the root is spelled out.
+    fn display(&self) -> String {
+        if self.pointer.is_empty() {
+            "(top-level array)".to_string()
+        } else {
+            self.pointer.clone()
+        }
+    }
+
+    /// Items dropped from the front of the array (a time series keeps its
+    /// latest items), which shifts the index of every kept item.
+    fn front_offset(&self) -> usize {
+        if self.kept_latest {
+            self.total - self.kept
+        } else {
+            0
+        }
+    }
+}
+
+/// `pointer` (a path in the trimmed response) as a path in the full
+/// response: each index into an array that lost items from its front is
+/// shifted back by that many.
+fn original_pointer(pointer: &str, cuts: &[Cut]) -> String {
+    let mut current = String::new();
+    let mut original = String::new();
+    for segment in pointer.split('/').skip(1) {
+        let mapped = match segment.parse::<usize>() {
+            Ok(index) => {
+                let offset = cuts
+                    .iter()
+                    .find(|cut| cut.pointer == current)
+                    .map_or(0, Cut::front_offset);
+                (index + offset).to_string()
+            }
+            Err(_) => segment.to_string(),
+        };
+        current.push('/');
+        current.push_str(segment);
+        original.push('/');
+        original.push_str(&mapped);
+    }
+    original
+}
+
+/// After the array at `parent` dropped `removed_front` items from its front
+/// and kept `kept`, moves the cuts inside its kept items to their new index,
+/// and forgets the cuts inside dropped items: those arrays are no longer in
+/// the response, and their items are part of `parent`'s rest.
+fn reindex_nested(cuts: &mut Vec<Cut>, parent: &str, removed_front: usize, kept: usize) {
+    let prefix = format!("{parent}/");
+    cuts.retain_mut(|cut| {
+        let Some(rest) = cut.pointer.strip_prefix(&prefix) else {
+            return true;
+        };
+        let (index, tail) = rest
+            .split_once('/')
+            .map_or((rest, None), |(i, t)| (i, Some(t)));
+        let Ok(index) = index.parse::<usize>() else {
+            return true;
+        };
+        if index < removed_front || index - removed_front >= kept {
+            return false;
+        }
+        let mut pointer = format!("{prefix}{}", index - removed_front);
+        if let Some(tail) = tail {
+            pointer.push('/');
+            pointer.push_str(tail);
+        }
+        cut.pointer = pointer;
+        true
+    });
 }
 
 /// How the truncation note tells the model to get the rest of a cut array.
@@ -77,7 +157,7 @@ pub fn limit_with(mut result: CallToolResult, hint: RestHint) -> (CallToolResult
         // a model must not read a partial result as complete.
         result.content = vec![
             ContentBlock::text(format!(
-                "[TRUNCATED — partial result: the result was {} bytes, over the \
+                "{NOTE_PREFIX} — partial result: the result was {} bytes, over the \
                  {MAX_RESPONSE_BYTES}-byte limit; narrow the request]",
                 text.len()
             )),
@@ -100,26 +180,28 @@ pub fn limit_with(mut result: CallToolResult, hint: RestHint) -> (CallToolResult
         let ratio = MAX_RESPONSE_BYTES as f64 / size as f64 * 0.9;
         let keep = ((total as f64 * ratio) as usize).clamp(1, total - 1);
         let latest_last = keep_tail_by_time(array);
-        if latest_last {
+        let removed_front = if latest_last {
             array.drain(..total - keep);
+            total - keep
         } else {
             array.truncate(keep);
-        }
-        let display = if path.is_empty() {
-            "(top-level array)".to_string()
-        } else {
-            path.clone()
+            0
         };
-        match cuts.iter_mut().find(|c| c.path == display) {
+        match cuts.iter_mut().find(|c| c.pointer == path) {
             Some(cut) => cut.kept = keep,
-            None => cuts.push(Cut {
-                path: display,
-                pointer: path.clone(),
-                kept: keep,
-                total,
-                kept_latest: latest_last,
-            }),
+            None => {
+                let original = original_pointer(&path, &cuts);
+                cuts.push(Cut {
+                    pointer: path.clone(),
+                    original,
+                    kept: keep,
+                    total,
+                    kept_latest: latest_last,
+                });
+            }
         }
+        // Arrays cut earlier inside this one moved or are gone.
+        reindex_nested(&mut cuts, &path, removed_front, keep);
         size = value.to_string().len();
     }
 
@@ -129,7 +211,9 @@ pub fn limit_with(mut result: CallToolResult, hint: RestHint) -> (CallToolResult
             let which = if c.kept_latest { "latest" } else { "first" };
             format!(
                 "{} kept the {which} {} of {} items",
-                c.path, c.kept, c.total
+                c.display(),
+                c.kept,
+                c.total
             )
         })
         .collect();
@@ -153,7 +237,7 @@ pub fn limit_with(mut result: CallToolResult, hint: RestHint) -> (CallToolResult
         } else {
             format!("[{}:]", c.kept)
         };
-        (format!("{}{slice}", jq_path(&c.pointer)), c.path.clone())
+        (format!("{}{slice}", jq_path(&c.original)), c.display())
     });
     let advice = match (hint, slice) {
         (RestHint::Response, Some((slice, path))) => format!(
@@ -175,7 +259,7 @@ pub fn limit_with(mut result: CallToolResult, hint: RestHint) -> (CallToolResult
             .to_string(),
     };
     let note = format!(
-        "[TRUNCATED — partial result, do not treat it as complete: {}. The full result was {} \
+        "{NOTE_PREFIX} — partial result, do not treat it as complete: {}. The full result was {} \
          bytes, over the client's tool-result size limit. {advice}.]",
         summary.join("; "),
         text.len()
@@ -205,6 +289,39 @@ pub fn limit_with(mut result: CallToolResult, hint: RestHint) -> (CallToolResult
 /// trimmed result's `_meta`.
 pub const TRUNCATED: &str = "_truncated";
 
+/// How every truncation note starts.
+const NOTE_PREFIX: &str = "[TRUNCATED";
+
+/// Whether `result` was trimmed: a truncation note, then the data. True also
+/// for a `_jq` output the worker trimmed before the result got here.
+pub fn is_trimmed(result: &CallToolResult) -> bool {
+    result.content.len() == 2
+        && result.content[0]
+            .as_text()
+            .is_some_and(|text| text.text.starts_with(NOTE_PREFIX))
+}
+
+/// Size in bytes of the response behind `result`: the full size its
+/// truncation marker records when it was already trimmed (by the `_jq`
+/// worker), otherwise the size of its text.
+pub fn full_bytes(result: &CallToolResult) -> usize {
+    result
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.get(TRUNCATED))
+        .and_then(|marker| marker.get("full_bytes"))
+        .and_then(Value::as_u64)
+        .and_then(|bytes| usize::try_from(bytes).ok())
+        .unwrap_or_else(|| {
+            result
+                .content
+                .iter()
+                .filter_map(|content| content.as_text())
+                .map(|text| text.text.len())
+                .sum()
+        })
+}
+
 /// The machine-readable account of a trim: per cut array its jq `path`, how
 /// many items were `kept` of the `total`, whether the kept items are the
 /// `first` or the `latest`, and, for a read-only tool's own response, the
@@ -213,14 +330,16 @@ fn marker(cuts: &[Cut], full_bytes: usize, hint: RestHint) -> Value {
     let arrays: Vec<Value> = cuts
         .iter()
         .map(|cut| {
-            let path = jq_path(&cut.pointer);
+            // `path` is where the cut array is in the trimmed response;
+            // `rest_jq` reads the full response, where it may sit elsewhere.
+            let original = jq_path(&cut.original);
             let rest = if cut.kept_latest {
-                format!("{path}[:{}]", cut.total - cut.kept)
+                format!("{original}[:{}]", cut.total - cut.kept)
             } else {
-                format!("{path}[{}:]", cut.kept)
+                format!("{original}[{}:]", cut.kept)
             };
             let mut entry = serde_json::json!({
-                "path": path,
+                "path": jq_path(&cut.pointer),
                 "kept": cut.kept,
                 "total": cut.total,
                 "kept_items": if cut.kept_latest { "latest" } else { "first" },
@@ -245,11 +364,11 @@ pub fn marker_schema() -> Value {
                 "items": {
                     "type": "object",
                     "properties": {
-                        "path": { "type": "string", "description": "jq path of the cut array; `.` is the response itself." },
+                        "path": { "type": "string", "description": "jq path of the cut array in the returned data; `.` is the data itself." },
                         "kept": { "type": "integer", "description": "Items returned." },
                         "total": { "type": "integer", "description": "Items in the full response." },
                         "kept_items": { "type": "string", "enum": ["first", "latest"], "description": "Whether the returned items are the first ones or the latest (time series)." },
-                        "rest_jq": { "type": "string", "description": "A `_jq` slice that returns the items left out." }
+                        "rest_jq": { "type": "string", "description": "A `_jq` slice that returns the items left out, applied to the tool's full response." }
                     },
                     "required": ["path", "kept", "total", "kept_items"]
                 }
@@ -604,6 +723,140 @@ mod tests {
             out.meta.as_ref().and_then(|meta| meta.get("_truncated")),
             Some(&body["_truncated"]),
             "the result _meta carries the same marker"
+        );
+    }
+
+    /// 30 past days, oldest first, each with a large payload, and day
+    /// `with_infos` also carrying a long list: the list is cut first, then
+    /// the days (keeping the latest, so the front is dropped).
+    fn days_with_a_long_list(with_infos: usize) -> Value {
+        let days: Vec<Value> = (0..30)
+            .map(|i| {
+                let mut day =
+                    json!({"date": format!("2020-01-{:02}", i + 1), "payload": "p".repeat(3_000)});
+                if i == with_infos {
+                    day["infos"] = (0..2_000).map(|n| json!({ "n": n })).collect();
+                }
+                day
+            })
+            .collect();
+        json!({ "list": days })
+    }
+
+    fn marker_of(out: &CallToolResult) -> Value {
+        out.meta
+            .as_ref()
+            .and_then(|meta| meta.get(TRUNCATED))
+            .cloned()
+            .expect("a trimmed result carries a marker")
+    }
+
+    #[test]
+    fn a_list_inside_a_cut_list_is_named_where_it_now_is() {
+        let full = days_with_a_long_list(25);
+        let (out, trimmed) = limit(CallToolResult::success(vec![ContentBlock::text(
+            full.to_string(),
+        )]));
+        assert!(trimmed, "the document is over the limit");
+        let body: Value = serde_json::from_str(&text_of(&out, 1)).expect("valid JSON");
+        let days = body["list"].as_array().expect("days");
+        let dropped = 30 - days.len();
+        assert!(
+            dropped > 0 && dropped <= 25,
+            "the days are cut from the front and day 25 survives: {dropped}"
+        );
+        let marker = marker_of(&out);
+        let infos = marker["arrays"]
+            .as_array()
+            .expect("arrays")
+            .iter()
+            .find(|cut| cut["path"].as_str().is_some_and(|p| p.ends_with(".infos")))
+            .expect("the inner list is still listed");
+        let index = 25 - dropped;
+        assert_eq!(
+            infos["path"],
+            format!(".list[{index}].infos"),
+            "the path follows the day to its index in the returned data"
+        );
+        let kept = infos["kept"].as_u64().expect("kept") as usize;
+        assert_eq!(
+            days[index]["infos"].as_array().map(Vec::len),
+            Some(kept),
+            "the path points at the cut list"
+        );
+        assert_eq!(
+            infos["rest_jq"],
+            format!(".list[25].infos[{kept}:]"),
+            "the rest is read from the full response, where the day is still 25th"
+        );
+        let outer = marker["arrays"]
+            .as_array()
+            .expect("arrays")
+            .iter()
+            .find(|cut| cut["path"] == ".list")
+            .expect("the days are listed");
+        assert_eq!(
+            outer["kept_items"], "latest",
+            "a past series keeps its tail"
+        );
+        assert!(
+            text_of(&out, 0).contains(&format!("/list/{index}/infos kept the first")),
+            "the note names the list where it now is: {}",
+            text_of(&out, 0)
+        );
+    }
+
+    #[test]
+    fn a_list_dropped_with_its_parent_item_is_not_listed() {
+        let (out, trimmed) = limit(CallToolResult::success(vec![ContentBlock::text(
+            days_with_a_long_list(2).to_string(),
+        )]));
+        assert!(trimmed, "the document is over the limit");
+        let body: Value = serde_json::from_str(&text_of(&out, 1)).expect("valid JSON");
+        assert!(
+            body["list"]
+                .as_array()
+                .expect("days")
+                .iter()
+                .all(|day| day.get("infos").is_none()),
+            "day 2 is among the dropped days"
+        );
+        let marker = marker_of(&out);
+        let paths: Vec<&str> = marker["arrays"]
+            .as_array()
+            .expect("arrays")
+            .iter()
+            .filter_map(|cut| cut["path"].as_str())
+            .collect();
+        assert_eq!(
+            paths,
+            vec![".list"],
+            "a list no longer in the data must not be named"
+        );
+    }
+
+    #[test]
+    fn trimmed_results_are_recognised_and_keep_their_full_size() {
+        let rows: Vec<Value> = (0..3_000)
+            .map(|i| json!({ "id": i, "name": "x".repeat(20) }))
+            .collect();
+        let text = json!(rows).to_string();
+        let original = CallToolResult::success(vec![ContentBlock::text(text.clone())]);
+        assert!(!is_trimmed(&original), "a single block is not trimmed");
+        assert_eq!(
+            full_bytes(&original),
+            text.len(),
+            "the text is the full size"
+        );
+        let (out, trimmed) = limit(original);
+        assert!(
+            trimmed && is_trimmed(&out),
+            "the trimmed result is recognised"
+        );
+        assert_eq!(
+            full_bytes(&out),
+            text.len(),
+            "the marker keeps the size of the full response"
         );
     }
 

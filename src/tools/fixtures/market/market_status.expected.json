@@ -1,0 +1,22 @@
+{
+  "market_time": [
+    {
+      "market": "US",
+      "trade_status": "Pre-Market",
+      "timestamp": "2026-12-10T06:01:23-05:00",
+      "delay_trade_status": "Pre-Market",
+      "delay_timestamp": "2026-12-10T05:46:23-05:00",
+      "sub_status": 20100,
+      "delay_sub_status": 20100
+    },
+    {
+      "market": "HK",
+      "trade_status": "Closed",
+      "timestamp": "2026-12-10T19:01:23+08:00",
+      "delay_trade_status": "Closed",
+      "delay_timestamp": "2026-12-10T18:46:23+08:00",
+      "sub_status": 10800,
+      "delay_sub_status": 10800
+    }
+  ]
+}

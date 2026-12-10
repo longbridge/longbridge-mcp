@@ -1,0 +1,65 @@
+[
+  {
+    "symbol": "700.HK",
+    "last_done": "349.4",
+    "prev_close": "347.6",
+    "open": "346",
+    "high": "354",
+    "low": "344.4",
+    "timestamp": "2026-12-10T16:08:35+08:00",
+    "volume": "14874352",
+    "turnover": "5211396745",
+    "trade_status": "Normal"
+  },
+  {
+    "symbol": "AAPL.US",
+    "last_done": "352.27",
+    "prev_close": "354.05",
+    "open": "353.56",
+    "high": "353.85",
+    "low": "348.14",
+    "timestamp": "2026-12-09T16:00:01-05:00",
+    "volume": "31715296",
+    "turnover": "11150775507",
+    "trade_status": "Normal",
+    "post_market": {
+      "last_done": "349.049",
+      "timestamp": "2026-12-09T19:59:55-05:00",
+      "volume": "6090689",
+      "turnover": "2145307993.928",
+      "high": "352.98",
+      "low": "348.9",
+      "prev_close": "352.27"
+    },
+    "overnight": {
+      "last_done": "348.38",
+      "timestamp": "2026-12-10T04:00:00-05:00",
+      "volume": "136364",
+      "turnover": "47494964.769",
+      "high": "349.759",
+      "low": "346.16",
+      "prev_close": "352.27"
+    },
+    "pre_market": {
+      "last_done": "348.55",
+      "timestamp": "2026-12-10T05:52:20-05:00",
+      "volume": "26358",
+      "turnover": "9179059.497",
+      "high": "348.9",
+      "low": "347.791",
+      "prev_close": "352.27"
+    }
+  },
+  {
+    "symbol": "600519.SH",
+    "last_done": "1525.52",
+    "prev_close": "1523",
+    "open": "1520",
+    "high": "1533",
+    "low": "1510.8",
+    "timestamp": "2026-12-10T15:00:00+08:00",
+    "volume": "28975",
+    "turnover": "4424914467",
+    "trade_status": "Normal"
+  }
+]

@@ -6,6 +6,7 @@ use longbridge::quote::{
 use rmcp::model::ErrorData as McpError;
 use time::Date;
 
+use crate::tools::support::enum_args::loose_key;
 use crate::tools::support::us_market::new_york_instant;
 
 const DATE_FORMAT: &[time::format_description::BorrowedFormatItem<'_>] =
@@ -277,16 +278,16 @@ const CALC_INDEXES: &[(&str, CalcIndex)] = &[
     ("ChangeValue", CalcIndex::ChangeValue),
     ("ChangeRate", CalcIndex::ChangeRate),
     ("Volume", CalcIndex::Volume),
-    ("Turnover", CalcIndex::Turnover),
-    ("YtdChangeRate", CalcIndex::YtdChangeRate),
-    ("TurnoverRate", CalcIndex::TurnoverRate),
-    ("TotalMarketValue", CalcIndex::TotalMarketValue),
-    ("CapitalFlow", CalcIndex::CapitalFlow),
-    ("Amplitude", CalcIndex::Amplitude),
-    ("VolumeRatio", CalcIndex::VolumeRatio),
     ("PeTtmRatio", CalcIndex::PeTtmRatio),
     ("PbRatio", CalcIndex::PbRatio),
     ("DividendRatioTtm", CalcIndex::DividendRatioTtm),
+    ("TurnoverRate", CalcIndex::TurnoverRate),
+    ("TotalMarketValue", CalcIndex::TotalMarketValue),
+    ("Turnover", CalcIndex::Turnover),
+    ("YtdChangeRate", CalcIndex::YtdChangeRate),
+    ("CapitalFlow", CalcIndex::CapitalFlow),
+    ("Amplitude", CalcIndex::Amplitude),
+    ("VolumeRatio", CalcIndex::VolumeRatio),
     ("FiveDayChangeRate", CalcIndex::FiveDayChangeRate),
     ("TenDayChangeRate", CalcIndex::TenDayChangeRate),
     ("HalfYearChangeRate", CalcIndex::HalfYearChangeRate),
@@ -315,50 +316,17 @@ const CALC_INDEXES: &[(&str, CalcIndex)] = &[
     ("Rho", CalcIndex::Rho),
 ];
 
-/// The canonical calc index names [`parse_calc_index`] accepts: the default
-/// set first, then the rest. Every name in [`CALC_INDEXES`] appears once.
-pub const CALC_INDEX_VALUES: &[&str] = &[
-    "LastDone",
-    "ChangeValue",
-    "ChangeRate",
-    "Volume",
-    "PeTtmRatio",
-    "PbRatio",
-    "DividendRatioTtm",
-    "TurnoverRate",
-    "TotalMarketValue",
-    "Turnover",
-    "YtdChangeRate",
-    "CapitalFlow",
-    "Amplitude",
-    "VolumeRatio",
-    "FiveDayChangeRate",
-    "TenDayChangeRate",
-    "HalfYearChangeRate",
-    "FiveMinutesChangeRate",
-    "ExpiryDate",
-    "StrikePrice",
-    "UpperStrikePrice",
-    "LowerStrikePrice",
-    "OutstandingQty",
-    "OutstandingRatio",
-    "Premium",
-    "ItmOtm",
-    "ImpliedVolatility",
-    "WarrantDelta",
-    "CallPrice",
-    "ToCallPrice",
-    "EffectiveLeverage",
-    "LeverageRatio",
-    "ConversionRatio",
-    "BalancePoint",
-    "OpenInterest",
-    "Delta",
-    "Gamma",
-    "Theta",
-    "Vega",
-    "Rho",
-];
+/// The canonical calc index names [`parse_calc_index`] accepts, in the order
+/// of [`CALC_INDEXES`]: the default set first, then the rest.
+pub const CALC_INDEX_VALUES: &[&str] = &{
+    let mut names = [""; CALC_INDEXES.len()];
+    let mut i = 0;
+    while i < names.len() {
+        names[i] = CALC_INDEXES[i].0;
+        i += 1;
+    }
+    names
+};
 
 /// The response field a calc index comes back under: its canonical name in
 /// snake_case (`PeTtmRatio` → `pe_ttm_ratio`).
@@ -377,14 +345,10 @@ pub fn calc_index_field(index: CalcIndex) -> Option<String> {
 /// Parse a calc index name. Case, `_`, `-` and spaces are ignored, so
 /// "pe_ttm_ratio" and "peTtmRatio" both mean `PeTtmRatio`.
 pub fn parse_calc_index(s: &str) -> Result<CalcIndex, McpError> {
-    let wanted: String = s
-        .chars()
-        .filter(|c| !matches!(c, '_' | '-' | ' '))
-        .collect::<String>()
-        .to_lowercase();
+    let wanted = loose_key(s);
     CALC_INDEXES
         .iter()
-        .find(|(name, _)| name.to_lowercase() == wanted)
+        .find(|(name, _)| loose_key(name) == wanted)
         .map(|(_, index)| *index)
         .ok_or_else(|| {
             let names: Vec<&str> = CALC_INDEXES.iter().map(|(name, _)| *name).collect();

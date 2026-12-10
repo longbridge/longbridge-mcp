@@ -11,6 +11,7 @@ pub mod dry_run;
 pub mod enum_args;
 pub mod exchange_time;
 pub mod http_client;
+pub mod legacy_params;
 pub mod order_task;
 pub mod output_contract;
 pub mod parse;

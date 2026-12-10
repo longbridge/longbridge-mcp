@@ -171,13 +171,13 @@
     },
     "history_orders": {
       "title": "歷史委託",
-      "description": "列出賬戶在 start_time 至 end_time 之間提交的訂單，不含今日。今日訂單用 today_orders，單筆訂單的成交與費用用 order_detail，成交明細用 history_executions。只寫 yyyy-mm-dd 時按 UTC 自然日。返回頂層數組 {order_id, symbol, side, status, quantity, price, submitted_at}：預設返回全部訂單（最多 500 條），或用 page/page_size 取其中一頁。美股賬戶返回美股專用格式：日期按紐約自然日，區間覆蓋今日時包含今日，且昨日 20:00 ET 起的訂單亦會出現在 today_orders 中（按 order_id 去重）。",
+      "description": "列出賬戶在 start_time 至 end_time 之間提交的訂單，不含今日。今日訂單用 today_orders，單筆訂單的成交與費用用 order_detail，成交明細用 history_executions。只寫 yyyy-mm-dd 時按 UTC 自然日。返回頂層數組 {order_id, symbol, side, status, quantity, price, submitted_at}：預設返回全部訂單（美股賬戶最多 500 條），或用 page/page_size 取其中一頁（_meta.page 給出總數）。美股賬戶返回美股專用格式：日期按紐約自然日，區間覆蓋今日時包含今日，且昨日 20:00 ET 起的訂單亦會出現在 today_orders 中（按 order_id 去重）。",
       "properties": {
         "symbol": "按證券篩選（可選）",
         "start_time": "起始時間：RFC3339（如 2026-09-01T00:00:00Z），或日期（yyyy-mm-dd，表示當天 UTC 0 點；美股賬戶按紐約時間）",
         "end_time": "結束時間：RFC3339（如 2026-09-30T23:59:59Z），或日期（yyyy-mm-dd，表示當天 UTC 結束；美股賬戶按紐約時間）",
         "side": "只返回該方向的委託，省略則兩種都返回",
-        "page": "只返回該頁，從 1 開始（默認返回全部委託，最多 500 條）",
+        "page": "只返回該頁，從 1 開始（默認返回全部委託）",
         "page_size": "分頁時每頁的委託數（默認 50）"
       }
     },
@@ -199,13 +199,13 @@
     },
     "today_orders": {
       "title": "當日委託",
-      "description": "列出今日委託及其狀態、成交情況和止盈/止損附加單。用於查詢未完成委託，以及在重發一筆結果未確認的寫入操作前核對狀態；更早的委託見 history_orders，成交明細見 today_executions。可按 symbol、side 或 order_id 篩選（配合 is_attached=true 時 order_id 指附加單）。返回頂層陣列，包含全部委託（美國帳戶最多 500 筆），除非用 page/page_size 只取一頁。美國帳戶返回美國專用格式，其「今日」從紐約時間昨天 20:00 開始，因此夜盤委託也會出現在昨天的 history_orders 中（按 order_id 去重）；is_attached 無效。",
+      "description": "列出今日委託及其狀態、成交情況和止盈/止損附加單。用於查詢未完成委託，以及在重發一筆結果未確認的寫入操作前核對狀態；更早的委託見 history_orders，成交明細見 today_executions。可按 symbol、side 或 order_id 篩選（配合 is_attached=true 時 order_id 指附加單）。返回頂層陣列，包含全部委託（美國帳戶最多 500 筆），除非用 page/page_size 只取一頁，未取完時 _meta.page 會註明。美國帳戶返回美國專用格式，其「今日」從紐約時間昨天 20:00 開始，因此夜盤委託也會出現在昨天的 history_orders 中（按 order_id 去重）；is_attached 無效。",
       "properties": {
         "symbol": "按證券篩選，例如 `\"700.HK\"`，省略則返回當日全部委託",
         "order_id": "按委託單號篩選：母單單號，或（配合 is_attached=true）止盈/止損附加單單號。美股賬戶僅匹配母單單號",
         "is_attached": "僅在同時傳入 order_id 時有效：表示該 order_id 是止盈/止損附加單單號，返回結果即為該附加單本身。單獨使用無效，美股賬戶下同樣無效",
         "side": "只返回該方向的委託，省略則兩種都返回",
-        "page": "只返回該頁，從 1 開始（默認返回全部委託，最多 500 條）",
+        "page": "只返回該頁，從 1 開始（默認返回全部委託）",
         "page_size": "分頁時每頁的委託數（默認 50）"
       }
     },
@@ -857,7 +857,7 @@
     },
     "now": {
       "title": "當前時間",
-      "description": "獲取當前 UTC 時間，返回 {now}，其值為 RFC3339 時間戳（如 \"2025-01-15T08:30:00Z\"）。用於在發起日期相關查詢前確認當前日期 / 時間。"
+      "description": "獲取當前 UTC 時間，文本為純 RFC3339 時間戳字串（如 \"2025-01-15T08:30:00Z\"），結構化內容中為 {now}。用於在發起日期相關查詢前確認當前日期 / 時間。"
     },
     "operating": {
       "title": "經營業績",
@@ -1138,7 +1138,7 @@
     },
     "financial_statement": {
       "title": "財務報表",
-      "description": "按報告期取得一張財務報表（損益表、資產負債表或現金流量表）的全部明細科目，最新在前。要完整查看一張表用本工具；financial_report 把科目做成跨報表的時間序列，financial_report_latest 只提供最新一期的核心數據。kind 必填：每次一張表，沒有合併取值。季度數據為單季值；不提供 TTM。report_period 取枚舉以外的值會返回空列表。返回 {report, currency, list[]{fields[]{name, field, value, yoy}}}。指數、ETF 等沒有公司記錄的標的會得到無數據結果，不要重試。",
+      "description": "按報告期取得一張財務報表（損益表、資產負債表或現金流量表）的全部明細科目，最新在前。要完整查看一張表用本工具；financial_report 把科目做成跨報表的時間序列，financial_report_latest 只提供最新一期的核心數據。kind 必填：每次一張表，沒有合併取值。季度數據為單季值；不提供 TTM。report_period 取枚舉以外的值會被拒絕，並列出可用取值。返回 {report, currency, list[]{fields[]{name, field, value, yoy}}}。指數、ETF 等沒有公司記錄的標的會得到無數據結果，不要重試。",
       "properties": {
         "symbol": "證券代碼，例如 `\"AAPL.US\"`",
         "kind": "報表類型（必填，每次一張）：`IS`（損益表）、`BS`（資產負債表）、`CF`（現金流量表）",

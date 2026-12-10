@@ -154,19 +154,56 @@ pub async fn alert_add(
         "frequency": p.frequency.as_deref().unwrap_or("once"),
         "status": "added",
     });
-    if let Some(id) = created_id(&resp) {
-        result["alert_id"] = id.into();
+    match created_id(&resp) {
+        Some(id) => result["alert_id"] = id.into(),
+        // The alert was created; only its id is missing from the answer.
+        // Say so in the logs, so a changed response shape gets noticed.
+        None => tracing::warn!(
+            response_keys = ?resp.as_object().map(|o| o.keys().collect::<Vec<_>>()),
+            "alert_add response names no alert id"
+        ),
     }
     tool_json(&result)
 }
 
-/// The id of a created alert in the add response, if it names one.
+/// Where the add response may put the new alert: the response itself, or an
+/// object it wraps (a one-item array counts as its item).
+const CREATED_ALERT_PATHS: &[&[&str]] = &[
+    &[],
+    &["data"],
+    &["data", "indicator"],
+    &["data", "indicators"],
+    &["data", "reminder"],
+    &["indicator"],
+    &["indicators"],
+    &["reminder"],
+];
+
+/// Keys that name the alert's own id. Not `indicator_id`: that is the
+/// condition code (1–4), not the alert.
+const CREATED_ALERT_ID_KEYS: &[&str] = &["id", "alert_id", "reminder_id"];
+
+/// The id of a created alert in the add response, if it names one, at the
+/// top level or nested under one of [`CREATED_ALERT_PATHS`].
 fn created_id(resp: &serde_json::Value) -> Option<String> {
-    match resp.get("id")? {
-        serde_json::Value::String(s) if !s.is_empty() => Some(s.clone()),
-        serde_json::Value::Number(n) => Some(n.to_string()),
-        _ => None,
+    fn single(value: &serde_json::Value) -> &serde_json::Value {
+        match value.as_array().map(Vec::as_slice) {
+            Some([only]) => only,
+            _ => value,
+        }
     }
+    CREATED_ALERT_PATHS.iter().find_map(|path| {
+        let node = path
+            .iter()
+            .try_fold(single(resp), |node, key| node.get(*key).map(single))?;
+        CREATED_ALERT_ID_KEYS
+            .iter()
+            .find_map(|key| match node.get(*key)? {
+                serde_json::Value::String(s) if !s.is_empty() => Some(s.clone()),
+                serde_json::Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            })
+    })
 }
 
 pub async fn alert_delete(
@@ -313,6 +350,31 @@ mod tests {
             3,
             "an omitted frequency must be `once`, the advertised default"
         );
+    }
+
+    #[test]
+    fn created_alert_id_is_found_where_the_response_nests_it() {
+        use serde_json::json;
+        for (response, expected) in [
+            (json!({"id": 42}), Some("42")),
+            (json!({"id": "42"}), Some("42")),
+            (json!({"data": {"id": 42}}), Some("42")),
+            (
+                json!({"data": {"indicator": {"id": "42", "indicator_id": 1}}}),
+                Some("42"),
+            ),
+            (json!({"data": [{"id": 42}]}), Some("42")),
+            (json!({"data": {"reminder_id": 42}}), Some("42")),
+            (json!({"data": {"indicator_id": 1}}), None),
+            (json!({"id": ""}), None),
+            (json!({}), None),
+        ] {
+            assert_eq!(
+                created_id(&response).as_deref(),
+                expected,
+                "alert id in {response}"
+            );
+        }
     }
 
     #[test]

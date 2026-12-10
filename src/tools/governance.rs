@@ -38,8 +38,10 @@ const REQUIRED_META_KEYS: &[&str] = &[
     "risk_tier",
     "scope",
     "regions",
+    "excluded_channels",
     "requires_account",
     "confirmation",
+    "max_response_bytes",
 ];
 
 /// Parameter names replaced by the parameter dictionary. Each concept has one
@@ -63,8 +65,64 @@ const NON_DICTIONARY_PARAMS: &[&str] = &[
     "report_type",
 ];
 
-/// Integer parameters that bound a result's size and so need a `maximum`.
+/// Parameters that bound a result's size: integers with a `maximum`.
 const SIZE_PARAMS: &[&str] = &["limit", "page_size", "count", "size"];
+
+/// A parameter name that spells a date/time range or paging concept: one of
+/// these words as a whole `_`-separated part of the name.
+static CONCEPT_NAME: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(
+        r"(?:^|_)(?:start|end|begin|from|to|since|until|after|before|size|per_page|offset|page)(?:_|$)",
+    )
+    .expect("concept name pattern must compile")
+});
+
+/// The dictionary spellings of those concepts. Any other parameter name that
+/// matches [`CONCEPT_NAME`] is reported as a `param_name` violation.
+const DICTIONARY_CONCEPT_NAMES: &[&str] = &[
+    // A range of calendar days, yyyy-mm-dd.
+    "start_date",
+    "end_date",
+    // A range of instants, RFC 3339.
+    "start_time",
+    "end_time",
+    // Paged lists: 1-based page number and rows per page.
+    "page",
+    "page_size",
+    // Lists addressed by row offset (with `limit`), not by page.
+    "offset",
+];
+
+/// Parameters that match [`CONCEPT_NAME`] but are not a range or paging
+/// concept.
+const CONCEPT_NAME_EXCEPTIONS: &[(&str, &str)] = &[
+    // The price offset of a trailing order, not a row offset.
+    ("submit_order", "limit_offset"),
+    ("replace_order", "limit_offset"),
+    // The id of the reply being answered (`to` as in "reply to").
+    ("topic_create_reply", "reply_to_id"),
+    // The length of a window ending today, not a range endpoint.
+    ("fund_nav_range", "month_before"),
+    ("fund_nav_range", "year_before"),
+    ("fund_position_nav", "month_before"),
+    ("fund_position_nav", "year_before"),
+];
+
+/// A reference to a [`NON_DICTIONARY_PARAMS`] name as a parameter in prose:
+/// backticked (`` `size` ``), opening a clause and followed by `:` or `=`
+/// (`. report: af`), followed by `default`/`defaults` or its translation
+/// (`size default 20`), or
+/// a `start/end` pair. Ordinary words (`end of day`, `Page size:`,
+/// `financial report:`) do not match.
+static OLD_PARAM_REFERENCE: LazyLock<regex::Regex> = LazyLock::new(|| {
+    let mut names = NON_DICTIONARY_PARAMS.to_vec();
+    names.sort_by_key(|name| std::cmp::Reverse(name.len()));
+    let names = names.join("|");
+    regex::Regex::new(&format!(
+        r"`(?P<a>{names})`|(?:^|[.;,(。；，（]\s*)(?P<b>{names})\s*[:=：]|\b(?P<c>{names})(?:\s+defaults?\b|\s*(?:默认|預設|预设|デフォルト))|\b(?P<d>start|start_at|begin_time)\s*(?:/|and|or|和|と)\s*(?:end|end_at)\b"
+    ))
+    .expect("old parameter reference pattern must compile")
+});
 
 /// Tools that change state but cannot have a server-side preview: the
 /// self-service OAuth exchange is the confirmation itself.
@@ -133,6 +191,7 @@ fn violations(tools: &[Tool]) -> BTreeSet<String> {
         check_output_schema(tool, &mut out);
         check_meta(tool, &mut out);
         check_annotations(tool, &mut out);
+        check_old_param_references(tool, &mut out);
         let schema = tool.input_schema.as_ref();
         let defs = schema.get("$defs").and_then(Value::as_object);
         for (param, prop) in properties(schema) {
@@ -283,15 +342,78 @@ fn check_enum(
     }
 }
 
+/// The name is not a replaced spelling, and a range or paging concept uses
+/// its dictionary name.
 fn check_param_name(tool: &str, param: &str, out: &mut BTreeSet<String>) {
-    if NON_DICTIONARY_PARAMS.contains(&param) {
+    let non_dictionary_concept = CONCEPT_NAME.is_match(param)
+        && !DICTIONARY_CONCEPT_NAMES.contains(&param)
+        && !CONCEPT_NAME_EXCEPTIONS.contains(&(tool, param));
+    if NON_DICTIONARY_PARAMS.contains(&param) || non_dictionary_concept {
         out.insert(key("param_name", tool, Some(param)));
     }
 }
 
-/// Array parameters declare `maxItems`; integer size parameters declare
-/// `maximum`. A limit the server enforces but does not declare is only found
-/// by failing.
+/// The [`NON_DICTIONARY_PARAMS`] names `text` refers to as parameters.
+fn old_param_references(text: &str) -> Vec<&str> {
+    OLD_PARAM_REFERENCE
+        .captures_iter(text)
+        .filter_map(|c| ["a", "b", "c", "d"].into_iter().find_map(|g| c.name(g)))
+        .map(|m| m.as_str())
+        .collect()
+}
+
+/// The names a tool's description may use as words without meaning a
+/// replaced parameter: the tool's own parameters (a baselined `param_name`
+/// violation) and the values of its enums (`report` as a calendar category).
+fn own_names(tool: &Tool) -> BTreeSet<String> {
+    fn enum_values(value: &Value, out: &mut BTreeSet<String>) {
+        match value {
+            Value::Object(map) => {
+                for (k, v) in map {
+                    if k == "enum" {
+                        let values = v.as_array().into_iter().flatten();
+                        out.extend(values.filter_map(Value::as_str).map(str::to_string));
+                    } else {
+                        enum_values(v, out);
+                    }
+                }
+            }
+            Value::Array(values) => values.iter().for_each(|v| enum_values(v, out)),
+            _ => {}
+        }
+    }
+    let schema = tool.input_schema.as_ref();
+    let mut names: BTreeSet<String> = properties(schema).map(|(p, _)| p.to_string()).collect();
+    enum_values(&Value::Object(schema.clone()), &mut names);
+    names
+}
+
+/// Flags a tool or parameter description that refers to a parameter by a
+/// replaced name: the model would send that name.
+fn check_old_param_references(tool: &Tool, out: &mut BTreeSet<String>) {
+    let own = own_names(tool);
+    let stale = |text: &str| {
+        old_param_references(text)
+            .into_iter()
+            .any(|name| !own.contains(name))
+    };
+    if stale(tool.description.as_deref().unwrap_or_default()) {
+        out.insert(key("old_param_reference", &tool.name, None));
+    }
+    for (param, prop) in properties(tool.input_schema.as_ref()) {
+        let text = prop
+            .get("description")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if stale(text) {
+            out.insert(key("old_param_reference", &tool.name, Some(param)));
+        }
+    }
+}
+
+/// Array parameters declare `maxItems`; size parameters are integers that
+/// declare `maximum` (a string-typed size cannot declare one). A limit the
+/// server enforces but does not declare is only found by failing.
 fn check_size_limits(tool: &str, param: &str, prop: &Value, out: &mut BTreeSet<String>) {
     let type_is = |t: &str| match prop.get("type") {
         Some(Value::String(s)) => s == t,
@@ -299,8 +421,8 @@ fn check_size_limits(tool: &str, param: &str, prop: &Value, out: &mut BTreeSet<S
         _ => false,
     };
     let unbounded_array = type_is("array") && prop.get("maxItems").is_none();
-    let unbounded_size =
-        type_is("integer") && SIZE_PARAMS.contains(&param) && prop.get("maximum").is_none();
+    let unbounded_size = SIZE_PARAMS.contains(&param)
+        && (type_is("string") || (type_is("integer") && prop.get("maximum").is_none()));
     if unbounded_array || unbounded_size {
         out.insert(key("limits", tool, Some(param)));
     }
@@ -379,6 +501,130 @@ mod tests {
             offenders.is_empty(),
             "translations must describe the tools as they are now, not their history:\n{}",
             offenders.join("\n")
+        );
+    }
+
+    #[test]
+    fn translated_descriptions_use_dictionary_parameter_names() {
+        let tools = super::super::list_tools();
+        let mut offenders = Vec::new();
+        for (language, source) in [
+            ("zh-CN", include_str!("../../locales/zh-CN/tools.json")),
+            ("zh-HK", include_str!("../../locales/zh-HK/tools.json")),
+            ("ja", include_str!("../../locales/ja/tools.json")),
+        ] {
+            let locale: Value = serde_json::from_str(source).expect("locale file is JSON");
+            let entries = locale["tools"].as_object().expect("locale has a tools map");
+            for (name, entry) in entries {
+                let Some(tool) = tools.iter().find(|tool| tool.name == name.as_str()) else {
+                    continue;
+                };
+                let own = own_names(tool);
+                let params = entry["properties"].as_object().into_iter().flatten();
+                let texts = std::iter::once(("description", &entry["description"]))
+                    .chain(params.map(|(param, text)| (param.as_str(), text)));
+                for (field, text) in texts {
+                    let stale = old_param_references(text.as_str().unwrap_or_default())
+                        .into_iter()
+                        .any(|old| !own.contains(old));
+                    if stale {
+                        offenders.push(format!("{language}.{name}.{field}"));
+                    }
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "translations must name parameters as the schema does:\n{}",
+            offenders.join("\n")
+        );
+    }
+
+    #[test]
+    fn old_param_references_are_detected() {
+        for (text, name) in [
+            ("Range in days. start/end in yyyymmdd format.", "start"),
+            ("paginated (page default 1, size default 20)", "size"),
+            ("Get metrics. report: af (annual, default), saf.", "report"),
+            ("Pass `size` to page.", "size"),
+            ("start and end are yyyy-mm-dd", "start"),
+            ("start defaults to today", "start"),
+            ("分页获取（size 默认 20）", "size"),
+            ("说明。start_at：起始时间", "start_at"),
+        ] {
+            assert_eq!(
+                old_param_references(text).first().copied(),
+                Some(name),
+                "should flag {name} in: {text}"
+            );
+        }
+        for text in [
+            "Prices at the end of day.",
+            "Page size: 1-100 (default: 20)",
+            "Headline figures of the latest financial report: revenue.",
+            "start_date and end_date are yyyy-mm-dd; page_size default 20.",
+            "Returns {report, currency, list}.",
+        ] {
+            assert!(
+                old_param_references(text).is_empty(),
+                "should not flag: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn concept_names_outside_the_dictionary_are_flagged() {
+        let mut out = BTreeSet::new();
+        for param in [
+            "start_date",
+            "end_time",
+            "page",
+            "page_size",
+            "offset",
+            "limit",
+            "count",
+            "date",
+            "topic_id",
+        ] {
+            check_param_name("t", param, &mut out);
+        }
+        check_param_name("submit_order", "limit_offset", &mut out);
+        assert!(out.is_empty(), "dictionary names must pass: {out:?}");
+        for param in [
+            "from_date",
+            "per_page",
+            "begin",
+            "since",
+            "page_no",
+            "until_time",
+        ] {
+            check_param_name("t", param, &mut out);
+            assert!(
+                out.contains(&key("param_name", "t", Some(param))),
+                "{param} must be flagged"
+            );
+        }
+    }
+
+    #[test]
+    fn string_size_parameters_are_unbounded() {
+        let mut out = BTreeSet::new();
+        check_size_limits(
+            "t",
+            "limit",
+            &serde_json::json!({"type": "string"}),
+            &mut out,
+        );
+        check_size_limits(
+            "t",
+            "count",
+            &serde_json::json!({"type": "integer", "maximum": 50}),
+            &mut out,
+        );
+        assert_eq!(
+            out,
+            BTreeSet::from([key("limits", "t", Some("limit"))]),
+            "a string size is flagged, a bounded integer size is not"
         );
     }
 
