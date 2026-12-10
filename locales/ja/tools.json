@@ -439,7 +439,7 @@
     },
     "calc_indexes": {
       "title": "指標計算",
-      "description": "銘柄の相場・財務指標（PER、PBR、配当利回り、現在値、売買回転率など）を一括計算します。symbols と indexes のリストを渡すと、各銘柄の指標値を返します。銘柄ごとに 1 行で、要求した指標のみを含みます。値のない指標は null を返します（000300.SH や HSI.HK などの市場指数には PeTtmRatio/PbRatio/DividendRatioTtm がないため、構成銘柄を照会してください）。グリークス指標（Delta、Gamma、Theta、Vega、Rho）を要求した場合、返り値は正規化されています：theta は 1 日あたりの値（1 日分の時間的価値の減少）、vega はインプライド・ボラティリティが 1% 変動したときの価格変化、rho は無リスク金利が 1% 変動したときの価格変化です。",
+      "description": "複数銘柄の最新の相場・バリュエーション指標を一度に計算します：騰落、出来高、回転率、時価総額、PER（TTM）、PBR、配当利回り、複数日の騰落率、ワラントとオプションの条件、レバレッジ、インプライド・ボラティリティ、グリークス。最新値で銘柄を比較するときに使います。PER の推移や適正レンジは valuation、価格スナップショットは quote を使います。indexes を省略すると既定のセットを返します。1 銘柄 1 行で、要求した指標のみを含みます。null はその値がないことを示します（例：市場指数の PER）。グリークスは正規化済み：theta は 1 日あたり、vega と rho は 1% 変化あたりです。",
       "properties": {
         "symbols": "銘柄コード。例：`[\"700.HK\", \"AAPL.US\"]`",
         "indexes": "計算する指標：`LastDone`、`ChangeValue`、`ChangeRate`、`Volume`、`Turnover`、`YtdChangeRate`、`TurnoverRate`、`TotalMarketValue`、`CapitalFlow`、`Amplitude`、`VolumeRatio`、`PeTtmRatio`、`PbRatio`、`DividendRatioTtm`、`FiveDayChangeRate`、`TenDayChangeRate`、`HalfYearChangeRate`、`FiveMinutesChangeRate`、`ExpiryDate`、`StrikePrice`、`UpperStrikePrice`、`LowerStrikePrice`、`OutstandingQty`、`OutstandingRatio`、`Premium`、`ItmOtm`、`ImpliedVolatility`、`WarrantDelta`、`CallPrice`、`ToCallPrice`、`EffectiveLeverage`、`LeverageRatio`、`ConversionRatio`、`BalancePoint`、`OpenInterest`、`Delta`、`Gamma`、`Theta`、`Vega`、`Rho`"
@@ -447,7 +447,7 @@
     },
     "candlesticks": {
       "title": "ローソク足データ",
-      "description": "ローソク足データ（OHLCV）を取得します。period：1m/5m/15m/30m/60m/day/week/month/year；trade_sessions：intraday（デフォルト、通常取引時間のみ）または all（プレマーケット・アフターマーケットを含む）。アカウントの権限上限が要求した count を下回る場合、エラーにはならず権限の範囲内で可能な限り多くのデータを返します。正確な件数が必要な場合は、返された配列の長さを確認してください。各ローソク足には adjust も含まれます：`none`（未調整）または `forward`（株式分割・配当で前方調整）で、forward_adjust に対応します。",
+      "description": "1 銘柄の最新の OHLCV ローソク足を、最新の足まで取得します。直近 N 本に使います。暦の期間で取るなら history_candlesticks_by_date、ある時刻の前後の足なら history_candlesticks_by_offset を使います。トップレベル配列で、各足は {timestamp（足の開始時刻、取引所の現地時間）, open, high, low, close, volume, turnover, trade_session, adjust}。権限の上限が count より小さい場合は本数が少なくなります。3 つのローソク足ツールは口座の過去ローソク足の銘柄枠を共有し、枠を使い切ると新しい銘柄の照会は失敗します。相場または過去ローソク足の権限がない場合は error_code 付きのプレースホルダーを返します。",
       "properties": {
         "symbol": "銘柄コード",
         "period": "ローソク足の周期：`1m`、`5m`、`15m`、`30m`、`60m`、`day`、`week`、`month`、`year`",
@@ -565,7 +565,7 @@
     },
     "finance_calendar": {
       "title": "経済カレンダー",
-      "description": "カテゴリ別に経済カレンダーを取得します：report（決算）/ dividend（配当）/ split（株式分割）/ ipo / macrodata（CPI、非農業部門雇用者数、金利）/ closed（休場日）。start、end（YYYY-MM-DD）はいずれも任意で、デフォルトは今日から 7 日間です。1 回の呼び出しは最大 31 日間で（超える場合は最初の 31 日間のみを partial: true 付きで返します）、それより長い期間は分割して取得してください。特定の市場のみが対象の場合は必ず market（例：US）を指定してください：市場で絞り込まない 1 週間分の全市場決算データは数百 KB に達し、切り詰められます。{list: [{date, infos: [{symbol, counter_name, market, content, type, date, datetime, date_type, data_kv: [{type, value, value_raw}], star（macrodata）, currency, …}]}]} を 1 日 1 件で返します",
+      "description": "1 つのカテゴリの予定イベントを日ごとに一覧します：決算（report）、CPI・雇用統計・政策金利などのマクロ指標（macrodata）、配当、株式分割・併合、IPO、休場（closed）。個別銘柄自身のイベントには corp_action を使ってください。start の既定は今日（UTC）、end の既定は start の 7 日後。1 回で最大 31 日（それより長いと最初の 31 日を partial: true 付きで返します）。1 市場だけが対象なら market を指定してください：絞り込まない決算データは切り詰められます。返り値は {list[]{date, count, infos[]}}。infos が count より少ない日は不完全です。report、macrodata、closed の時刻は市場の現地時間、その他は UTC です。",
       "properties": {
         "market": "任意の市場フィルター：HK、US、CN、SG、JP、UK、DE、AU。省略するとすべての市場を含みます",
         "start": "開始日（`yyyy-mm-dd`、当日を含む）。任意で、デフォルトは今日（UTC）です",
@@ -575,7 +575,7 @@
     },
     "financial_report": {
       "title": "財務諸表",
-      "description": "財務報告（損益計算書、貸借対照表、キャッシュフロー計算書）を取得します。kind：IS/BS/CF/ALL；report_type：af（年次報告）、saf（半期報告）、q1/q2/q3、qf（四半期全体）。四半期の値（q1/q2/q3、qf）は単一四半期の数値で、年初来累計ではありません。saf は半期、af は通期で、TTM はありません。各勘定科目はデフォルトで直近 8 期分を返し、それ以上は periods で指定します。{report, list: {i_s|b_s|c_f: {indicators: [{title, currency, has_yoy, accounts: [{name, field, percent, tip, industry_ranking, values: [{year, period, fp_end, value, yoy, ratio}]}]}]}}} を返します。米国株アカウントで kind を指定せずに `.US` 銘柄を照会すると、米国株専用の概要エンドポイント（is_list/bs_list/cf_list）にルーティングされます。kind を明示的に指定した場合は常に汎用エンドポイントを使用します",
+      "description": "財務諸表の科目を時系列で取得します。各科目の報告期ごとの値に前年比、構成比、業種内順位が付きます。kind で IS、BS、CF、または 3 つすべて（既定）を選びます。科目の推移を追う、または諸表をまたいで見るときに使います。financial_statement は 1 つの諸表を報告期ごとに、financial_report_latest は最新期の主要数値を返します。四半期の値は単独四半期で、TTM はありません。periods（既定 8）で各系列の期数を制限します。返り値は {report, list{i_s|b_s|c_f{indicators[]{accounts[]{name, values[]}}}}}。米国口座が kind を指定せずに `.US` 銘柄を照会すると米国向けの形（is_list/bs_list/cf_list）になります。",
       "properties": {
         "symbol": "銘柄コード。例：`\"AAPL.US\"`",
         "kind": "諸表の種類（大文字・小文字を区別しない）：`IS`（損益計算書）、`BS`（貸借対照表）、`CF`（キャッシュフロー計算書）、`ALL`（デフォルト、すべて）。それ以外の値はエラーになります",
@@ -740,7 +740,7 @@
     },
     "history_candlesticks_by_date": {
       "title": "過去のローソク足（日付指定）",
-      "description": "日付範囲を指定して過去のローソク足データを取得します。symbol のみ必須です（start/end を指定しない場合は直近 100 本のローソク足を返します —— 特定の期間が必要な場合は start/end を指定してください）。period のデフォルトは day（1m/5m/15m/30m/60m/day/week/month/year）、forward_adjust のデフォルトは false、trade_sessions のデフォルトは all です。トップレベル配列 {timestamp, open, high, low, close, volume, turnover, trade_session, adjust} を返します。各ローソク足には adjust も含まれます：`none`（未調整）または `forward`（株式分割・配当で前方調整）で、forward_adjust に対応します。",
+      "description": "1 銘柄の開始日から終了日までの OHLCV ローソク足を取得します。質問が暦の期間（年、四半期、月）を指すときに使います。直近 N 本なら candlesticks、ある時刻の前後の足なら history_candlesticks_by_offset を使います。start と end を省略すると直近 100 本を返します。candlesticks と同じ足の配列を返し、timestamp は足の開始時刻（取引所の現地時間）です。candlesticks と口座の過去ローソク足の銘柄枠を共有し、枠を使い切ると新しい銘柄の照会は失敗します。相場または過去ローソク足の権限がない場合は error_code 付きのプレースホルダーを返します。",
       "properties": {
         "symbol": "銘柄コード（例：`\"700.HK\"`）。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します",
         "period": "ローソク足の期間：`1m`、`5m`、`15m`、`30m`、`60m`、`day`、`week`、`month`、`year`（デフォルト `day`）",
@@ -752,7 +752,7 @@
     },
     "history_candlesticks_by_offset": {
       "title": "過去のローソク足（オフセット指定）",
-      "description": "基準時刻を起点にオフセット量で過去のローソク足（OHLCV）データを取得します。symbol のみ必須で、period のデフォルトは day、count のデフォルトは 100、forward_adjust と forward のデフォルトは false、trade_sessions のデフォルトは all です。口座の権限上限がリクエストした count を下回る場合、エラーにはならず、権限の範囲内で可能な限り多くのデータを返します——正確な件数が必要な場合は、返された配列の長さを確認してください。各ローソク足には adjust も含まれます：`none`（未調整）または `forward`（株式分割・配当で前方調整）で、forward_adjust に対応します。",
+      "description": "1 銘柄の基準時刻より前（既定）または後（forward=true）の OHLCV ローソク足を最大 count 本取得します。既知の足から前後にページ送りするときや、出来事の前後の値動きを見るときに使います。最新の足なら candlesticks、日付の期間なら history_candlesticks_by_date を使います。time を省略すると最新の足から始めます。candlesticks と同じ足の配列を返し、権限の上限が count より小さい場合は本数が少なくなります。candlesticks と口座の過去ローソク足の銘柄枠を共有し、枠を使い切ると新しい銘柄の照会は失敗します。相場または過去ローソク足の権限がない場合は error_code 付きのプレースホルダーを返します。",
       "properties": {
         "symbol": "銘柄コード",
         "period": "ローソク足の期間：`1m`、`5m`、`15m`、`30m`、`60m`、`day`、`week`、`month`、`year`（デフォルト `day`）",
@@ -842,7 +842,7 @@
     },
     "news": {
       "title": "ニュース",
-      "description": "銘柄の最新ニュースを新しい順に取得します（デフォルト 20 件、それ以上は count で指定）。トップレベル配列（ラッパーオブジェクトなし）{id, title, description, url, published_at, comments_count, likes_count, shares_count} を返します。引用フィールド（上流から提供される場合に返却）：content_via（0 = オリジナルまたは版権取得済みコンテンツ、0 以外 = 第三者からの転載）、source、source_url（原文の URL）、source_logo。",
+      "description": "1 銘柄の最新ニュース記事を新しい順に一覧します。銘柄ではなくキーワードで記事を探すには news_search、1 記事の本文を読むには news_detail を使います。トップレベル配列 {id, title, description（要約）, url, published_at（RFC3339）, comments_count, likes_count, shares_count} を返し、上流が提供する場合は content_via（0 = オリジナルまたは版権取得済み、0 以外 = 第三者の転載）、source、source_url、source_logo も含みます。count のデフォルトは 20。上流が提供するのは最大約 50 件で、ページングはありません。",
       "properties": {
         "symbol": "銘柄コード（例：`\"700.HK\"`）。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します",
         "count": "返す記事の件数（新しい順）。デフォルト 20（1件あたり約 700 バイト）、上流は約 50 件を返します"
@@ -850,7 +850,7 @@
     },
     "news_detail": {
       "title": "ニュース詳細",
-      "description": "id を指定して単一ニュース記事の全文を取得します（id は news / news_search から取得）。{id, title, description, body (Markdown), url, author{member_id, name}, images[], comments_count, likes_count, shares_count, published_at, tickers[]} を返します。引用フィールド（上流から提供される場合に返却）：content_via（0 = オリジナルまたは版権取得済みコンテンツ、0 以外 = 第三者からの転載）、source、source_url（原文の URL）、source_logo。",
+      "description": "news または news_search が返した id で、ニュース記事 1 件の全文を読みます。一覧の要約では足りないときに使います。{id, title, description, body（Markdown）, url, author{member_id, name}, images[], tickers[], published_at, comments_count, likes_count, shares_count} を返し、上流が提供する場合は content_via（0 = オリジナルまたは版権取得済み、0 以外 = 第三者の転載）、source、source_url、source_logo も含みます。一覧に載った後に削除・統合された記事は not found エラーになります。その id は再試行せず、news または news_search を呼び直して別の記事を選んでください。",
       "properties": {
         "id": "ニュース記事 ID（数値）、例：\"7123456789012345678\"。news または news_search から取得できます"
       }
@@ -911,7 +911,7 @@
     },
     "quote": {
       "title": "気配値スナップショット",
-      "description": "最新の気配値を取得します。トップレベル配列を返し、銘柄ごとに 1 件：symbol、last_done（現在値）、prev_close（前日終値）、open、high、low、volume（出来高）、turnover（売買代金）、trade_status、timestamp。該当する時間帯にデータがある場合は pre_market / post_market / overnight オブジェクト {last_done, prev_close, high, low, volume, turnover, timestamp} も含まれます。騰落フィールドは含まれないため、last_done と prev_close から各自で計算してください",
+      "description": "証券のリアルタイム相場スナップショットを取得します：現在値、前日終値、始値、高値、安値、出来高、売買代金、取引状態。プレマーケット、アフターマーケット、夜間取引にデータがあればそれも含みます。現在の価格に使います。騰落率、PER、時価総額は calc_indexes、オプションは option_quote、ワラントは warrant_quote、ローソク足は candlesticks を使います。トップレベル配列で 1 銘柄 1 件、騰落の項目はありません（last_done と prev_close から計算）。タイムスタンプは取引所の現地時間です。その市場の相場権限がない場合は価格ではなく error_code 付きのプレースホルダーを返します。",
       "properties": {
         "symbols": "銘柄コード。例：`[\"700.HK\", \"AAPL.US\"]`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
       }
@@ -985,7 +985,7 @@
     },
     "short_positions": {
       "title": "空売りポジション",
-      "description": "香港株または米国株の空売りポジション履歴（未決済のショートポジション）を取得します。市場は symbol の接尾辞から自動判定されます。count: 1–100（デフォルト20）。共通で data[]{timestamp(RFC3339), short_shares(ショートポジション株数), rate(小数の比率 例：0.009=0.9%), close} を返します。米国株のみ：avg_daily_vol(平均日次出来高), days_to_cover(買い戻し日数)。香港株のみ：balance(香港ドル建て空売り残高)。米国株のデータソース：FINRA 隔週レポート。香港株のデータソース：HKEX 日次。",
+      "description": "香港株または米国株 1 銘柄の空売り残高（未決済の空売りポジション）の履歴を取得します。日次の空売り出来高には short_trades を使います。.HK で終わる銘柄は HKEX の日次データを読み、それ以外の銘柄はすべて米国株として照会します（FINRA、月 2 回）。data[]{timestamp（記録日、取引所の現地時間）, short_shares, rate（小数の比率、0.009 = 0.9%）, close} を返し、米国株の行には avg_daily_vol と days_to_cover、香港株の行には balance（空売り金額、HKD）が加わります。最新の count 件（デフォルト 20、最大 100）を返し、それより古いデータへのページングはありません。",
       "properties": {
         "symbol": "銘柄コード。例：AAPL.US（米国株）または 700.HK（香港株）。市場は接尾辞から自動判定されます",
         "count": "返すレコード数。1–100、デフォルト 20"
@@ -993,7 +993,7 @@
     },
     "static_info": {
       "title": "証券基本情報",
-      "description": "証券の基本情報を取得します。トップレベル配列を返し、銘柄ごとに 1 件：symbol、name_cn、name_en、name_hk、exchange（例：NASD）、currency、lot_size、total_shares、circulating_shares、hk_shares、eps、eps_ttm、bps、dividend_yield、stock_derivatives、board。米国株口座のみ：`.BKKT` 暗号資産コード（例：BTCUSD.BKKT）は米国株専用の暗号資産概要 API にルーティングされます。`.HAS`/`.OSL` 暗号資産コードは影響を受けません",
+      "description": "証券の基本情報を取得します：簡体字・繁体字・英語の名称、取引所、通貨、売買単位、発行済株式数と流通株式数、EPS、EPS TTM、BPS、配当利回り、デリバティブの種類、市場区分。売買単位、株式数、上場取引所を調べるときに使います。リアルタイム価格は quote、バリュエーション指標は calc_indexes、会社概要は company を使います。トップレベル配列で 1 銘柄 1 件です。米国口座で .BKKT の暗号資産を照会すると暗号資産の概要から取得し、構造が異なります。",
       "properties": {
         "symbols": "銘柄コード。例：`[\"700.HK\", \"AAPL.US\"]`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
       }
@@ -1057,7 +1057,7 @@
     },
     "trading_days": {
       "title": "取引日一覧",
-      "description": "市場の 2 つの日付の間の取引日と半日取引日を一覧します。ある日が取引日かの確認、市場の休日の確認、取引日数の計算に使えます。market：HK/US/CN/SG。400 日以内は 1 回で取得し、それより長い期間は分割します。{trade_days: [date], half_trade_days: [date]} を返します",
+      "description": "1 つの市場について、2 つの日付の間の取引日と半日取引日を一覧します。ある日が取引日かの確認、休日の確認、取引日数の計算に使います。取引時間は trading_session、市場が今開いているかは market_status、各市場の休場予定は finance_calendar（closed）を使ってください。start と end は yyyy-mm-dd、1 回で最大 400 日で、それを超える範囲は拒否されるため連続した範囲に分けてください。返り値は {trade_days: [date], half_trade_days: [date]}、日付は yyyy-mm-dd。",
       "properties": {
         "market": "市場コード：HK、US、CN、SG",
         "start": "開始日（`yyyy-mm-dd`）",
@@ -1070,7 +1070,7 @@
     },
     "valuation": {
       "title": "バリュエーション",
-      "description": "PE バリュエーションの概要（適正レンジ、中央値および PE 系列）を取得します。{range（年数）, metrics: {pe: {low, median, high, desc, list: [{timestamp, value}]}}} を返します。low/high は適正レンジの下限/上限であり、期間中の最小値/最大値ではありません（系列が low を下回る、または high を上回ることがあります）。極値は list から算出してください。米国株口座で `.US` 銘柄を照会すると、米国株専用のバリアント（ai_summary に加え、サブフィールドの異なる metrics.pe オブジェクト）が返されます。リージョンは口座から自動判別されます",
+      "description": "株式の PE が過去 1 年のどこにあるかを取得します。1 年分の日次 PE 系列、その中央値と適正レンジ、パーセンタイルと業種内順位を含む要約を返します。PE の過去推移を見るときに使います。現在の PE には calc_indexes の PeTtmRatio（TTM、最新価格ベース）を、同業比較には industry_valuation を使ってください。この系列は TTM か静的かが明示されておらず、最後の値が PeTtmRatio と異なることがあるため、混在させないでください。返り値は {range, metrics.pe{low, median, high, desc, list[]}}。low/high はレンジの境界で、系列の最小・最大ではありません。米国口座が `.US` 銘柄を照会すると現在の PE のスナップショットになり、系列はありません。",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
       }
@@ -1122,7 +1122,7 @@
     },
     "news_search": {
       "title": "ニュース検索",
-      "description": "キーワードでニュース記事を検索し、関連度順に配列 [{id, title, description（要約）, source（配信元メディアの表示名、Accept-Language に応じてローカライズ）, published_at（RFC3339 時刻形式）, url, content_via, source_url, source_logo}] を返します。content_via が 0 の場合はオリジナルまたは版権取得済みコンテンツ、0 以外の場合は第三者からの転載で、原文は source_url を参照してください",
+      "description": "キーワードで全銘柄を対象にニュース記事を検索します。既知の 1 銘柄の最新記事には news、記事本文を読むには news_detail を使います。トップレベル配列 {id, title, description（要約）, source（媒体名、言語に応じてローカライズ）, published_at（RFC3339）, url, content_via, source_url, source_logo} を、新しい順ではなく関連度の高い順に返します。content_via は 0 ならオリジナルまたは版権取得済み、0 以外なら第三者の転載で、原文は source_url にあります。limit のデフォルトは 20。上流が返すのは最大 40 件で、ページングはありません。",
       "properties": {
         "keyword": "検索キーワード",
         "limit": "最大返却件数（デフォルト 20、上流は最大 40 件まで返します）"
@@ -1138,7 +1138,7 @@
     },
     "financial_statement": {
       "title": "財務諸表",
-      "description": "証券の財務諸表（損益計算書、貸借対照表、またはキャッシュフロー計算書）を取得します。kind（必須）：IS/BS/CF。1 回の呼び出しで 1 つの諸表のみ取得でき、複数必要な場合はそれぞれ呼び出してください。report：af（年次、デフォルト）、saf（半期）、qf（四半期すべて）、q1/q2/q3。四半期の値（q1/q2/q3、qf）は単一四半期の数値で、年初来累計ではありません。saf は半期、af は通期で、TTM はありません。periods：返す報告期間の数（最新が先頭、デフォルト 8）。{report, currency, empty_fields, list[]} を返します。list[] は各報告期間（最新が先頭）で、各期間に fields[]{name, field, level, value, yoy} 明細科目が含まれます（yoy は前年同期比、小数）。データがない場合は空になることがあります。米国株口座で `.US` 銘柄を照会すると米国株専用の財務諸表 API にルーティングされます（report の語彙と返却構造は同じ）。その他の証券/口座の組み合わせは汎用 API を使用します",
+      "description": "財務諸表 1 種類（損益計算書、貸借対照表、キャッシュフロー計算書のいずれか）の全科目を報告期ごとに新しい順で取得します。1 つの諸表を詳しく見るときに使います。financial_report は科目を諸表横断の時系列で、financial_report_latest は最新期の主要数値のみを返します。kind は必須で、1 回の呼び出しで 1 種類（まとめて取得する値はありません）。四半期の値は単独四半期で、TTM はありません。report に列挙外の値を渡すと空のリストが返ります。返り値は {report, currency, list[]{fields[]{name, field, value, yoy}}}。指数や ETF など企業レコードのない銘柄はデータなしの結果になるので、再試行しないでください。",
       "properties": {
         "symbol": "銘柄コード。例：`\"AAPL.US\"`",
         "kind": "財務諸表の種類（必須、1 回に 1 つ）：`IS`（損益計算書）、`BS`（貸借対照表）、`CF`（キャッシュフロー計算書）",
@@ -1148,7 +1148,7 @@
     },
     "financial_report_latest": {
       "title": "最新決算報告",
-      "description": "証券の最新期の決算報告サマリーを取得します。{report（報告期間コード。例：\"2026.H1\"）, report_txt（報告期間名）, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}} を返し、主要指標（売上高、純利益、総資産、総負債、EPS、BPS、ROE、純利益率）ごとに 1 件で、field_name で区別します。比率系の値には \"%\" 接尾辞が付きます。yoy は小数（0.1627 = +16.27%）で、比率系では空です",
+      "description": "企業の最新決算の主要数値（売上高、純利益、総資産、総負債、EPS、BPS、ROE、純利益率）を前年比とともに取得します。最新期をすばやく確認するときに使います。financial_report_snapshot は実績と予想の比較を、financial_statement と financial_report は全科目と過去の期を返します。引数は symbol のみ。返り値は {report（例 \"2026.H1\"）, report_txt, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}。比率には \"%\" が付き yoy は空、yoy は小数（0.1627 = +16.27%）です。",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
       }
@@ -1198,10 +1198,10 @@
     },
     "deposits": {
       "title": "入金履歴",
-      "description": "現在のアカウントの入金履歴を新しい順に取得します。{items[]{id, created_at, updated_at, currency, amount（ユーザーが通知・申請した金額）, receivable_amount（Longbridge の銀行で実際に受領した金額。0 は未着金）, state（状態テキスト）, state_code, state_label（processing/credited/failed/cancelled/invalidated/rejected）, sub_state_code, bank_operation_type_name（入金方法：eDDA、FPS、銀行振込など）, reference_no, can_cancel, voucher_count（アップロードされた証憑の枚数）}, has_more（満ページが返った）} を返します。1 ページ最大 20 件（超える値は 20 扱い）で総件数はありません。全件を一覧・合計するには、has_more が true の間 page + 1 で続きを取得してください。states：状態の配列。Pending / Finished / Failed（Failed は失敗・取消・無効・却下を含む）、または state_label：processing、credited、cancelled、invalidated、rejected。currencies：カンマ区切りの通貨コード。start/end：yyyy-mm-dd（香港の日付）または RFC3339（申請日時で絞り込み）。バックオフィスの備考は含みません。時刻は香港時間（+08:00）です。status（Pending / Finished / Failed：入金完了は Finished、入金されずに終わった状態はすべて Failed）も返します。",
+      "description": "現在のアカウントの入金履歴を新しい順に取得します。{items[]{id, created_at, updated_at, currency, amount（ユーザーが通知・申請した金額）, receivable_amount（Longbridge の銀行で実際に受領した金額。0 は未着金）, state（状態テキスト）, state_code, state_label（processing/credited/failed/cancelled/invalidated/rejected）, sub_state_code, bank_operation_type_name（入金方法：eDDA、FPS、銀行振込など）, reference_no, can_cancel, voucher_count（アップロードされた証憑の枚数）}, has_more（満ページが返った）} を返します。1 ページ最大 20 件で総件数はありません。全件を一覧・合計するには、has_more が true の間 page + 1 で続きを取得してください。states：状態の配列。Pending / Finished / Failed（Failed は失敗・取消・無効・却下を含む）、または state_label：processing、credited、cancelled、invalidated、rejected。currencies：カンマ区切りの通貨コード。start/end：yyyy-mm-dd（香港の日付）または RFC3339（申請日時で絞り込み）。バックオフィスの備考は含みません。時刻は香港時間（+08:00）です。status（Pending / Finished / Failed：入金完了は Finished、入金されずに終わった状態はすべて Failed）も返します。",
       "properties": {
         "page": "ページ番号（デフォルト 1）",
-        "size": "1 ページあたりの件数（デフォルト 20、最大 20。20 を超える値は 20 として扱います）",
+        "size": "1 ページあたりの件数（デフォルト 20、最大 20）",
         "states": "状態フィルター。配列で指定可：Pending / Finished / Failed（Failed は失敗・取消・無効・却下を含む）、または個別の状態 processing、credited、cancelled、invalidated、rejected",
         "currencies": "通貨コードによるフィルター（カンマ区切り）。例：`\"USD,HKD\"`",
         "start": "申請日時の開始（yyyy-mm-dd または RFC3339）",
@@ -1348,7 +1348,7 @@
     },
     "industry_rank": {
       "title": "業界ランキング",
-      "description": "市場（US/HK/CN/SG）と指標で業界をランク付けします。indicator はランキング指標（上昇率上位、本日の値動き、人気、時価総額、売上高、売上高成長率、純利益、純利益成長率）、sort_type は単一階層か多階層かを選びます。items[]{symbol（例：IN00258.US）, name, chg, …} を返します。single_level では各項目が業種、multi_level では各項目がセクターで、その業種は lists[] にあります。業種の symbol をそのまま industry_peers に渡せます",
+      "description": "1 市場の業種を指標（上昇率上位、本日の値動き、人気、時価総額、売上高、純利益およびそれらの成長率）でランク付けします。強い・弱いセクターを探すのに使い、その後 industry_peers で 1 業種のサブセクターツリーを見ます。items[] を返します。sort_type が single_level（デフォルト）では各項目が業種 {symbol（例：IN00258.US）, name, chg, leading_ticker, leading_name, leading_chg}、multi_level では各項目がセクターで、ランク付けされた業種は lists[] にあります。value_name と value_data は時価総額などの数値型指標のときだけ現れます。limit を省略するとすべての業種を返します。",
       "properties": {
         "market": "市場コード：US、HK、CN、SG",
         "indicator": "ランキング指標：leading=上昇率上位、trend=本日の値動き、popularity=人気、market_cap=時価総額、revenue=売上高、revenue_growth=売上高成長率、net_income=純利益、net_income_growth=純利益成長率",
@@ -1406,9 +1406,9 @@
     },
     "screener_search": {
       "title": "ストラテジーによる銘柄スクリーニング",
-      "description": "スクリーニングを実行します。market: US|HK|CN|SG（モード B では必須。モード A ではストラテジー内蔵の市場を使用）。モード A：strategy_id（screener_recommend_strategies から取得）を渡すとストラテジーを自動実行します。モード B：conditions=[{\"key\":\"KEY\",\"min\":\"10\",\"max\":\"50\",\"tech_values\":{}},...] をそのまま API に渡します。 extra_returns=[\"key\",...] で表示列を追加、sort_by_key で並べ替えフィールドを指定、sort_order: asc|desc（デフォルト desc）、page: 0 始まり（デフォルト 0）。{total, items[]{symbol, name, counter_id, indicators[]{key, value}}, legend{<key>: {name, unit}}} を返し、各結果にはデフォルトで prevclose、prevchg、marketcap、salesgrowthyoy、pettm、pbmrq、industry の 7 列が含まれます。ファンダメンタルズ key：pettm pbmrq roe roa netmargin salesgrowthyoy netincomegrowthyoy marketcap(億) circulating_marketcap(億) prevclose prevchg(%) divyld la epsttm netincome(億) sales(億) turnover_rate balance(万)。テクニカル key（tech_values は screener_indicators を参照）：macd_day/week rsi_day/week kdj_day/week boll_day/week。注意：key はプラットフォームが動的に管理しているため、不明な場合はまず screener_indicators を呼び出して確認してください。",
+      "description": "1 市場の銘柄をファンダメンタルズまたはテクニカルの条件でスクリーニングします。モード A：strategy_id（screener_recommend_strategies または screener_user_strategies の数値 id）を渡すと、そのストラテジーを自身の市場で実行し、conditions は無視されます。モード B：market（デフォルト US）と conditions を渡します。key、単位、tech_values の category は先に screener_indicators で確認してください。未知の key は screener_rejected で失敗します。{total, items[]{symbol, name, indicators[]{key, value}}, legend{key: {name, unit}}} を返し、各行には常に prevclose、prevchg、marketcap、salesgrowthyoy、pettm、pbmrq、industry が含まれます。page は 0 始まりです。",
       "properties": {
-        "market": "市場：US/HK/CN/SG。モード B では必須、モード A では省略可（ストラテジーに市場が内蔵されています）"
+        "market": "市場：US/HK/CN/SG。モード B では対象市場（既定 US）、モード A では省略可（ストラテジーに市場が内蔵されています）"
       }
     },
     "screener_indicators": {
@@ -1431,7 +1431,7 @@
     },
     "top_movers": {
       "title": "注目銘柄の急変動",
-      "description": "価格変動が直近 20 日の標準偏差を超えた急変動銘柄と、関連ニュースによる要因を取得します。markets：省略すると全市場。sort：popularity=注目度（デフォルト）、change=騰落率、time=時間。limit: 1 ページあたりの件数（デフォルト 20）。next_params: ページングカーソル。前回返された next_params オブジェクトを渡します。events[]{timestamp(RFC3339), alert_reason, alert_type, stock{symbol, name, change(小数。例：0.0445=+4.45%), last_done, labels[], intro}}, updated_at, next_params を返します。",
+      "description": "価格変動が直近 20 日の標準偏差を超えた急変動銘柄と、関連ニュースによる要因を取得します。markets：省略すると全市場。sort：popularity=注目度（デフォルト）、change=騰落率、time=時間。limit: 1 ページあたりの件数（デフォルト 10）。next_params: ページングカーソル。前回返された next_params オブジェクトを渡します。events[]{timestamp(RFC3339), alert_reason, alert_type, stock{symbol, name, change(小数。例：0.0445=+4.45%), last_done, labels[], intro}}, updated_at, next_params を返します。",
       "properties": {
         "markets": "市場フィルター。US/HK/CN/SG から選択。省略すると全市場を返します",
         "sort": "並べ替え方法：popularity=注目度順（デフォルト）、change=騰落率順（変動幅の大きい順）、time=時間順（新しい順）",
