@@ -195,7 +195,10 @@ pub struct FxRateParam {
     pub base: Option<String>,
     /// Quote currencies as ISO 4217 codes, e.g. ["HKD", "CNY"] (not security symbols like "700.HK"). Omit for all supported currencies. Required with `start`, at most 5. CNH, TWD and crypto are not covered.
     #[serde(alias = "symbols")]
-    #[schemars(extend("items" = currencies_items_schema()))]
+    #[schemars(extend(
+        "items" = currencies_items_schema(),
+        "maxItems" = CURRENCY_VALUES.len()
+    ))]
     pub currencies: Option<Vec<String>>,
     /// Historical date (yyyy-mm-dd, from 1999-01-04). Returns the rate published on that day, or the closest prior business day. Mutually exclusive with `start`/`end`.
     pub date: Option<String>,

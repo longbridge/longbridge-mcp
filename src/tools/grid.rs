@@ -35,6 +35,7 @@ pub struct GridListParam {
     /// Page number (default 1).
     pub page: Option<i32>,
     /// Records per page (default 20).
+    #[schemars(range(min = 1, max = 1000))]
     pub limit: Option<i32>,
     /// Sort field (e.g. "created_at").
     pub sort_by: Option<String>,
@@ -46,6 +47,7 @@ pub struct GridListParam {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GridIdsParam {
     /// Grid order IDs to fetch, e.g. ["123", "456"].
+    #[schemars(extend("maxItems" = 500))]
     pub order_ids: Vec<String>,
 }
 
@@ -56,6 +58,7 @@ pub struct GridDetailParam {
     /// History cursor for paging the embedded trigger history.
     pub history_id: Option<String>,
     /// Page size for the embedded sub-order / history lists.
+    #[schemars(range(min = 1, max = 1000))]
     pub limit: Option<i32>,
 }
 
@@ -66,6 +69,7 @@ pub struct GridTriggerHistoryParam {
     /// Page number (default 1).
     pub page: Option<i32>,
     /// Records per page (default 20).
+    #[schemars(range(min = 1, max = 1000))]
     pub limit: Option<i32>,
 }
 

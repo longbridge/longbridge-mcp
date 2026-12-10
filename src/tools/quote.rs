@@ -29,6 +29,7 @@ use serde_json::Value;
 pub struct SymbolsParam {
     /// Security symbols, e.g. ["700.HK", "AAPL.US"]. Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
     #[serde(deserialize_with = "tolerant_vec_string")]
+    #[schemars(extend("maxItems" = 500))]
     pub symbols: Vec<String>,
 }
 
@@ -39,6 +40,7 @@ pub struct OptionSymbolsParam {
     /// `option_chain_info_by_date` contract (after listing expiry dates with
     /// `option_chain_expiry_date_list`).
     #[serde(deserialize_with = "tolerant_vec_string")]
+    #[schemars(extend("maxItems" = 500))]
     pub symbols: Vec<String>,
 }
 
@@ -63,6 +65,7 @@ pub struct SymbolCountParam {
     pub symbol: String,
     /// Maximum number of results (max 1000)
     #[serde(deserialize_with = "tolerant_usize")]
+    #[schemars(range(min = 1, max = 1000))]
     pub count: usize,
 }
 
@@ -79,6 +82,7 @@ pub struct CandlesticksParam {
         default = "default_candlestick_count",
         deserialize_with = "tolerant_usize"
     )]
+    #[schemars(range(min = 1, max = 1000))]
     pub count: usize,
     /// Whether to forward-adjust for splits/dividends (default: false / no adjust)
     #[serde(default, deserialize_with = "tolerant_bool")]
@@ -122,6 +126,7 @@ pub struct HistoryCandlesticksByOffsetParam {
         default = "default_candlestick_count",
         deserialize_with = "tolerant_usize"
     )]
+    #[schemars(range(min = 1, max = 1000))]
     pub count: usize,
     /// Trade sessions: `intraday` is regular hours only; `all` adds pre-market and post-market.
     #[serde(default = "default_trade_sessions")]
@@ -192,23 +197,36 @@ pub struct WarrantListParam {
     #[schemars(extend("enum" = SORT_ORDER_VALUES, "default" = "Descending"))]
     pub sort_order: Option<String>,
     /// Filter by warrant type (optional).
-    #[schemars(extend("items" = {"type": "string", "enum": WARRANT_TYPE_VALUES}))]
+    #[schemars(extend(
+        "items" = {"type": "string", "enum": WARRANT_TYPE_VALUES},
+        "maxItems" = WARRANT_TYPE_VALUES.len()
+    ))]
     #[serde(default, deserialize_with = "tolerant_option_vec_string")]
     pub warrant_type: Option<Vec<String>>,
     /// Filter by issuer ID (optional), use issuer_id from warrant_issuers tool
     #[serde(default, deserialize_with = "tolerant_option_vec_i32")]
+    #[schemars(extend("maxItems" = 100))]
     pub issuer: Option<Vec<i32>>,
     /// Filter by time to expiry (optional): `LT_3` is under 3 months,
     /// `Between_3_6` 3–6 months, `Between_6_12` 6–12 months, `GT_12` over 12 months.
-    #[schemars(extend("items" = {"type": "string", "enum": WARRANT_EXPIRY_DATE_VALUES}))]
+    #[schemars(extend(
+        "items" = {"type": "string", "enum": WARRANT_EXPIRY_DATE_VALUES},
+        "maxItems" = WARRANT_EXPIRY_DATE_VALUES.len()
+    ))]
     #[serde(default, deserialize_with = "tolerant_option_vec_string")]
     pub expiry_date: Option<Vec<String>>,
     /// Filter by whether the price is inside or outside the bounds (optional). Only for Inline warrants.
-    #[schemars(extend("items" = {"type": "string", "enum": WARRANT_PRICE_TYPE_VALUES}))]
+    #[schemars(extend(
+        "items" = {"type": "string", "enum": WARRANT_PRICE_TYPE_VALUES},
+        "maxItems" = WARRANT_PRICE_TYPE_VALUES.len()
+    ))]
     #[serde(default, deserialize_with = "tolerant_option_vec_string")]
     pub price_type: Option<Vec<String>>,
     /// Filter by trading status (optional): `PrepareList` is pending listing.
-    #[schemars(extend("items" = {"type": "string", "enum": WARRANT_STATUS_VALUES}))]
+    #[schemars(extend(
+        "items" = {"type": "string", "enum": WARRANT_STATUS_VALUES},
+        "maxItems" = WARRANT_STATUS_VALUES.len()
+    ))]
     #[serde(default, deserialize_with = "tolerant_option_vec_string")]
     pub status: Option<Vec<String>>,
 }
@@ -217,11 +235,13 @@ pub struct WarrantListParam {
 pub struct CalcIndexesParam {
     /// Security symbols, e.g. ["700.HK", "AAPL.US"]. Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
     #[serde(deserialize_with = "tolerant_vec_string")]
+    #[schemars(extend("maxItems" = 500))]
     pub symbols: Vec<String>,
     /// Calc indexes to return (optional; omitted or empty returns the default set).
     #[serde(default, deserialize_with = "tolerant_vec_string")]
     #[schemars(extend(
         "items" = {"type": "string", "enum": CALC_INDEX_VALUES},
+        "maxItems" = CALC_INDEX_VALUES.len(),
         "default" = DEFAULT_CALC_INDEXES
     ))]
     pub indexes: Vec<String>,
@@ -233,6 +253,7 @@ pub struct CreateWatchlistGroupParam {
     pub name: String,
     /// Securities to add, e.g. ["700.HK", "AAPL.US"]
     #[serde(default, deserialize_with = "tolerant_option_vec_string")]
+    #[schemars(extend("maxItems" = 500))]
     pub securities: Option<Vec<String>>,
 }
 
@@ -255,6 +276,7 @@ pub struct UpdateWatchlistGroupParam {
     pub name: Option<String>,
     /// Securities list (optional)
     #[serde(default, deserialize_with = "tolerant_option_vec_string")]
+    #[schemars(extend("maxItems" = 500))]
     pub securities: Option<Vec<String>>,
     /// How `securities` changes the group: `add` and `remove` change only the listed
     /// securities; `replace` makes the group hold exactly them.
@@ -275,6 +297,7 @@ pub struct SecurityListParam {
     pub page: Option<usize>,
     /// Records per page (default: 50)
     #[serde(default, deserialize_with = "tolerant_option_usize")]
+    #[schemars(range(min = 1, max = 1000))]
     pub count: Option<usize>,
 }
 
@@ -1463,6 +1486,7 @@ pub struct WatchlistParam {
     pub offset: Option<usize>,
     /// Securities per call (default and max 150).
     #[serde(default, deserialize_with = "tolerant_option_usize")]
+    #[schemars(range(max = 150))]
     pub limit: Option<usize>,
 }
 
@@ -2082,6 +2106,7 @@ pub struct ShortPositionsParam {
     pub symbol: String,
     /// Number of records to return (1-100, default 20)
     #[serde(default, deserialize_with = "tolerant_option_usize")]
+    #[schemars(range(min = 1, max = 100))]
     pub count: Option<usize>,
 }
 
@@ -2097,6 +2122,7 @@ pub struct OptionVolumeDailyParam {
     pub symbol: String,
     /// Number of trading days to return (default 20)
     #[serde(default, deserialize_with = "tolerant_option_usize")]
+    #[schemars(range(min = 1, max = 1000))]
     pub count: Option<usize>,
 }
 

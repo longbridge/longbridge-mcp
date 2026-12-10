@@ -82,7 +82,7 @@ pub struct OrderPageParam {
     pub page: Option<i32>,
     /// Orders per page when paging (default 50).
     #[serde(alias = "us_limit")]
-    #[schemars(range(min = 1, max = 100))]
+    #[schemars(range(min = 1, max = 500))]
     pub page_size: Option<i32>,
 }
 
@@ -266,6 +266,7 @@ pub struct SubmitMultiLegOrderParam {
     /// ratios given by `legs`)
     pub submitted_quantity: String,
     /// The legs of the combination, in strategy order. Option symbols only.
+    #[schemars(extend("minItems" = 1, "maxItems" = 4))]
     pub legs: Vec<MultiLegParam>,
     /// Net limit price for the whole combination. Required for LO.
     pub submitted_price: Option<String>,

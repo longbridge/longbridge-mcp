@@ -13,6 +13,7 @@ use crate::tools::support::tolerant::{tolerant_option_u32, tolerant_vec_string};
 pub struct SharelistCountParam {
     /// Number of lists to return (default 20)
     #[serde(default, deserialize_with = "tolerant_option_u32")]
+    #[schemars(range(min = 1, max = 1000))]
     pub count: Option<u32>,
 }
 
@@ -36,6 +37,7 @@ pub struct SharelistItemsParam {
     pub id: String,
     /// Security symbols, e.g. ["AAPL.US", "700.HK"]
     #[serde(deserialize_with = "tolerant_vec_string")]
+    #[schemars(extend("maxItems" = 500))]
     pub symbols: Vec<String>,
 }
 

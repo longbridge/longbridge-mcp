@@ -27,6 +27,28 @@ pub const REPORT_VALUES: &[&str] = &["af", "qf", "saf", "q1", "q2", "q3"];
 /// (`financial_report_snapshot`, `business_segments_history`).
 pub const REPORT_WITHOUT_QUARTER_VALUES: &[&str] = REPORT_VALUES.split_at(3).0;
 
+/// A `report` period checked against [`REPORT_VALUES`], lowercased. Upstream
+/// answers any other value (`annual`, `quarterly`, …) with an empty list that
+/// reads as "no data", so it is refused here with the accepted values.
+fn report_period(name: &str, raw: Option<&str>, default: &str) -> Result<String, McpError> {
+    let value = raw
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(default)
+        .to_ascii_lowercase();
+    if REPORT_VALUES.contains(&value.as_str()) {
+        Ok(value)
+    } else {
+        Err(McpError::invalid_params(
+            format!(
+                "invalid {name}: {value:?}, expected one of: {} (af annual, saf semi-annual, qf every quarter, q1/q2/q3 that quarter)",
+                REPORT_VALUES.join(", ")
+            ),
+            None,
+        ))
+    }
+}
+
 /// Statement kinds [`normalize_report_kind`] accepts: income statement,
 /// balance sheet, cash flow, or all three.
 pub const STATEMENT_KIND_VALUES: &[&str] = &["IS", "BS", "CF", "ALL"];
@@ -100,10 +122,7 @@ pub async fn financial_report(
         // silently ignoring an invalid report value. Defaulting to "af" for
         // consistency; not independently re-confirmed against this specific
         // endpoint in this pass (the raw dump only tried annual/quarterly).
-        let report = p
-            .report_type
-            .unwrap_or_else(|| "af".to_string())
-            .to_lowercase();
+        let report = report_period("report_type", p.report_type.as_deref(), "af")?;
         let result = ctx
             .us_financial_overview(p.symbol, report)
             .await
@@ -117,9 +136,14 @@ pub async fn financial_report(
     let kind = normalize_report_kind(p.kind.as_deref())?;
     let mut params: Vec<(&str, &str)> =
         vec![("symbol", p.symbol.as_str()), ("kind", kind.as_str())];
-    let report_type = p.report_type.unwrap_or_default();
-    if !report_type.is_empty() {
-        params.push(("report", report_type.as_str()));
+    let report_type = p
+        .report_type
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| report_period("report_type", Some(value), "af"))
+        .transpose()?;
+    if let Some(report_type) = report_type.as_deref() {
+        params.push(("report", report_type));
     }
     let raw = http_get_tool(&client, "/v1/quote/financial-reports", &params).await?;
     let json = raw
@@ -675,6 +699,7 @@ pub struct OperatingParam {
     /// each); the upstream returns up to 50.
     #[serde(default, deserialize_with = "tolerant_option_usize")]
     #[schemars(extend("default" = 8))]
+    #[schemars(range(min = 1, max = 50))]
     pub count: Option<usize>,
 }
 
@@ -800,6 +825,7 @@ pub struct InstitutionRatingIndustryRankParam {
     /// Page number (default: 1)
     pub page: Option<u32>,
     /// Page size (default: 20)
+    #[schemars(range(min = 1, max = 1000))]
     pub size: Option<u32>,
 }
 
@@ -854,7 +880,7 @@ pub async fn financial_statement(
         // live staging testing confirmed the US endpoint actually uses the
         // same af/saf/qf/q1-q3 vocabulary as the generic path — "annual"
         // silently returns an empty list.
-        let report = p.report.unwrap_or_else(|| "af".to_string()).to_lowercase();
+        let report = report_period("report", p.report.as_deref(), "af")?;
         let result = ctx
             .us_financial_statement(p.symbol, kind_enum, report)
             .await
@@ -862,7 +888,7 @@ pub async fn financial_statement(
         return crate::tools::tool_json(&result);
     }
     let client = mctx.create_http_client();
-    let report = p.report.unwrap_or_else(|| "af".to_string()).to_lowercase();
+    let report = report_period("report", p.report.as_deref(), "af")?;
     let raw = http_get_tool(
         &client,
         "/v1/quote/financials/statements",
@@ -932,6 +958,7 @@ pub struct EtfDocsParam {
     /// ETF symbol, e.g. "SPY.US"
     pub symbol: String,
     /// Maximum number of documents to return. Omit for all.
+    #[schemars(range(min = 1, max = 1000))]
     pub limit: Option<u32>,
 }
 
@@ -1523,6 +1550,24 @@ mod tests {
         assert!(
             !SINGLE_STATEMENT_KIND_VALUES.contains(&"ALL") && parse_statement_kind("ALL").is_err(),
             "financial_statement must neither advertise nor accept ALL"
+        );
+    }
+
+    #[test]
+    fn report_periods_outside_the_vocabulary_are_refused() {
+        assert_eq!(
+            super::report_period("report", Some("QF"), "af").expect("qf is valid"),
+            "qf",
+            "case is normalised"
+        );
+        assert_eq!(
+            super::report_period("report", None, "af").expect("default"),
+            "af",
+            "a missing period takes the default"
+        );
+        assert!(
+            super::report_period("report", Some("annual"), "af").is_err(),
+            "annual would return an empty list upstream"
         );
     }
 

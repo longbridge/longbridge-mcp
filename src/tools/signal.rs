@@ -49,6 +49,7 @@ pub struct SignalsParam {
     /// signal is ~5KB); page with offset for more.
     #[serde(default, deserialize_with = "tolerant_option_i32")]
     #[schemars(extend("default" = 5))]
+    #[schemars(range(min = 1, max = 500))]
     pub limit: Option<i32>,
     /// Number of results to skip for pagination. Defaults to 0.
     #[serde(default, deserialize_with = "tolerant_option_i32")]
@@ -73,6 +74,7 @@ pub struct SecurityFactsParam {
     /// The maximum number of facts to return. If the number of facts in the time range exceeds this limit, only the latest 'limit' facts will be returned. Defaults to 3 (each fact is several KB); page back with end_time for older ones.
     #[serde(default, deserialize_with = "tolerant_option_i32")]
     #[schemars(extend("default" = 3))]
+    #[schemars(range(min = 1, max = 1000))]
     pub limit: Option<i32>,
 }
 

@@ -186,6 +186,7 @@ pub struct ScreenerCondition {
 fn conditions_schema(_: &mut rmcp::schemars::SchemaGenerator) -> rmcp::schemars::Schema {
     rmcp::schemars::json_schema!({
         "type": "array",
+        "maxItems": 200,
         "description": "Mode B — filter conditions. Omit when using strategy_id (Mode A).",
         "items": {
             "type": "object",
@@ -307,12 +308,13 @@ fn normalize_tech_values(v: &serde_json::Value) -> Option<serde_json::Value> {
 pub struct ScreenerSearchParam {
     /// Market to screen.
     /// Mode A: overridden by the market embedded in the strategy; omit it.
-    /// Mode B: required — determines which market to screen.
+    /// Mode B: the market to screen (default `US`).
     #[schemars(extend("enum" = MARKET_VALUES))]
     pub market: Option<String>,
 
-    /// Mode A — Strategy ID from screener_recommend_strategies strategys[].id.
-    /// The tool auto-fetches the strategy and builds filters. Omit for Mode B.
+    /// Mode A — numeric strategy id from screener_recommend_strategies or
+    /// screener_user_strategies (strategys[].id). The tool fetches the strategy
+    /// and runs its filters; `conditions` are ignored. Omit for Mode B.
     pub strategy_id: Option<String>,
 
     /// Mode B — Filter conditions, passed directly to the API. Omit for Mode A.
@@ -338,6 +340,7 @@ pub struct ScreenerSearchParam {
     /// Extra indicator keys to include in each result row (display-only, not used as filters).
     /// Same key naming as conditions (filter_ prefix added automatically).
     /// Example: ["marketcap", "prevclose", "epsttm"]
+    #[schemars(extend("maxItems" = 200))]
     pub extra_returns: Option<Vec<String>>,
 
     /// Indicator key to sort results by (e.g. "marketcap", "roe").
@@ -351,6 +354,7 @@ pub struct ScreenerSearchParam {
     /// Page number, 0-based (default: 0)
     pub page: Option<u32>,
     /// Page size (default: 20, max: 100)
+    #[schemars(range(min = 1, max = 100))]
     pub size: Option<u32>,
 }
 

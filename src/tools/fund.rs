@@ -57,6 +57,7 @@ pub struct CounterIdPageParam {
     /// 1-based page number. Omit for the first page.
     pub page: Option<i32>,
     /// Page size (rows per page). Omit for the server default.
+    #[schemars(range(min = 1, max = 1000))]
     pub size: Option<i32>,
 }
 
@@ -96,6 +97,7 @@ pub struct FundListParam {
     pub filter: Option<serde_json::Value>,
     /// Preset fund-list ids, numbers or numeric strings. Applied upstream.
     #[serde(default, deserialize_with = "tolerant_option_vec_i64")]
+    #[schemars(extend("maxItems" = 100))]
     pub quick_ids: Option<Vec<i64>>,
     /// Earning-rate time intervals to include in each row. `1d`–`10y` are
     /// trailing windows; `since_inception` is the fund's whole history.
@@ -144,6 +146,7 @@ pub struct FundStockHoldingsParam {
     /// Fund counter_id, e.g. `UT/FD/HK0000384492` (from `fund_hot` / `fund_list`).
     pub counter_id: String,
     /// Maximum number of held stocks to return. Omit for the server default.
+    #[schemars(range(min = 1, max = 1000))]
     pub limit: Option<i32>,
 }
 
@@ -170,6 +173,7 @@ pub struct FundPositionProfitsParam {
     /// 1-based page number.
     pub page: Option<i32>,
     /// Page size (rows per page).
+    #[schemars(range(min = 1, max = 1000))]
     pub size: Option<i32>,
 }
 
@@ -187,6 +191,7 @@ pub struct FundPositionDividendsParam {
     /// 1-based page number.
     pub page: Option<i32>,
     /// Page size (rows per page).
+    #[schemars(range(min = 1, max = 1000))]
     pub size: Option<i32>,
 }
 
@@ -194,6 +199,7 @@ pub struct FundPositionDividendsParam {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct FundOrdersParam {
     /// Filter by fund counter ids. Omit for all funds.
+    #[schemars(extend("maxItems" = 500))]
     pub counter_ids: Option<Vec<String>>,
     /// Filter by actions, comma-separated (e.g. `buy,sell`). Omit for all.
     pub actions: Option<String>,
@@ -208,6 +214,7 @@ pub struct FundOrdersParam {
     /// 1-based page number.
     pub page: Option<i32>,
     /// Page size (rows per page).
+    #[schemars(range(min = 1, max = 1000))]
     pub size: Option<i32>,
 }
 
@@ -236,6 +243,7 @@ pub struct FundTransactionsParam {
     /// 1-based page number.
     pub page: Option<i32>,
     /// Page size (rows per page, default 20).
+    #[schemars(range(min = 1, max = 1000))]
     pub size: Option<i32>,
 }
 

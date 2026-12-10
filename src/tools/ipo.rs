@@ -46,6 +46,7 @@ pub struct IpoListedParam {
     /// Page number (default: 1)
     pub page: Option<u32>,
     /// Page size (default: 20)
+    #[schemars(range(min = 1, max = 1000))]
     pub size: Option<u32>,
 }
 
@@ -70,6 +71,7 @@ pub struct IpoOrdersParam {
     /// Page number (default: 1)
     pub page: Option<u32>,
     /// Page size (default: 20)
+    #[schemars(range(min = 1, max = 1000))]
     pub size: Option<u32>,
 }
 
@@ -87,6 +89,7 @@ pub struct IpoProfitLossParam {
     /// Page number (default: 1)
     pub page: Option<u32>,
     /// Page size (default: 20)
+    #[schemars(range(min = 1, max = 1000))]
     pub size: Option<u32>,
 }
 

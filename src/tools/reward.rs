@@ -228,6 +228,7 @@ pub struct RewardRecordsParam {
     /// Page number (default: 1; ignored when start or end is given)
     pub page: Option<u32>,
     /// Page size (default: 20, max 50)
+    #[schemars(range(min = 1, max = 50))]
     pub size: Option<u32>,
 }
 
@@ -244,6 +245,7 @@ pub struct CouponsParam {
     /// Page number (default: 1)
     pub page: Option<u32>,
     /// Page size (default: 20, max 50)
+    #[schemars(range(min = 1, max = 50))]
     pub size: Option<u32>,
 }
 

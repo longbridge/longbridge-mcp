@@ -24,6 +24,7 @@ pub struct StatementListParam {
     /// from `serde(default)`, which would contradict the integer type.
     #[serde(default, deserialize_with = "tolerant_option_i32")]
     #[schemars(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 1000))]
     pub limit: Option<i32>,
 }
 

@@ -35,6 +35,7 @@ pub struct DcaListParam {
     pub page: Option<u32>,
     /// Records per page (default 20)
     #[serde(default, deserialize_with = "tolerant_option_u32")]
+    #[schemars(range(min = 1, max = 1000))]
     pub limit: Option<u32>,
 }
 
@@ -123,6 +124,7 @@ pub struct DcaHistoryParam {
     pub page: Option<u32>,
     /// Records per page (default 20)
     #[serde(default, deserialize_with = "tolerant_option_u32")]
+    #[schemars(range(min = 1, max = 1000))]
     pub limit: Option<u32>,
 }
 
@@ -136,6 +138,7 @@ pub struct DcaStatsParam {
 pub struct DcaCheckParam {
     /// Security symbols to check, e.g. ["AAPL.US", "TSLA.US"]
     #[serde(deserialize_with = "tolerant_vec_string")]
+    #[schemars(extend("maxItems" = 500))]
     pub symbols: Vec<String>,
 }
 

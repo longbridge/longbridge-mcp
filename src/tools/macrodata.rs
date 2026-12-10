@@ -19,6 +19,7 @@ pub struct MacroeconomicIndicatorsParam {
     pub offset: Option<i32>,
     /// Maximum number of indicators to return (default 30, max 1000); narrow
     /// with keyword/country rather than paging through all of them.
+    #[schemars(range(min = 1, max = 1000))]
     pub limit: Option<i32>,
 }
 
@@ -33,6 +34,7 @@ pub struct MacroeconomicParam {
     /// Pagination offset for historical data points, default 0.
     pub offset: Option<i32>,
     /// Maximum number of data points to return (default 100, max 100).
+    #[schemars(range(min = 1, max = 100))]
     pub limit: Option<i32>,
 }
 

@@ -26,6 +26,7 @@ pub struct NewsParam {
     /// each); the upstream returns about 50.
     #[serde(default, deserialize_with = "tolerant_option_usize")]
     #[schemars(extend("default" = 20))]
+    #[schemars(range(min = 1, max = 50))]
     pub count: Option<usize>,
 }
 
@@ -46,6 +47,7 @@ pub struct TopicCreateParam {
     pub body: String,
     /// Related security symbols, e.g. ["700.HK", "TSLA.US"] (max 10).
     #[serde(default, deserialize_with = "tolerant_option_vec_string")]
+    #[schemars(extend("maxItems" = 10))]
     pub symbols: Option<Vec<String>>,
     /// Topic type: "post" (default, plain text) or "article" (Markdown, title required).
     pub topic_type: Option<String>,
@@ -72,6 +74,7 @@ pub struct TopicRepliesParam {
     /// Records per page, 1-50 (default: 20).
     #[serde(default, deserialize_with = "tolerant_option_i32")]
     #[schemars(extend("default" = 20))]
+    #[schemars(range(min = 1, max = 50))]
     pub size: Option<i32>,
 }
 

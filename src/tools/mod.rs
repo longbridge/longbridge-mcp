@@ -2914,7 +2914,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get static info for securities. Returns a top-level array, one entry per symbol: symbol, name_cn, name_en, name_hk, exchange (e.g. NASD), currency, lot_size, total_shares, circulating_shares, hk_shares, eps, eps_ttm, bps, dividend_yield, stock_derivatives, board. US accounts only: .BKKT crypto symbols (e.g. BTCUSD.BKKT) are routed to a separate US crypto overview endpoint; .HAS/.OSL crypto symbols are unaffected."
+        description = "Get reference data for securities: Chinese, Hong Kong and English names, exchange, currency, lot size, total and circulating shares, EPS, EPS TTM, BPS, dividend yield, derivative types and board. Use it for lot size, share counts or the listing exchange; for live prices use quote, for valuation ratios calc_indexes, for a business profile company. Returns a top-level array, one entry per symbol. US accounts get .BKKT crypto symbols from a crypto overview with a different shape."
     )]
     async fn static_info(
         &self,
@@ -2938,7 +2938,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get latest price quotes. Returns a top-level array, one entry per symbol: symbol, last_done, prev_close, open, high, low, volume, turnover, trade_status, timestamp, plus pre_market / post_market / overnight objects {last_done, prev_close, high, low, volume, turnover, timestamp} when that session has data. No change fields: compute change from last_done and prev_close. Timestamps are in each symbol's own exchange local time (HK/CN/SG +08:00, US America/New_York)."
+        description = "Get the real-time price snapshot of securities: last price, previous close, open, high, low, volume, turnover and trade status, plus pre-market, post-market and overnight sessions when they have data. Use it for current prices; for change rate, PE or market cap use calc_indexes, for options option_quote, for warrants warrant_quote, for bars candlesticks. Returns a top-level array, one entry per symbol, with no change fields (compute them from last_done and prev_close); timestamps are exchange local time. Without quote access for a market it returns an error_code placeholder, not prices."
     )]
     async fn quote(
         &self,
@@ -3101,7 +3101,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get candlestick data (OHLCV). Only symbol is required; period defaults to day, count to 100 (max 1000), forward_adjust to false, trade_sessions to all. period: 1m/5m/15m/30m/60m/day/week/month/year. trade_sessions: intraday/all. If the account's entitlement caps out below the requested count, this returns as many candles as allowed instead of erroring — check the returned array length against count if an exact number matters. Each bar's timestamp is its open time in the exchange's local time (HK/CN/SG +08:00, US America/New_York), so for day/week/month/year bars its date part is the trading date. Each bar also carries adjust: \"none\" (raw prices) or \"forward\" (forward-adjusted for splits and dividends), matching forward_adjust."
+        description = "Get the latest OHLCV candlesticks (K-lines) of one symbol, up to the newest bar. Use it for the last N bars; for a calendar range use history_candlesticks_by_date, for bars before or after a given time history_candlesticks_by_offset. Returns a top-level array of bars {timestamp (bar open in exchange local time), open, high, low, close, volume, turnover, trade_session, adjust}; fewer than count if the entitlement caps it. Fails once the history-candlestick symbol quota shared by all three tools is used up for new symbols; without quote or history access it returns an error_code placeholder."
     )]
     async fn candlesticks(
         &self,
@@ -3125,7 +3125,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get historical candlestick data by offset from a reference time. Only symbol is required; period defaults to day (1m/5m/15m/30m/60m/day/week/month/year), count to 100, forward_adjust/forward to false, trade_sessions to all. If the account's entitlement caps out below the requested count, this returns as many candles as allowed instead of erroring — check the returned array length against count if an exact number matters. Each bar's timestamp is its open time in the exchange's local time (HK/CN/SG +08:00, US America/New_York), so for day/week/month/year bars its date part is the trading date. Each bar also carries adjust: \"none\" (raw prices) or \"forward\" (forward-adjusted for splits and dividends), matching forward_adjust."
+        description = "Get up to count OHLCV candlesticks of one symbol before (default) or after (forward=true) a reference time. Use it to page through history from a known bar or read bars around an event; for the latest bars use candlesticks, for a date range history_candlesticks_by_date. Omit time to start from the newest bar. Returns the same bar array as candlesticks; fewer than count if the entitlement caps it. Fails once the history-candlestick symbol quota shared with candlesticks is used up for new symbols; without quote or history access it returns an error_code placeholder."
     )]
     async fn history_candlesticks_by_offset(
         &self,
@@ -3149,7 +3149,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get historical candlestick data by date range. Only symbol is required (with no start/end, the most recent 100 bars are returned — pass start/end for a specific range); period defaults to day (1m/5m/15m/30m/60m/day/week/month/year), forward_adjust to false, trade_sessions to all. Returns a top-level array of {timestamp, open, high, low, close, volume, turnover, trade_session, adjust}; adjust is \"none\" (raw prices) or \"forward\" (forward-adjusted for splits and dividends), matching forward_adjust. Each bar's timestamp is its open time in the exchange's local time (HK/CN/SG +08:00, US America/New_York), so for day/week/month/year bars its date part is the trading date."
+        description = "Get OHLCV candlesticks of one symbol between a start and an end date. Use it when the question names a calendar period (a year, a quarter, a month); for the latest N bars use candlesticks, for bars before or after a given time history_candlesticks_by_offset. Without start and end it returns the latest 100 bars. Returns the same bar array as candlesticks, timestamp being the bar open in exchange local time. Fails once the history-candlestick symbol quota shared with candlesticks is used up for new symbols; without quote or history access it returns an error_code placeholder."
     )]
     async fn history_candlesticks_by_date(
         &self,
@@ -3168,7 +3168,7 @@ impl Longbridge {
         title = "Trading Days",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true),
         output_schema = schema_for::<output::TradingDaysResponse>(),
-        description = "List trading days and half trading days of a market between two dates: use it to check whether a date is a trading day, find market holidays, or count trading days. market: HK/US/CN/SG. Ranges up to 400 days are fetched in one call; split longer ones. Returns {trade_days: [date], half_trade_days: [date]}."
+        description = "List the trading days and half trading days of one market between two dates. Use it to check whether a date is a trading day, find holidays or count sessions; use trading_session for trading hours, market_status for whether a market is open right now, finance_calendar (closed) for closures across markets. start and end are yyyy-mm-dd; one call covers at most 400 days and a longer span is refused, so split it into consecutive ranges. Returns {trade_days: [date], half_trade_days: [date]}, dates as yyyy-mm-dd."
     )]
     async fn trading_days(
         &self,
@@ -3471,7 +3471,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Calculate financial indexes for symbols. Pass symbols, and optionally indexes (e.g. [\"PeTtmRatio\",\"PbRatio\",\"LastDone\",\"TurnoverRate\"]). When indexes is omitted or empty, defaults to [\"LastDone\",\"ChangeValue\",\"ChangeRate\",\"Volume\",\"PeTtmRatio\",\"PbRatio\",\"DividendRatioTtm\",\"TurnoverRate\",\"TotalMarketValue\"]. Returns per-symbol index values, one row per symbol holding only the requested indexes; a requested index the security has no value for is null (market indexes such as 000300.SH or HSI.HK have no PeTtmRatio/PbRatio/DividendRatioTtm; use their constituents instead). When Greek indexes (Delta, Gamma, Theta, Vega, Rho) are requested, they are normalized: theta is the per-day value (one day's time decay), vega is the price change per 1% change in implied volatility, and rho is the price change per 1% change in the risk-free interest rate."
+        description = "Calculate latest market and valuation indicators for many symbols at once: price change, volume, turnover rate, market cap, PE TTM, PB, dividend yield, multi-day change rates, and for warrants and options their terms, leverage, implied volatility and Greeks. Use it to compare symbols on latest values; for a PE history or fair-value band use valuation, for a price snapshot quote. Omitted indexes return a default set. Returns one row per symbol with only the requested indexes; null means no such value (e.g. PE of a market index). Greeks: theta per day, vega and rho per 1% change."
     )]
     async fn calc_indexes(
         &self,
@@ -3974,7 +3974,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::us_market::FinancialReportResponse>(),
-        description = "Get financial reports (income statement, balance sheet, cash flow). kind: IS/BS/CF/ALL. report_type: af (annual), saf (semi-annual), q1/q2/q3, qf (quarterly full). Quarterly values (q1/q2/q3, qf) are single-quarter figures, not year-to-date; saf covers the half year and af the full year; there is no TTM. Each line item carries its newest 8 periods by default; set periods for more. Returns {report, list: {i_s|b_s|c_f: {indicators: [{title, currency, has_yoy, accounts: [{name, field, percent, tip, industry_ranking, values: [{year, period, fp_end, value, yoy, ratio}]}]}]}}}. US accounts querying a .US symbol without kind are routed to a US-specific overview endpoint (is_list/bs_list/cf_list); passing kind explicitly always uses the generic path."
+        description = "Get statement line items as time series: each item's values across periods, with yoy, share of total and industry ranking. kind picks IS, BS, CF or all three (default). Use it to follow items over time or across statements; financial_statement lays out one statement per period, financial_report_latest gives the latest headline figures. Quarterly values are single-quarter; no TTM. periods (default 8) caps each series. Returns {report, list{i_s|b_s|c_f{indicators[]{accounts[]{name, values[]}}}}}. A US account querying a .US symbol without kind gets a US shape (is_list/bs_list/cf_list)."
     )]
     async fn financial_report(
         &self,
@@ -4142,7 +4142,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::ValuationResponse>(),
-        description = "Get the PE valuation overview: the fair-value band, its median and the PE series. Returns {range (years), metrics: {pe: {low, median, high, desc, list: [{timestamp, value}]}}}; low/high are the lower/upper bounds of the fair-value band, not the period's min/max (the series can fall below low or rise above high), so take the extremes from list. US accounts querying a .US symbol get a US-specific variant (ai_summary plus a metrics.pe object with different sub-fields). The region is detected from the account automatically. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
+        description = "Get where a stock's PE sits in its past year: a daily PE series over 1 year, its median and fair-value band, and a summary with percentile and industry rank. Use it for PE history context. For the current PE use calc_indexes PeTtmRatio (TTM at the latest price); compare peers with industry_valuation. This series is not labelled TTM or static, so its last value can differ from PeTtmRatio: do not mix them. Returns {range, metrics.pe{low, median, high, desc, list[]}}; low/high bound the band, not the series. A US account querying a .US symbol gets a current-PE snapshot, no series."
     )]
     async fn valuation(
         &self,
@@ -4594,7 +4594,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::market::FinanceCalendarResponse>(),
-        description = "Finance calendar by category: report (earnings) / dividend / split / ipo / macrodata (CPI, NFP, rates) / closed (holidays). start and end (YYYY-MM-DD) are optional, default today plus 7 days; one call covers at most 31 days (a longer range returns the first 31 days with partial: true), so split longer ranges. Pass market (e.g. US) whenever the user cares about one market: an unfiltered week of earnings across all markets is several hundred KB and gets truncated. Only dates within start..end are returned. Returns {list: [{date, count, infos: [{symbol, counter_name, market, content, type, date, datetime, date_type, data_kv: [{type, value, value_raw}], star (macrodata), currency, …}]}]}, one entry per day; count is the date's total, so infos shorter than count means that date is incomplete. For the report, macrodata and closed categories, datetime is in the market's local time (with offset); dividend, split and ipo entries keep UTC dates."
+        description = "List scheduled events by day for one category: earnings (report), macro releases like CPI, NFP, rate decisions (macrodata), dividends, splits, IPOs or market closures (closed). For one stock's own events use corp_action. start defaults to today (UTC), end to start + 7 days; at most 31 days per call (longer returns the first 31 with partial: true). Pass market when only one matters: unfiltered earnings get truncated. Returns {list[]{date, count, infos[]}}; fewer infos than count means an incomplete day. report, macrodata, closed times are market-local; others UTC."
     )]
     async fn finance_calendar(
         &self,
@@ -5569,7 +5569,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::social::NewsListItem>>(),
-        description = "Get latest news articles for a symbol, newest first (20 by default; set count for more). Returns a top-level array (no wrapper object) of {id, title, description, url, published_at, comments_count, likes_count, shares_count}. Citation fields content_via (0 = original or licensed content; non-zero = third-party repost), source, source_url (the original article) and source_logo are included when the upstream provides them."
+        description = "List the latest news articles about one security, newest first. Use news_search to find articles by keyword instead of by symbol, and news_detail to read one article's full body. Returns a top-level array of {id, title, description (summary), url, published_at (RFC3339), comments_count, likes_count, shares_count}, plus content_via (0 = original or licensed, non-zero = third-party repost), source, source_url and source_logo when upstream provides them. count defaults to 20; upstream supplies about 50 articles at most, with no paging."
     )]
     async fn news(
         &self,
@@ -5590,7 +5590,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::social::NewsDetailResponse>(),
-        description = "Get one news article's full detail by id (from news/news_search). Returns {id, title, description, body (Markdown), url, author{member_id, name}, images[], comments_count, likes_count, shares_count, published_at, tickers[]}. Citation fields content_via (0 = original or licensed content; non-zero = third-party repost), source, source_url (the original article) and source_logo are included when the upstream provides them."
+        description = "Read one news article in full by the id that news or news_search returned. Use it when a list summary is not enough. Returns {id, title, description, body (Markdown), url, author{member_id, name}, images[], tickers[], published_at, comments_count, likes_count, shares_count}, plus content_via (0 = original or licensed, non-zero = third-party repost), source, source_url and source_logo when upstream provides them. An article that was removed or merged after it was listed fails with a not-found error: do not retry that id; take another from a fresh news or news_search call."
     )]
     async fn news_detail(
         &self,
@@ -5774,7 +5774,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get short interest history (open short positions) for HK or US stocks. Market inferred from symbol suffix. count: 1–100 (default 20). Unified data[]{timestamp(RFC3339), short_shares(open short position in shares), rate(decimal ratio e.g. 0.009=0.9%), close}. US-only: avg_daily_vol, days_to_cover. HK-only: balance(outstanding short position in HKD). US source: FINRA bi-weekly. HK source: HKEX daily. timestamp is the record date in the exchange's local time, so its date part is the record date."
+        description = "Get the short interest history (outstanding open short positions) of one HK or US stock. Use short_trades instead for daily short-sale volume. A symbol ending in .HK reads HKEX daily data; any other symbol is queried as US (FINRA, twice a month). Returns data[]{timestamp (record date, exchange local time), short_shares, rate (decimal ratio, 0.009 = 0.9%), close}; US rows add avg_daily_vol and days_to_cover, HK rows add balance (short value in HKD). Returns the latest count records (default 20, at most 100), with no paging to older data."
     )]
     async fn short_positions(
         &self,
@@ -6510,7 +6510,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::social::NewsSearchItem>>(),
-        description = "Search news articles by keyword. Returns an array of {id, title, description (summary), source (outlet display name, localized by Accept-Language), published_at (RFC3339), url, content_via, source_url, source_logo}, most relevant first. content_via is 0 for original or licensed content and non-zero for a third-party repost, whose original is at source_url."
+        description = "Search news articles across all securities by keyword. Use news instead for the latest articles about one known symbol, and news_detail to read an article's body. Returns a top-level array of {id, title, description (summary), source (outlet name, localized), published_at (RFC3339), url, content_via, source_url, source_logo}, most relevant first rather than newest first. content_via is 0 for original or licensed content and non-zero for a third-party repost, whose original is at source_url. limit defaults to 20; upstream returns at most 40, with no paging."
     )]
     async fn news_search(
         &self,
@@ -6558,7 +6558,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::us_market::FinancialStatementResponse>(),
-        description = "Get financial statements (income statement, balance sheet, or cash flow) for a security. kind (required): IS/BS/CF, one statement per call; call again for each statement you need. report: af (annual, default), saf (semi-annual), qf (quarterly full), q1/q2/q3. Quarterly values (q1/q2/q3, qf) are single-quarter figures, not year-to-date; saf covers the half year and af the full year; there is no TTM. periods: how many reporting periods to return, newest first (default 8). Returns {report, currency, empty_fields, list[]}: list[] holds the reporting periods, most recent first, each with its fields[]{name, field, level, value, yoy} line items (yoy is year over year, as a ratio); it can be empty when no data is available. US accounts querying a .US symbol are routed to a US-specific statement endpoint (same report vocabulary and envelope); all other symbol/account combinations use the generic path."
+        description = "Get one financial statement (income, balance sheet or cash flow) by reporting period, newest first, with every line item. Use it for one statement in full; financial_report gives line items as series across statements, financial_report_latest only the latest headline figures. kind is required: one statement per call, no combined value. Quarterly values are single-quarter; no TTM. A report outside its enum returns an empty list. Returns {report, currency, list[]{fields[]{name, field, value, yoy}}}. Indices, ETFs and other symbols without a company record get a no-data result: do not retry."
     )]
     async fn financial_statement(
         &self,
@@ -6630,7 +6630,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::FinancialReportLatestResponse>(),
-        description = "Get the latest financial report summary for a security. Returns {report (period code, e.g. \"2026.H1\"), report_txt (period label), currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}, one indicator per key metric (revenue, net profit, total assets, total debts, EPS, BPS, ROE, net profit margin), identified by field_name. Ratio values carry a \"%\" suffix; yoy is a fraction (0.1627 = +16.27%), empty for ratios."
+        description = "Get the headline figures of a company's latest financial report: revenue, net profit, total assets, total debts, EPS, BPS, ROE and net profit margin, each with its year-over-year change. Use it for a quick latest-period snapshot; financial_report_snapshot adds actual vs forecast, financial_statement and financial_report give full line items and earlier periods. Takes only symbol. Returns {report (e.g. \"2026.H1\"), report_txt, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}; ratios carry a \"%\" suffix and empty yoy; yoy is a fraction (0.1627 = +16.27%)."
     )]
     async fn financial_report_latest(
         &self,
@@ -6790,7 +6790,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::account::DepositsResponse>(),
-        description = "List deposit history for the current account, newest first. Returns {items[]{id, created_at, updated_at, currency, amount (amount the user notified/applied for), receivable_amount (amount actually received by Longbridge's bank; 0 means not received yet), state (status text), state_code, state_label (processing/credited/failed/cancelled/invalidated/rejected), status (Pending / Finished / Failed: credited is Finished, every state that ends without the money arriving is Failed), sub_state_code, bank_operation_type_name (deposit method, e.g. eDDA, FPS, bank transfer), reference_no, can_cancel, voucher_count (receipts uploaded)}, has_more (a full page came back)}. size is at most 20 (larger is treated as 20) and there is no total count: to list or add up all deposits, call again with page + 1 while has_more is true. states: status values (Failed covers every state that ends without the money arriving) or state_label values. currencies: comma-separated codes. start/end: yyyy-mm-dd (a Hong Kong date) or RFC3339 on the application time. A back-office remark is not available. Times are Hong Kong time (+08:00)."
+        description = "List deposit history for the current account, newest first. Returns {items[]{id, created_at, updated_at, currency, amount (amount the user notified/applied for), receivable_amount (amount actually received by Longbridge's bank; 0 means not received yet), state (status text), state_code, state_label (processing/credited/failed/cancelled/invalidated/rejected), status (Pending / Finished / Failed: credited is Finished, every state that ends without the money arriving is Failed), sub_state_code, bank_operation_type_name (deposit method, e.g. eDDA, FPS, bank transfer), reference_no, can_cancel, voucher_count (receipts uploaded)}, has_more (a full page came back)}. size is at most 20 and there is no total count: to list or add up all deposits, call again with page + 1 while has_more is true. states: status values (Failed covers every state that ends without the money arriving) or state_label values. currencies: comma-separated codes. start/end: yyyy-mm-dd (a Hong Kong date) or RFC3339 on the application time. A back-office remark is not available. Times are Hong Kong time (+08:00)."
     )]
     async fn deposits(
         &self,
@@ -7201,7 +7201,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Industry ranking list for one market, ranked by an indicator (leading gainers, today's trend, popularity, market cap, revenue, revenue growth, net income or net income growth). sort_type picks one industry level or the whole hierarchy. Returns items[]{symbol (e.g. IN00258.US), name, chg, …}: with single_level each item is an industry; with multi_level each is a sector with its industries under lists[]. Pass an industry symbol directly to industry_peers."
+        description = "Rank the industries of one market by an indicator (top gainers, today's move, popularity, market cap, revenue, net income or their growth). Use it to find strong or weak sectors; then industry_peers for one industry's sub-sector tree. Returns items[]: with sort_type single_level (default) each item is an industry {symbol (e.g. IN00258.US), name, chg, leading_ticker, leading_name, leading_chg}; with multi_level each item is a sector whose ranked industries are under lists[]. value_name and value_data appear only for value indicators such as market cap. Omit limit to get every industry."
     )]
     async fn industry_rank(
         &self,
@@ -7369,7 +7369,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::market::TopMoversResponse>(),
-        description = "Get stocks whose price fluctuation exceeds the 20-trading-day standard deviation, with correlated news reasons. markets: omit for all markets. sort: popularity (default), change (largest move first) or time (most recent first). limit: results per page (default 20). next_params: pass next_params from previous response to paginate. Returns events[]{timestamp(RFC3339), alert_reason, alert_type, stock{symbol, name, change(decimal ratio e.g. 0.0445=+4.45%), last_done, labels[], intro}}, updated_at, next_params. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
+        description = "Get stocks whose price fluctuation exceeds the 20-trading-day standard deviation, with correlated news reasons. markets: omit for all markets. sort: popularity (default), change (largest move first) or time (most recent first). limit: results per page (default 10). next_params: pass next_params from previous response to paginate. Returns events[]{timestamp(RFC3339), alert_reason, alert_type, stock{symbol, name, change(decimal ratio e.g. 0.0445=+4.45%), last_done, labels[], intro}}, updated_at, next_params. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
     )]
     async fn top_movers(
         &self,
@@ -7512,7 +7512,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::discovery::ScreenerSearchResponse>(),
-        description = "Screen stocks. market: US|HK|CN|SG (Mode B required; Mode A uses strategy's market). Mode A: strategy_id from screener_recommend_strategies — auto-runs saved strategy. Mode B: conditions=[{\"key\":\"KEY\",\"min\":\"10\",\"max\":\"50\",\"tech_values\":{}},...]. extra_returns=[\"key\",...] adds display-only columns. sort_by_key: key name to sort by; sort_order: asc|desc (default desc). page: 0-based (default 0). Returns {total, items[]{symbol, name, counter_id, indicators[]{key, value}}, legend{<key>: {name, unit}}}. Fundamental keys: pettm pbmrq roe roa netmargin salesgrowthyoy netincomegrowthyoy marketcap(亿) circulating_marketcap(亿) prevclose prevchg(%) divyld la epsttm netincome(亿) sales(亿) turnover_rate balance(万). Technical keys (call screener_indicators for tech_values schema): macd_day/week rsi_day/week kdj_day/week boll_day/week."
+        description = "Screen one market's stocks by fundamental or technical filters. Mode A: pass strategy_id, the numeric id from screener_recommend_strategies or screener_user_strategies, to run that strategy in its own market; conditions are ignored. Mode B: pass market (default US) and conditions. Get keys, units and tech_values categories from screener_indicators first; an unknown key fails with screener_rejected. Returns {total, items[]{symbol, name, indicators[]{key, value}}, legend{key: {name, unit}}}; rows always add prevclose, prevchg, marketcap, salesgrowthyoy, pettm, pbmrq, industry. page is 0-based."
     )]
     async fn screener_search(
         &self,

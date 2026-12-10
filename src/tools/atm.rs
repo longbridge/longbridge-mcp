@@ -241,6 +241,7 @@ pub struct WithdrawalParam {
     /// Page number (default: 1)
     pub page: Option<u32>,
     /// Page size (default: 20)
+    #[schemars(range(min = 1, max = 50))]
     pub size: Option<u32>,
     /// Applied on or after this date (yyyy-mm-dd or RFC3339)
     pub start: Option<String>,
@@ -252,7 +253,8 @@ pub struct WithdrawalParam {
 pub struct DepositParam {
     /// Page number (default: 1)
     pub page: Option<u32>,
-    /// Page size (default: 20, max 20; a larger value is treated as 20)
+    /// Page size (default and max 20)
+    #[schemars(range(min = 1, max = 20))]
     pub size: Option<u32>,
     /// Filter by state: a `status` value (`Failed` covers failed, cancelled,
     /// invalidated and rejected) or a single state.
@@ -296,6 +298,7 @@ pub struct StockTransferInParam {
     /// Page number (default: 1)
     pub page: Option<u32>,
     /// Page size (default: 20, max 50)
+    #[schemars(range(min = 1, max = 50))]
     pub size: Option<u32>,
 }
 
@@ -315,6 +318,7 @@ pub struct StockTransferOutParam {
     /// Page number (default: 1)
     pub page: Option<u32>,
     /// Page size (default: 20, max 50)
+    #[schemars(range(min = 1, max = 50))]
     pub size: Option<u32>,
 }
 

@@ -31,6 +31,7 @@ pub struct BrokerHoldingDetailParam {
     /// (~230 bytes each); a stock can have 400+.
     #[serde(default, deserialize_with = "tolerant_option_usize")]
     #[schemars(extend("default" = 50))]
+    #[schemars(range(min = 1, max = 2000))]
     pub count: Option<usize>,
 }
 
@@ -65,6 +66,7 @@ pub struct AnomalyParam {
     /// Filter to a specific symbol, e.g. "700.HK" or "AAPL.US"
     pub symbol: Option<String>,
     /// Number of results to return (default: 50, max: 100)
+    #[schemars(range(min = 1, max = 100))]
     pub count: Option<u32>,
 }
 
@@ -93,6 +95,7 @@ pub struct AhPremiumParam {
     #[schemars(extend("enum" = AH_PREMIUM_PERIOD_VALUES, "default" = "day"))]
     pub period: Option<String>,
     /// Number of K-lines to return (default: 100)
+    #[schemars(range(min = 1, max = 1000))]
     pub count: Option<u32>,
 }
 
@@ -688,6 +691,7 @@ pub struct StockEventsParam {
     /// Date to query in "YYYY-MM-DD" format. Omit for today's movers.
     pub date: Option<String>,
     /// Number of events to return per page (default: 10, max: 100)
+    #[schemars(range(min = 1, max = 100))]
     pub limit: Option<u32>,
     /// Pagination cursor from previous response next_params field.
     /// Pass the entire next_params object returned by the previous call to get the next page.
@@ -813,6 +817,7 @@ pub struct RankListParam {
     #[schemars(extend("enum" = MARKET_VALUES, "default" = "US"))]
     pub market: Option<String>,
     /// Number of results to return (default: 20; capped by the board's own length, typically 50)
+    #[schemars(range(min = 1, max = 100))]
     pub size: Option<u32>,
     /// Whether to include related news articles (default: false)
     pub need_article: Option<bool>,
