@@ -211,7 +211,7 @@
     },
     "cancel_order": {
       "title": "撤销委托",
-      "description": "按 order_id（来自 today_orders）撤销未成交委托；已成交或已撤销的委托会报错。is_attached=true 按附加单自身 ID 撤销一笔止盈/止损单；撤销母单会一并撤销其附加单。预览会回显该委托供用户核对。未在 execute 中传入本工具试运行返回的 confirmation_code 时即为 DRY RUN（试运行）：先向用户展示预览，只有在用户明确确认这笔完全相同的请求后，才可带该确认码再次调用；绝不可自行回填，也不可在用户首次提出请求的同一轮回填。客户端能直接询问用户时会改为弹出确认表单，此时忽略 execute。",
+      "description": "按 order_id（来自 today_orders）撤销未成交委托；已成交或已撤销的委托会报错。is_attached=true 按附加单自身 ID 撤销一笔止盈/止损单；撤销母单会一并撤销其附加单。预览会回显该委托供用户核对。执行后返回 status \"cancelled\"。未在 execute 中传入本工具试运行返回的 confirmation_code 时即为 DRY RUN（试运行）：先向用户展示预览，只有在用户明确确认这笔完全相同的请求后，才可带该确认码再次调用；绝不可自行回填，也不可在用户首次提出请求的同一轮回填。客户端能直接询问用户时会改为弹出确认表单，此时忽略 execute。",
       "properties": {
         "order_id": "委托单号",
         "is_attached": "设为 true 表示按止盈/止损附加单自身的 order_id 撤销该附加单，母单保持不变；省略或传 false 表示撤销母单（其附加单会一并撤销）",
@@ -233,7 +233,7 @@
     },
     "dca_pause": {
       "title": "暂停定投计划",
-      "description": "按 plan_id 暂停定投计划：在 dca_resume 之前不再扣款。永久终止请用 dca_stop。仅限 AP 账户。未在 execute 中传入本工具试运行返回的 confirmation_code 时即为 DRY RUN（试运行）：先向用户展示预览，只有在用户明确确认这笔完全相同的请求后，才可带该确认码再次调用；绝不可自行回填，也不可在用户首次提出请求的同一轮回填。客户端能直接询问用户时会改为弹出确认表单，此时忽略 execute。",
+      "description": "按 plan_id 暂停定投计划：在 dca_resume 之前不再扣款。永久终止请用 dca_stop。仅限 AP 账户。执行后返回 {dry_run: false, plan_id, status: \"Suspended\"}。未在 execute 中传入本工具试运行返回的 confirmation_code 时即为 DRY RUN（试运行）：先向用户展示预览，只有在用户明确确认这笔完全相同的请求后，才可带该确认码再次调用；绝不可自行回填，也不可在用户首次提出请求的同一轮回填。客户端能直接询问用户时会改为弹出确认表单，此时忽略 execute。",
       "properties": {
         "plan_id": "定投计划 ID",
         "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会真正执行。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由请求本身推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"
@@ -241,7 +241,7 @@
     },
     "dca_resume": {
       "title": "恢复定投计划",
-      "description": "按 plan_id 恢复已暂停的定投计划：恢复后会按原设定周期自动扣款。仅限 AP 账户。未在 execute 中传入本工具试运行返回的 confirmation_code 时即为 DRY RUN（试运行）：先向用户展示预览，只有在用户明确确认这笔完全相同的请求后，才可带该确认码再次调用；绝不可自行回填，也不可在用户首次提出请求的同一轮回填。客户端能直接询问用户时会改为弹出确认表单，此时忽略 execute。",
+      "description": "按 plan_id 恢复已暂停的定投计划：恢复后会按原设定周期自动扣款。仅限 AP 账户。执行后返回 {dry_run: false, plan_id, status: \"Active\"}。未在 execute 中传入本工具试运行返回的 confirmation_code 时即为 DRY RUN（试运行）：先向用户展示预览，只有在用户明确确认这笔完全相同的请求后，才可带该确认码再次调用；绝不可自行回填，也不可在用户首次提出请求的同一轮回填。客户端能直接询问用户时会改为弹出确认表单，此时忽略 execute。",
       "properties": {
         "plan_id": "定投计划 ID",
         "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会真正执行。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由请求本身推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"
@@ -249,7 +249,7 @@
     },
     "dca_stop": {
       "title": "终止定投计划",
-      "description": "按 plan_id 永久终止定投计划，不可撤销；临时暂停请用 dca_pause。仅限 AP 账户。未在 execute 中传入本工具试运行返回的 confirmation_code 时即为 DRY RUN（试运行）：先向用户展示预览，只有在用户明确确认这笔完全相同的请求后，才可带该确认码再次调用；绝不可自行回填，也不可在用户首次提出请求的同一轮回填。客户端能直接询问用户时会改为弹出确认表单，此时忽略 execute。",
+      "description": "按 plan_id 永久终止定投计划，不可撤销；临时暂停请用 dca_pause。仅限 AP 账户。执行后返回 {dry_run: false, plan_id, status: \"Finished\"}。未在 execute 中传入本工具试运行返回的 confirmation_code 时即为 DRY RUN（试运行）：先向用户展示预览，只有在用户明确确认这笔完全相同的请求后，才可带该确认码再次调用；绝不可自行回填，也不可在用户首次提出请求的同一轮回填。客户端能直接询问用户时会改为弹出确认表单，此时忽略 execute。",
       "properties": {
         "plan_id": "定投计划 ID",
         "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会真正执行。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由请求本身推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"
@@ -270,7 +270,7 @@
     },
     "replace_order": {
       "title": "修改委托",
-      "description": "修改未成交委托的数量、价格、触发价、跟踪参数，或其止盈/止损附加单（attached_order_type 加价格可新增或改价，attached_profit_taker_id / attached_stop_loss_id 指定已有附加单，attached_cancel_all=true 撤掉全部附加单）。预览会把当前委托与修改并列展示。未在 execute 中传入本工具试运行返回的 confirmation_code 时即为 DRY RUN（试运行）：先向用户展示预览，只有在用户明确确认这笔完全相同的请求后，才可带该确认码再次调用；绝不可自行回填，也不可在用户首次提出请求的同一轮回填。客户端能直接询问用户时会改为弹出确认表单，此时忽略 execute。",
+      "description": "修改未成交委托的数量、价格、触发价、跟踪参数，或其止盈/止损附加单（attached_order_type 加价格可新增或改价，attached_profit_taker_id / attached_stop_loss_id 指定已有附加单，attached_cancel_all=true 撤掉全部附加单）。预览会把当前委托与修改并列展示。执行后返回 status \"replaced\"。未在 execute 中传入本工具试运行返回的 confirmation_code 时即为 DRY RUN（试运行）：先向用户展示预览，只有在用户明确确认这笔完全相同的请求后，才可带该确认码再次调用；绝不可自行回填，也不可在用户首次提出请求的同一轮回填。客户端能直接询问用户时会改为弹出确认表单，此时忽略 execute。",
       "properties": {
         "order_id": "委托单号",
         "quantity": "新的委托数量",
@@ -360,7 +360,7 @@
     },
     "alert_add": {
       "title": "新增价格预警",
-      "description": "为一只证券新建价格预警。price_rise/price_fall 用最新价与 price 比较；percent_rise/percent_fall 用当日涨跌幅（%）比较。暂停或恢复已有预警请用 alert_disable/alert_enable。未在 execute 中传入本次同一请求试运行返回的 confirmation_code 时，本工具只做 DRY RUN（试运行），不会执行：先不带 execute 调用，向用户展示预览，待用户明确确认后再带 execute 调用；不得自行代填，也不得在用户首次提出请求的同一轮中调用。若客户端能直接询问用户，会改为弹出确认表单，execute 将被忽略。",
+      "description": "为一只证券新建价格预警。price_rise/price_fall 用最新价与 price 比较；percent_rise/percent_fall 用当日涨跌幅（%）比较。暂停或恢复已有预警请用 alert_disable/alert_enable。执行后返回该预警，status 为 \"added\"（服务端给出 alert_id 时才带，否则到 alert_list 查）。未在 execute 中传入本次同一请求试运行返回的 confirmation_code 时，本工具只做 DRY RUN（试运行），不会执行：先不带 execute 调用，向用户展示预览，待用户明确确认后再带 execute 调用；不得自行代填，也不得在用户首次提出请求的同一轮中调用。若客户端能直接询问用户，会改为弹出确认表单，execute 将被忽略。",
       "properties": {
         "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错",
         "condition": "预警条件：`price_rise`、`price_fall`、`percent_rise`、`percent_fall`",
@@ -371,7 +371,7 @@
     },
     "alert_delete": {
       "title": "删除价格预警",
-      "description": "按 alert_id（alert_list 中数字形式的 indicators[].id）删除一条价格预警。只想暂停请用 alert_disable。未在 execute 中传入本次同一请求试运行返回的 confirmation_code 时，本工具只做 DRY RUN（试运行），不会执行：先不带 execute 调用，向用户展示预览，待用户明确确认后再带 execute 调用；不得自行代填，也不得在用户首次提出请求的同一轮中调用。若客户端能直接询问用户，会改为弹出确认表单，execute 将被忽略。",
+      "description": "按 alert_id（alert_list 中数字形式的 indicators[].id）删除一条价格预警。只想暂停请用 alert_disable。执行后返回 {dry_run: false, alert_id, status: \"deleted\"}。未在 execute 中传入本次同一请求试运行返回的 confirmation_code 时，本工具只做 DRY RUN（试运行），不会执行：先不带 execute 调用，向用户展示预览，待用户明确确认后再带 execute 调用；不得自行代填，也不得在用户首次提出请求的同一轮中调用。若客户端能直接询问用户，会改为弹出确认表单，execute 将被忽略。",
       "properties": {
         "alert_id": "预警指标 id",
         "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会真正执行。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由请求本身推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"
@@ -682,7 +682,7 @@
     },
     "grid_replace": {
       "title": "修改网格订单",
-      "description": "按 order_id 替换网格订单的规则，字段与 grid_submit 相同；会覆盖整套规则。预览会回显新规则。返回文本 grid order replaced。未在 execute 中传入本工具试运行返回的 confirmation_code 时即为 DRY RUN（试运行）：先向用户展示预览，只有在用户明确确认这笔完全相同的请求后，才可带该确认码再次调用；绝不可自行回填，也不可在用户首次提出请求的同一轮回填。客户端能直接询问用户时会改为弹出确认表单，此时忽略 execute。",
+      "description": "按 order_id 替换网格订单的规则，字段与 grid_submit 相同；会覆盖整套规则。预览会回显新规则。执行后返回 {dry_run: false, order_id, status: \"replaced\"}。未在 execute 中传入本工具试运行返回的 confirmation_code 时即为 DRY RUN（试运行）：先向用户展示预览，只有在用户明确确认这笔完全相同的请求后，才可带该确认码再次调用；绝不可自行回填，也不可在用户首次提出请求的同一轮回填。客户端能直接询问用户时会改为弹出确认表单，此时忽略 execute。",
       "properties": {
         "order_id": "网格订单号",
         "submitted_base_price": "基准价(网格锚定价,小数字符串)",
@@ -712,7 +712,7 @@
     },
     "grid_cancel": {
       "title": "取消网格订单",
-      "description": "按 order_id 取消(终止)网格订单。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显请求内容，不会发往交易所。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认之后，才可再次调用并把该确认码传入 execute。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码。客户端支持直接询问用户时，会改为向用户弹出确认表单，此时 execute 会被忽略",
+      "description": "按 order_id 取消(终止)网格订单。执行后返回 {dry_run: false, order_id, status: \"cancelled\"}。【必须两步确认】未传本次试运行返回的 confirmation_code 时，本工具为 DRY RUN（试运行）：只校验并回显请求内容，不会发往交易所。请先不带 execute 调用一次，把返回的预览完整展示给用户，只有在用户明确确认之后，才可再次调用并把该确认码传入 execute。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效。绝不可自行决定回填确认码。客户端支持直接询问用户时，会改为向用户弹出确认表单，此时 execute 会被忽略",
       "properties": {
         "order_id": "网格订单号",
         "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会发往交易所。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"
@@ -720,7 +720,7 @@
     },
     "grid_suspend": {
       "title": "暂停网格订单",
-      "description": "按 order_id 暂停运行中的网格订单：在 grid_restart 之前不再下单。终止请用 grid_cancel。未在 execute 中传入本工具试运行返回的 confirmation_code 时即为 DRY RUN（试运行）：先向用户展示预览，只有在用户明确确认这笔完全相同的请求后，才可带该确认码再次调用；绝不可自行回填，也不可在用户首次提出请求的同一轮回填。客户端能直接询问用户时会改为弹出确认表单，此时忽略 execute。",
+      "description": "按 order_id 暂停运行中的网格订单：在 grid_restart 之前不再下单。终止请用 grid_cancel。执行后返回 {dry_run: false, order_id, status: \"suspended\"}。未在 execute 中传入本工具试运行返回的 confirmation_code 时即为 DRY RUN（试运行）：先向用户展示预览，只有在用户明确确认这笔完全相同的请求后，才可带该确认码再次调用；绝不可自行回填，也不可在用户首次提出请求的同一轮回填。客户端能直接询问用户时会改为弹出确认表单，此时忽略 execute。",
       "properties": {
         "order_id": "网格订单号",
         "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会发往交易所。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"
@@ -728,7 +728,7 @@
     },
     "grid_restart": {
       "title": "恢复网格订单",
-      "description": "按 order_id 恢复已暂停的网格订单：恢复后会再次自动下单。暂停请用 grid_suspend。未在 execute 中传入本工具试运行返回的 confirmation_code 时即为 DRY RUN（试运行）：先向用户展示预览，只有在用户明确确认这笔完全相同的请求后，才可带该确认码再次调用；绝不可自行回填，也不可在用户首次提出请求的同一轮回填。客户端能直接询问用户时会改为弹出确认表单，此时忽略 execute。",
+      "description": "按 order_id 恢复已暂停的网格订单：恢复后会再次自动下单。暂停请用 grid_suspend。执行后返回 {dry_run: false, order_id, status: \"restarted\"}。未在 execute 中传入本工具试运行返回的 confirmation_code 时即为 DRY RUN（试运行）：先向用户展示预览，只有在用户明确确认这笔完全相同的请求后，才可带该确认码再次调用；绝不可自行回填，也不可在用户首次提出请求的同一轮回填。客户端能直接询问用户时会改为弹出确认表单，此时忽略 execute。",
       "properties": {
         "order_id": "网格订单号",
         "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会发往交易所。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由订单本身（代码、方向、数量、价格）推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"
@@ -857,7 +857,7 @@
     },
     "now": {
       "title": "当前时间",
-      "description": "获取当前 UTC 时间，返回 RFC3339 字符串（如 \"2025-01-15T08:30:00Z\"）。用于在发起日期相关查询前确定当前日期/时间。返回的是纯 JSON 字符串，而非对象"
+      "description": "获取当前 UTC 时间，返回 {now}，其值为 RFC3339 时间戳（如 \"2025-01-15T08:30:00Z\"）。用于在发起日期相关查询前确定当前日期/时间。"
     },
     "operating": {
       "title": "经营业绩",
@@ -925,7 +925,7 @@
     },
     "sharelist_add": {
       "title": "加入分享股单",
-      "description": "按清单 id（来自 sharelist_list 或 sharelist_create）向社区股票清单添加证券。symbols 使用 CODE.MARKET 格式，如 AAPL.US。用户的私人自选股请改用 update_watchlist_group 并设 mode=add。返回上游确认结果。立即执行，没有试运行。",
+      "description": "按清单 id（来自 sharelist_list 或 sharelist_create）向社区股票清单添加证券。symbols 使用 CODE.MARKET 格式，如 AAPL.US。用户的私人自选股请改用 update_watchlist_group 并设 mode=add。执行后返回 {id, symbols, status: \"added\"}。立即执行，没有试运行。",
       "properties": {
         "id": "分享股单 ID",
         "symbols": "证券代码，例如 `[\"AAPL.US\", \"700.HK\"]`"
@@ -941,7 +941,7 @@
     },
     "sharelist_delete": {
       "title": "删除分享股单",
-      "description": "按 id 删除社区股票清单。只能删除用户自己创建的清单，仅订阅的清单不能删除（sharelist_list 会区分两者）。只移除部分股票请用 sharelist_remove。返回上游确认结果。立即执行，没有试运行。",
+      "description": "按 id 删除社区股票清单。只能删除用户自己创建的清单，仅订阅的清单不能删除（sharelist_list 会区分两者）。只移除部分股票请用 sharelist_remove。执行后返回 {id, status: \"deleted\"}。立即执行，没有试运行。",
       "properties": {
         "id": "分享股单 ID"
       }
@@ -969,7 +969,7 @@
     },
     "sharelist_remove": {
       "title": "移出分享股单",
-      "description": "按清单 id（来自 sharelist_list）从社区股票清单移除证券。只移除所列证券，清单本身保留（删除清单用 sharelist_delete）。用户的私人自选股请改用 update_watchlist_group 并设 mode=remove。返回上游确认结果。立即执行，没有试运行。",
+      "description": "按清单 id（来自 sharelist_list）从社区股票清单移除证券。只移除所列证券，清单本身保留（删除清单用 sharelist_delete）。用户的私人自选股请改用 update_watchlist_group 并设 mode=remove。执行后返回 {id, symbols, status: \"removed\"}。立即执行，没有试运行。",
       "properties": {
         "id": "分享股单 ID",
         "symbols": "证券代码，例如 `[\"AAPL.US\", \"700.HK\"]`"
@@ -977,7 +977,7 @@
     },
     "sharelist_sort": {
       "title": "分享股单排序",
-      "description": "按清单 id 重新排列社区股票清单中的证券：按新的展示顺序传入 symbols（可先用 sharelist_detail 读取当前成员）。只改变顺序；增减成员请用 sharelist_add 和 sharelist_remove。返回上游确认结果。立即执行，没有试运行。",
+      "description": "按清单 id 重新排列社区股票清单中的证券：按新的展示顺序传入 symbols（可先用 sharelist_detail 读取当前成员）。只改变顺序；增减成员请用 sharelist_add 和 sharelist_remove。执行后返回 {id, symbols, status: \"sorted\"}。立即执行，没有试运行。",
       "properties": {
         "id": "分享股单 ID",
         "symbols": "证券代码，例如 `[\"AAPL.US\", \"700.HK\"]`"
@@ -993,7 +993,7 @@
     },
     "static_info": {
       "title": "证券基础信息",
-      "description": "获取证券的基础资料：简体、繁体和英文名称，交易所、币种、每手股数、总股本与流通股本、EPS、EPS TTM、BPS、股息率、衍生品类型和所属板块。用于查每手股数、股本或上市交易所；实时价格用 quote，估值指标用 calc_indexes，公司简介用 company。返回顶层数组，每个标的一条。美国账户查询 .BKKT 加密货币时改走加密货币概览，返回结构不同。",
+      "description": "获取证券的基础资料：简体、繁体和英文名称，交易所、币种、每手股数、总股本与流通股本、EPS、EPS TTM、BPS、每股股息（字段 dividend_yield，并非收益率）、衍生品类型和所属板块。用于查每手股数、股本或上市交易所；实时价格用 quote，估值指标用 calc_indexes，公司简介用 company。返回顶层数组，每个标的一条。美国账户查询 .BKKT 加密货币时改走加密货币概览，返回结构不同。",
       "properties": {
         "symbols": "证券代码，例如 `[\"700.HK\", \"AAPL.US\"]`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
       }

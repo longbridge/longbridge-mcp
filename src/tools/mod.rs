@@ -2946,12 +2946,16 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get current UTC time as an RFC3339 string (e.g. \"2025-01-15T08:30:00Z\"). Use to determine current date/time before making date-based queries. Returns a bare JSON string, not an object."
+        output_schema = schema_for::<output::NowResponse>(),
+        description = "Get the current UTC time. Returns {now} with an RFC3339 timestamp (e.g. \"2025-01-15T08:30:00Z\"). Use to determine current date/time before making date-based queries."
     )]
-    async fn now(&self) -> String {
-        time::OffsetDateTime::now_utc()
+    async fn now(&self) -> Result<CallToolResult, McpError> {
+        let now = time::OffsetDateTime::now_utc()
             .format(&time::format_description::well_known::Rfc3339)
-            .expect("failed to format current time")
+            .map_err(|e| {
+                McpError::internal_error(format!("failed to format the time: {e}"), None)
+            })?;
+        tool_json(&output::NowResponse { now })
     }
 
     /// Identify the trading account the bearer token is bound to.
@@ -2982,7 +2986,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get reference data for securities: Chinese, Hong Kong and English names, exchange, currency, lot size, total and circulating shares, EPS, EPS TTM, BPS, dividend yield, derivative types and board. Use it for lot size, share counts or the listing exchange; for live prices use quote, for valuation ratios calc_indexes, for a business profile company. Returns a top-level array, one entry per symbol. US accounts get .BKKT crypto symbols from a crypto overview with a different shape."
+        description = "Get reference data for securities: Chinese, Hong Kong and English names, exchange, currency, lot size, total and circulating shares, EPS, EPS TTM, BPS, dividend per share (field dividend_yield, not a yield), derivative types and board. Use it for lot size, share counts or the listing exchange; for live prices use quote, for valuation ratios calc_indexes, for a business profile company. Returns a top-level array, one entry per symbol. US accounts get .BKKT crypto symbols from a crypto overview with a different shape."
     )]
     async fn static_info(
         &self,
@@ -3798,7 +3802,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Cancel an open order by order_id (from today_orders); fails if it is already filled or cancelled. is_attached=true cancels one take-profit/stop-loss leg by its own ID; cancelling a parent cancels its legs. The preview echoes the order for the user to check. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
+        output_schema = schema_for::<output::OrderActionResult>(),
+        description = "Cancel an open order by order_id (from today_orders); fails if it is already filled or cancelled. is_attached=true cancels one take-profit/stop-loss leg by its own ID; cancelling a parent cancels its legs. The preview echoes the order. Executed, it returns status \"cancelled\". DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
     )]
     async fn cancel_order(
         &self,
@@ -3995,7 +4000,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Modify an open order's quantity, price, trigger, trailing params, or its take-profit/stop-loss legs (attached_order_type with prices adds or reprices one, attached_profit_taker_id / attached_stop_loss_id target one, attached_cancel_all=true drops all). The preview shows the current order beside it. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
+        output_schema = schema_for::<output::OrderActionResult>(),
+        description = "Modify an open order's quantity, price, trigger, trailing params or take-profit/stop-loss legs (attached_order_type with prices adds or reprices one; attached_profit_taker_id / attached_stop_loss_id pick one; attached_cancel_all=true drops all). The preview shows the current order beside it. Returns status \"replaced\". DRY RUN unless execute is the confirmation_code from its own dry run: show the preview, re-send with the code only after the user explicitly confirms this exact request, never on your own or in the turn they first ask. A client that can ask shows a form and ignores execute."
     )]
     async fn replace_order(
         &self,
@@ -5483,7 +5489,8 @@ impl Longbridge {
             idempotent_hint = false,
             open_world_hint = true
         ),
-        description = "Create a price alert on one security. price_rise/price_fall compare the last price with price; percent_rise/percent_fall compare the day's change in %. To pause or resume an existing alert use alert_disable/alert_enable. DRY RUN unless execute carries the confirmation_code this exact request's dry run returned: call without execute, show the preview, and call again with execute only after the user explicitly confirms, never on your own initiative or in the turn they first ask. Clients that can ask the user show a confirmation form instead and ignore execute."
+        output_schema = schema_for::<output::social::AlertAddResult>(),
+        description = "Create a price alert on one security. price_rise/price_fall compare the last price with price; percent_rise/percent_fall compare the day's change in %. To pause or resume one use alert_disable/alert_enable. Returns the alert with status \"added\" (alert_id when the service gives one, else see alert_list). DRY RUN unless execute is this exact request's confirmation_code: show the preview, call again with it only after the user explicitly confirms, never on your own or in the turn they first ask. A client that can ask shows a form and ignores execute."
     )]
     async fn alert_add(
         &self,
@@ -5510,7 +5517,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Delete one price alert by alert_id (numeric indicators[].id from alert_list). To pause it instead, use alert_disable. DRY RUN unless execute carries the confirmation_code this exact request's dry run returned: call without execute, show the preview, and call again with execute only after the user explicitly confirms, never on your own initiative or in the turn they first ask. Clients that can ask the user show a confirmation form instead and ignore execute."
+        output_schema = schema_for::<output::social::AlertDeleteResult>(),
+        description = "Delete one price alert by alert_id (numeric indicators[].id from alert_list). To pause it instead, use alert_disable. Once executed it returns {dry_run: false, alert_id, status: \"deleted\"}; errors if alert_id is invalid. DRY RUN unless execute carries the confirmation_code this exact request's dry run returned: call without execute, show the preview, and call again with execute only after the user explicitly confirms, never on your own initiative or in the turn they first ask. Clients that can ask the user show a confirmation form instead and ignore execute."
     )]
     async fn alert_delete(
         &self,
@@ -6016,7 +6024,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Pause a DCA plan by plan_id: it stops investing until dca_resume. To end it for good use dca_stop. AP accounts only. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
+        output_schema = schema_for::<output::account::DcaStatusResult>(),
+        description = "Pause a DCA plan by plan_id: it stops investing until dca_resume. To end it for good use dca_stop. AP accounts only. Once executed it returns {dry_run: false, plan_id, status: \"Suspended\"}. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
     )]
     async fn dca_pause(
         &self,
@@ -6043,7 +6052,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Resume a paused DCA plan by plan_id: it invests again on its configured schedule, on its own. AP accounts only. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
+        output_schema = schema_for::<output::account::DcaStatusResult>(),
+        description = "Resume a paused DCA plan by plan_id: it invests again on its configured schedule, on its own. AP accounts only. Once executed it returns {dry_run: false, plan_id, status: \"Active\"}. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
     )]
     async fn dca_resume(
         &self,
@@ -6070,7 +6080,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Permanently stop a DCA plan by plan_id. This cannot be undone; to pause temporarily use dca_pause. AP accounts only. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
+        output_schema = schema_for::<output::account::DcaStatusResult>(),
+        description = "Permanently stop a DCA plan by plan_id. This cannot be undone; to pause temporarily use dca_pause. AP accounts only. Once executed it returns {dry_run: false, plan_id, status: \"Finished\"}. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
     )]
     async fn dca_stop(
         &self,
@@ -6308,7 +6319,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Replace a grid order's rule by order_id with the same rule fields as grid_submit; it overwrites the entire rule. The preview echoes the new rule. Returns the text grid order replaced. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
+        output_schema = schema_for::<output::grid::GridActionResult>(),
+        description = "Replace a grid order's rule by order_id with the same rule fields as grid_submit; it overwrites the entire rule. The preview echoes the new rule. Once executed it returns {dry_run: false, order_id, status: \"replaced\"}. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
     )]
     async fn grid_replace(
         &self,
@@ -6335,7 +6347,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Cancel (terminate) a grid order by order_id. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code is derived from the order itself, so it applies only to that exact request. Never quote it back on your own initiative. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
+        output_schema = schema_for::<output::grid::GridActionResult>(),
+        description = "End a grid order by order_id; returns {dry_run, order_id, status}. TWO-STEP CONFIRMATION IS MANDATORY: this tool is a DRY RUN unless you pass the confirmation_code its own dry run returned. Call it first without execute, show the returned preview to the user, and only call it again with execute=\"<confirmation_code>\" after the user has explicitly confirmed it. The code is derived from the order itself, so it applies only to that exact request. Never quote it back on your own initiative. When the client can ask the user directly, it shows them a confirmation form instead and execute is ignored."
     )]
     async fn grid_cancel(
         &self,
@@ -6362,7 +6375,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Pause a running grid order by order_id: it places no orders until grid_restart. To end it use grid_cancel. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
+        output_schema = schema_for::<output::grid::GridActionResult>(),
+        description = "Pause a running grid order by order_id: it places no orders until grid_restart. To end it use grid_cancel. Once executed it returns {dry_run: false, order_id, status: \"suspended\"}. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
     )]
     async fn grid_suspend(
         &self,
@@ -6389,7 +6403,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Resume a suspended grid order by order_id: it then places orders again on its own. To pause it use grid_suspend. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
+        output_schema = schema_for::<output::grid::GridActionResult>(),
+        description = "Resume a suspended grid order by order_id: it then places orders again on its own. To pause it use grid_suspend. Once executed it returns {dry_run: false, order_id, status: \"restarted\"}. DRY RUN unless execute is the confirmation_code from its own dry run: show the user the preview and re-send with the code only after they explicitly confirm this exact request, never on your own or in the turn they first ask. A client that can ask the user shows a form instead and ignores execute."
     )]
     async fn grid_restart(
         &self,
@@ -6488,7 +6503,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Delete a community sharelist by id. Only lists the user created can be deleted; a list the user merely subscribes to cannot (sharelist_list separates the two). To drop only some stocks use sharelist_remove. Returns the upstream acknowledgement. Runs at once, with no dry run."
+        output_schema = schema_for::<output::discovery::SharelistDeleteResult>(),
+        description = "Delete a community sharelist by id. Only lists the user created can be deleted; a list the user merely subscribes to cannot (sharelist_list separates the two). To drop only some stocks use sharelist_remove. Returns {id, status: \"deleted\"}. Runs at once, with no dry run."
     )]
     async fn sharelist_delete(
         &self,
@@ -6511,7 +6527,8 @@ impl Longbridge {
             idempotent_hint = false,
             open_world_hint = true
         ),
-        description = "Add securities to a community sharelist by list id (from sharelist_list or sharelist_create). symbols use the CODE.MARKET form, e.g. AAPL.US. For the user's private watchlist use update_watchlist_group with mode=add instead. Returns the upstream acknowledgement. Runs at once, with no dry run."
+        output_schema = schema_for::<output::discovery::SharelistItemsResult>(),
+        description = "Add securities to a community sharelist by list id (from sharelist_list or sharelist_create). symbols use the CODE.MARKET form, e.g. AAPL.US. For the user's private watchlist use update_watchlist_group with mode=add instead. Returns {id, symbols, status: \"added\"}. Runs at once, with no dry run."
     )]
     async fn sharelist_add(
         &self,
@@ -6534,7 +6551,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Remove securities from a community sharelist by list id (from sharelist_list). Only the listed symbols leave; the list itself stays (sharelist_delete removes it). For the user's private watchlist use update_watchlist_group with mode=remove instead. Returns the upstream acknowledgement. Runs at once, with no dry run."
+        output_schema = schema_for::<output::discovery::SharelistItemsResult>(),
+        description = "Remove securities from a community sharelist by list id (from sharelist_list). Only the listed symbols leave; the list itself stays (sharelist_delete removes it). For the user's private watchlist use update_watchlist_group with mode=remove instead. Returns {id, symbols, status: \"removed\"}. Runs at once, with no dry run."
     )]
     async fn sharelist_remove(
         &self,
@@ -6557,7 +6575,8 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Reorder the securities of a community sharelist by list id: pass the symbols in the new display order (read the current members with sharelist_detail). It changes only the order; sharelist_add and sharelist_remove change the members. Returns the upstream acknowledgement. Runs at once, with no dry run."
+        output_schema = schema_for::<output::discovery::SharelistItemsResult>(),
+        description = "Reorder the securities of a community sharelist by list id: pass the symbols in the new display order (read the current members with sharelist_detail). It changes only the order; sharelist_add and sharelist_remove change the members. Returns {id, symbols, status: \"sorted\"}. Runs at once, with no dry run."
     )]
     async fn sharelist_sort(
         &self,
@@ -12017,5 +12036,110 @@ mod output_contract_fixture_tests {
             "fixtures fail their schema:\n{}",
             problems.join("\n")
         );
+    }
+}
+
+#[cfg(test)]
+mod write_result_contract_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// A representative executed result of each write tool (and `now`), as
+    /// the tool builds it, by tool name.
+    fn executed_results() -> Vec<(&'static str, serde_json::Value)> {
+        vec![
+            (
+                "cancel_order",
+                json!({"dry_run": false, "order_id": "1269569447752900608", "status": "cancelled", "is_attached": false}),
+            ),
+            (
+                "replace_order",
+                json!({"dry_run": false, "order_id": "1269569447752900608", "status": "replaced"}),
+            ),
+            (
+                "grid_cancel",
+                json!({"dry_run": false, "order_id": "1029", "status": "cancelled"}),
+            ),
+            (
+                "grid_replace",
+                json!({"dry_run": false, "order_id": "1029", "status": "replaced"}),
+            ),
+            (
+                "grid_suspend",
+                json!({"dry_run": false, "order_id": "1029", "status": "suspended"}),
+            ),
+            (
+                "grid_restart",
+                json!({"dry_run": false, "order_id": "1029", "status": "restarted"}),
+            ),
+            (
+                "dca_pause",
+                json!({"dry_run": false, "plan_id": "2051", "status": "Suspended"}),
+            ),
+            (
+                "dca_resume",
+                json!({"dry_run": false, "plan_id": "2051", "status": "Active"}),
+            ),
+            (
+                "dca_stop",
+                json!({"dry_run": false, "plan_id": "2051", "status": "Finished"}),
+            ),
+            (
+                "alert_add",
+                json!({"dry_run": false, "symbol": "700.HK", "condition": "price_rise", "price": "500", "frequency": "once", "status": "added"}),
+            ),
+            (
+                "alert_add",
+                json!({"dry_run": false, "alert_id": "88123", "symbol": "700.HK", "condition": "price_rise", "price": "500", "frequency": "once", "status": "added"}),
+            ),
+            (
+                "alert_delete",
+                json!({"dry_run": false, "alert_id": "88123", "status": "deleted"}),
+            ),
+            (
+                "sharelist_add",
+                json!({"id": "4711", "symbols": ["AAPL.US", "700.HK"], "status": "added"}),
+            ),
+            (
+                "sharelist_remove",
+                json!({"id": "4711", "symbols": ["AAPL.US"], "status": "removed"}),
+            ),
+            (
+                "sharelist_sort",
+                json!({"id": "4711", "symbols": ["700.HK", "AAPL.US"], "status": "sorted"}),
+            ),
+            (
+                "sharelist_delete",
+                json!({"id": "4711", "status": "deleted"}),
+            ),
+            ("now", json!({"now": "2025-01-15T08:30:00Z"})),
+        ]
+    }
+
+    #[test]
+    fn executed_write_results_match_their_output_schema() {
+        let schemas = output_schema_map();
+        for (tool, value) in executed_results() {
+            let schema = schemas
+                .get(tool)
+                .unwrap_or_else(|| panic!("{tool} publishes no output schema"));
+            let (_, violation) = support::output_contract::structured(schema, value, false);
+            assert!(violation.is_none(), "{tool}: {violation:?}");
+        }
+    }
+
+    #[test]
+    fn grid_and_order_results_need_an_order_id() {
+        let schemas = output_schema_map();
+        for tool in ["cancel_order", "grid_cancel"] {
+            let schema = schemas.get(tool).expect("schema");
+            let (_, violation) = support::output_contract::structured(
+                schema,
+                json!({"dry_run": false, "status": "cancelled"}),
+                false,
+            );
+            assert!(violation.is_some(), "{tool}: order_id is required");
+        }
     }
 }

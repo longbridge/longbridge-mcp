@@ -18,7 +18,7 @@ use crate::error::Error;
 use crate::tools::support::confirm::{Confirmer, Decision};
 use crate::tools::support::dry_run;
 use crate::tools::support::tolerant::tolerant_option_string;
-use crate::tools::{tool_json, tool_result};
+use crate::tools::tool_json;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GridSymbolParam {
@@ -444,6 +444,17 @@ pub async fn grid_submit(
     }))
 }
 
+/// The executed result of an action on an existing grid order, the same
+/// envelope as its dry run (`dry_run` tells them apart); validates against
+/// `output::grid::GridActionResult`.
+fn action_result(order_id: &str, status: &str) -> Result<CallToolResult, McpError> {
+    tool_json(&serde_json::json!({
+        "dry_run": false,
+        "order_id": order_id,
+        "status": status,
+    }))
+}
+
 pub async fn grid_replace(
     mctx: &crate::tools::McpContext,
     confirm: &Confirmer,
@@ -468,7 +479,7 @@ pub async fn grid_replace(
     }
     let ctx = GridContext::new(mctx.create_config());
     ctx.replace(opts).await.map_err(Error::longbridge)?;
-    Ok(tool_result("grid order replaced".to_string()))
+    action_result(&p.order_id, "replaced")
 }
 
 pub async fn grid_cancel(
@@ -490,8 +501,10 @@ pub async fn grid_cancel(
         return Ok(r);
     }
     let ctx = GridContext::new(mctx.create_config());
-    ctx.cancel(p.order_id).await.map_err(Error::longbridge)?;
-    Ok(tool_result("grid order cancelled".to_string()))
+    ctx.cancel(p.order_id.clone())
+        .await
+        .map_err(Error::longbridge)?;
+    action_result(&p.order_id, "cancelled")
 }
 
 pub async fn grid_suspend(
@@ -513,8 +526,10 @@ pub async fn grid_suspend(
         return Ok(r);
     }
     let ctx = GridContext::new(mctx.create_config());
-    ctx.suspend(p.order_id).await.map_err(Error::longbridge)?;
-    Ok(tool_result("grid order suspended".to_string()))
+    ctx.suspend(p.order_id.clone())
+        .await
+        .map_err(Error::longbridge)?;
+    action_result(&p.order_id, "suspended")
 }
 
 pub async fn grid_restart(
@@ -536,8 +551,10 @@ pub async fn grid_restart(
         return Ok(r);
     }
     let ctx = GridContext::new(mctx.create_config());
-    ctx.restart(p.order_id).await.map_err(Error::longbridge)?;
-    Ok(tool_result("grid order restarted".to_string()))
+    ctx.restart(p.order_id.clone())
+        .await
+        .map_err(Error::longbridge)?;
+    action_result(&p.order_id, "restarted")
 }
 
 #[cfg(test)]

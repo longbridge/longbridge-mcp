@@ -5,9 +5,12 @@ use rmcp::model::CallToolResult;
 use rmcp::schemars::JsonSchema;
 use rmcp::serde::Deserialize;
 
-use crate::tools::support::http_client::{http_delete_tool, http_get_tool, http_post_tool};
+use crate::tools::support::http_client::{
+    http_delete_value, http_get_tool, http_post_tool, http_post_value,
+};
 use crate::tools::support::parse;
 use crate::tools::support::tolerant::{tolerant_option_u32, tolerant_vec_string};
+use crate::tools::tool_json;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SharelistCountParam {
@@ -39,6 +42,17 @@ pub struct SharelistItemsParam {
     #[serde(deserialize_with = "tolerant_vec_string")]
     #[schemars(extend("maxItems" = 500))]
     pub symbols: Vec<String>,
+}
+
+/// The result of a change to a sharelist's securities, built here rather than
+/// passed through so it always validates against
+/// `output::discovery::SharelistItemsResult`.
+fn items_result(p: SharelistItemsParam, status: &str) -> Result<CallToolResult, McpError> {
+    tool_json(&serde_json::json!({
+        "id": p.id,
+        "symbols": p.symbols,
+        "status": status,
+    }))
 }
 
 pub async fn sharelist_list(
@@ -91,7 +105,9 @@ pub async fn sharelist_delete(
     let client = mctx.create_http_client();
     let id = parse::path_segment("id", &p.id)?;
     let path = format!("/v1/sharelists/{id}");
-    http_delete_tool(&client, &path, serde_json::json!({})).await
+    http_delete_value(&client, &path, serde_json::json!({})).await?;
+    // Validates against `output::discovery::SharelistDeleteResult`.
+    tool_json(&serde_json::json!({ "id": p.id, "status": "deleted" }))
 }
 
 pub async fn sharelist_add(
@@ -102,7 +118,8 @@ pub async fn sharelist_add(
     let id = parse::path_segment("id", &p.id)?;
     let path = format!("/v1/sharelists/{id}/items");
     let body = serde_json::json!({ "symbols": p.symbols.join(",") });
-    http_post_tool(&client, &path, body).await
+    http_post_value(&client, &path, body, None, &[], &[], &[]).await?;
+    items_result(p, "added")
 }
 
 pub async fn sharelist_remove(
@@ -113,7 +130,8 @@ pub async fn sharelist_remove(
     let id = parse::path_segment("id", &p.id)?;
     let path = format!("/v1/sharelists/{id}/items");
     let body = serde_json::json!({ "symbols": p.symbols.join(",") });
-    http_delete_tool(&client, &path, body).await
+    http_delete_value(&client, &path, body).await?;
+    items_result(p, "removed")
 }
 
 pub async fn sharelist_sort(
@@ -124,7 +142,8 @@ pub async fn sharelist_sort(
     let id = parse::path_segment("id", &p.id)?;
     let path = format!("/v1/sharelists/{id}/items/sort");
     let body = serde_json::json!({ "symbols": p.symbols.join(",") });
-    http_post_tool(&client, &path, body).await
+    http_post_value(&client, &path, body, None, &[], &[], &[]).await?;
+    items_result(p, "sorted")
 }
 
 pub async fn sharelist_popular(

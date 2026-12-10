@@ -30,6 +30,20 @@ pub struct GridSubmitResponse {
     pub next_step: Option<String>,
 }
 
+/// Returned by `grid_cancel` / `grid_replace` / `grid_suspend` /
+/// `grid_restart` once executed. Their dry run returns
+/// `{dry_run: true, confirmation_code, preview}` instead.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct GridActionResult {
+    /// `false`: the request was sent and accepted.
+    pub dry_run: bool,
+    /// The grid order acted on, as passed in.
+    pub order_id: String,
+    /// What was done: `cancelled`, `replaced`, `suspended` or `restarted`.
+    /// Check `grid_detail` for the order's resulting state.
+    pub status: String,
+}
+
 /// A grid order summary (list rows). Documented subset of the SDK `GridOrder`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct GridOrderSummary {

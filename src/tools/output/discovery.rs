@@ -678,8 +678,9 @@ pub struct ScreenerResultIndicator {
     /// Indicator key (without the `filter_` prefix).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
-    /// Indicator value (decimal string, at most 6 decimal places), in the
-    /// unit given by `legend`.
+    /// Indicator value (decimal string, at most 6 decimal places). Not
+    /// scaled to `legend`'s unit, which is a display label: `marketcap` is the
+    /// full amount in the trading currency (e.g. "2675260000" with unit "亿").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
 }
@@ -973,6 +974,27 @@ pub struct SharelistDetailResponse {
     /// Watchlist group the list is synced to, or null.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<serde_json::Value>,
+}
+
+/// Returned by `sharelist_add` / `sharelist_remove` / `sharelist_sort`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SharelistItemsResult {
+    /// The sharelist ID, as passed in.
+    pub id: String,
+    /// The symbols sent, in the order given.
+    pub symbols: Vec<String>,
+    /// What was done: `added`, `removed` or `sorted`. Read the list back with
+    /// `sharelist_detail`.
+    pub status: String,
+}
+
+/// Returned by `sharelist_delete`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SharelistDeleteResult {
+    /// The deleted sharelist's ID, as passed in.
+    pub id: String,
+    /// Always `deleted`.
+    pub status: String,
 }
 
 /// Returned by `sharelist_create`. The created sharelist object; documented

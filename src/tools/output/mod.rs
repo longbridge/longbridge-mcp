@@ -53,6 +53,31 @@ pub struct SubmitOrderResult {
     pub next_step: Option<String>,
 }
 
+/// Returned by `cancel_order` / `replace_order` once executed. Their dry run
+/// returns `{dry_run: true, confirmation_code, preview}` instead.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct OrderActionResult {
+    /// `false`: the request was sent and accepted.
+    pub dry_run: bool,
+    /// The order acted on, as passed in.
+    pub order_id: String,
+    /// What was done: `cancelled` (cancel_order) or `replaced`
+    /// (replace_order). Accepted is not final: check `order_detail` for the
+    /// order's resulting state.
+    pub status: String,
+    /// `true` when an attached take-profit / stop-loss leg was cancelled
+    /// rather than a parent order. Present only on `cancel_order`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_attached: Option<bool>,
+}
+
+/// Returned by `now`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct NowResponse {
+    /// Current time, RFC 3339 in UTC, e.g. "2025-01-15T08:30:00Z".
+    pub now: String,
+}
+
 /// Returned by `statement_export`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct StatementUrlResponse {

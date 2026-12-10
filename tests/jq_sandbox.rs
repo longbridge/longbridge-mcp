@@ -101,7 +101,7 @@ impl Server {
     fn assert_alive(&mut self) {
         let (text, is_error) = self.now_with_jq("{kind: type}");
         assert!(!is_error, "{text}");
-        assert_eq!(text, r#"{"kind":"string"}"#);
+        assert_eq!(text, r#"{"kind":"object"}"#);
     }
 }
 
