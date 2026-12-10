@@ -14,8 +14,8 @@ use crate::tools::support::http_client::{
 };
 use crate::tools::support::parse;
 use crate::tools::support::tolerant::{
-    tolerant_bool, tolerant_i64, tolerant_option_usize, tolerant_option_vec_i32,
-    tolerant_option_vec_string, tolerant_usize, tolerant_vec_string,
+    tolerant_bool, tolerant_i64, tolerant_option_string, tolerant_option_usize,
+    tolerant_option_vec_i32, tolerant_option_vec_string, tolerant_usize, tolerant_vec_string,
 };
 use crate::tools::tool_json;
 use serde_json::Value;
@@ -1421,8 +1421,9 @@ pub async fn history_market_temperature(
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct WatchlistParam {
     /// Only securities in this group: its id or name (case-insensitive), from `groups`.
+    #[serde(default, deserialize_with = "tolerant_option_string")]
     pub group: Option<String>,
-    /// Only securities of this market: US, HK, CN (.SH / .SZ) or SG.
+    /// Only securities of this market: US, HK, CN (.SH / .SZ; SH, SZ and A also mean CN) or SG.
     pub market: Option<String>,
     /// "full" (default) or "symbol" (only symbol, name and group_ids per security).
     pub fields: Option<String>,
@@ -1533,6 +1534,7 @@ fn shape_watchlist(groups: Vec<Value>, p: &WatchlistParam) -> Result<Value, McpE
         None | Some("") => None,
         Some(m) => match m.to_ascii_uppercase().as_str() {
             "US" | "HK" | "CN" | "SG" => Some(m.to_ascii_uppercase()),
+            "SH" | "SZ" | "A" => Some("CN".to_owned()),
             _ => {
                 return Err(McpError::invalid_params(
                     format!("invalid market '{m}': expected US, HK, CN or SG"),
@@ -2885,5 +2887,74 @@ mod watchlist_tests {
         };
         let v = shape_watchlist(gs, &p).expect("custom All by id");
         assert_eq!(symbols(&v), ["AAPL.US"], "the custom All by its id");
+    }
+
+    #[test]
+    fn group_accepts_a_numeric_id() {
+        let p: WatchlistParam = serde_json::from_value(json!({"group": 3})).expect("number");
+        assert_eq!(p.group.as_deref(), Some("3"), "number as id");
+        let p: WatchlistParam = serde_json::from_value(json!({"group": -6})).expect("negative");
+        assert_eq!(
+            p.group.as_deref(),
+            Some("-6"),
+            "system groups have negative ids"
+        );
+        let v = shape_watchlist(groups(), &p).expect("holdings by id");
+        assert_eq!(v["total"], 0, "holdings is empty");
+    }
+
+    #[test]
+    fn sh_sz_and_a_mean_cn() {
+        for m in ["SH", "sz", "A"] {
+            let p = WatchlistParam {
+                market: Some(m.into()),
+                ..Default::default()
+            };
+            let v = shape_watchlist(groups(), &p).expect("alias");
+            assert_eq!(symbols(&v), ["600519.SH"], "{m} is CN");
+        }
+    }
+
+    /// The declared output schema lists every key the result carries, and the
+    /// result carries every key the schema requires, in both field modes.
+    #[test]
+    fn result_matches_the_output_schema() {
+        let schema = serde_json::to_value(rmcp::schemars::schema_for!(
+            crate::tools::output::quote::WatchlistResponse
+        ))
+        .expect("schema");
+        let def = |name: &str| -> Value {
+            if name == "WatchlistResponse" {
+                schema.clone()
+            } else {
+                schema["$defs"][name].clone()
+            }
+        };
+        fn check(obj: &Value, def: &Value, what: &str) {
+            let props = def["properties"].as_object().expect("properties");
+            for key in obj.as_object().expect("object").keys() {
+                assert!(props.contains_key(key), "{what}: {key} not in schema");
+            }
+            for key in def["required"].as_array().into_iter().flatten() {
+                let key = key.as_str().expect("key");
+                assert!(obj.get(key).is_some(), "{what}: required {key} missing");
+            }
+        }
+        for fields in [None, Some("symbol")] {
+            let p = WatchlistParam {
+                fields: fields.map(Into::into),
+                limit: Some(2),
+                ..Default::default()
+            };
+            let v = shape_watchlist(groups(), &p).expect("shaped");
+            check(&v, &def("WatchlistResponse"), "result");
+            for g in v["groups"].as_array().expect("groups") {
+                check(g, &def("WatchlistGroupEntry"), "group");
+            }
+            for s in v["securities"].as_array().expect("securities") {
+                check(s, &def("WatchlistSecurityEntry"), "security");
+            }
+            assert!(v.get("next_offset").is_some(), "paged: next_offset present");
+        }
     }
 }
