@@ -993,7 +993,7 @@
     },
     "static_info": {
       "title": "証券基本情報",
-      "description": "証券の基本情報を取得します。トップレベル配列を返し、銘柄ごとに 1 件：symbol、name_cn、name_en、name_hk、exchange（例：NASD）、currency、lot_size、total_shares、circulating_shares、hk_shares、eps、eps_ttm、bps、dividend_yield、stock_derivatives、board。米国株口座のみ：`.BKKT` 暗号資産コード（例：BTCUSD.BKKT）は米国株専用の暗号資産概要 API にルーティングされます。`.HAS`/`.OSL` 暗号資産コードは影響を受けません",
+      "description": "証券の基本情報を取得します。トップレベル配列を返し、銘柄ごとに 1 件：symbol、name_cn、name_en、name_hk、exchange（例：NASD）、currency、lot_size、total_shares、circulating_shares、hk_shares、eps、eps_ttm、bps、dividend_yield（利回りではなく currency 建ての 1 株当たり配当）、stock_derivatives、board。米国株口座のみ：`.BKKT` 暗号資産コード（例：BTCUSD.BKKT）は米国株専用の暗号資産概要 API にルーティングされます。`.HAS`/`.OSL` 暗号資産コードは影響を受けません",
       "properties": {
         "symbols": "銘柄コード。例：`[\"700.HK\", \"AAPL.US\"]`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
       }

@@ -678,8 +678,9 @@ pub struct ScreenerResultIndicator {
     /// Indicator key (without the `filter_` prefix).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
-    /// Indicator value (decimal string, at most 6 decimal places), in the
-    /// unit given by `legend`.
+    /// Indicator value (decimal string, at most 6 decimal places). Not
+    /// scaled to `legend`'s unit, which is a display label: `marketcap` is the
+    /// full amount in the trading currency (e.g. "2675260000" with unit "亿").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
 }

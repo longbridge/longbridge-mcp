@@ -993,7 +993,7 @@
     },
     "static_info": {
       "title": "證券基礎信息",
-      "description": "獲取證券基礎信息，返回頂層數組，每個標的一項：symbol、name_cn、name_en、name_hk、exchange（如 NASD）、currency、lot_size（每手股數）、total_shares、circulating_shares、hk_shares、eps、eps_ttm、bps、dividend_yield、stock_derivatives、board。僅限美股賬戶：`.BKKT` 加密貨幣代碼（如 BTCUSD.BKKT）會路由到獨立的美股加密貨幣概覽接口；`.HAS`/`.OSL` 加密貨幣代碼不受影響",
+      "description": "獲取證券基礎信息，返回頂層數組，每個標的一項：symbol、name_cn、name_en、name_hk、exchange（如 NASD）、currency、lot_size（每手股數）、total_shares、circulating_shares、hk_shares、eps、eps_ttm、bps、dividend_yield（實為以 currency 計的每股股息，不是股息率）、stock_derivatives、board。僅限美股賬戶：`.BKKT` 加密貨幣代碼（如 BTCUSD.BKKT）會路由到獨立的美股加密貨幣概覽接口；`.HAS`/`.OSL` 加密貨幣代碼不受影響",
       "properties": {
         "symbols": "證券代碼，例如 `[\"700.HK\", \"AAPL.US\"]`。請用規範代碼，補零的代碼（如 \"00700.HK\"）會返回空記錄而非報錯"
       }

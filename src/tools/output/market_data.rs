@@ -815,7 +815,9 @@ pub struct StaticInfoRow {
     /// Book value per share (decimal string, at most 6 decimals).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bps: Option<String>,
-    /// Dividend yield (decimal string, at most 6 decimals).
+    /// Despite the name, the dividend per share in `currency` (decimal
+    /// string, at most 6 decimals), not a yield: e.g. 5.315994 for 700.HK.
+    /// For the yield use `calc_indexes` `DividendRatioTtm`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dividend_yield: Option<String>,
     /// Derivatives listed on the security, e.g. "OPTION" or "WARRANT"

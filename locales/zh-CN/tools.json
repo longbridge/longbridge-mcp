@@ -993,7 +993,7 @@
     },
     "static_info": {
       "title": "证券基础信息",
-      "description": "获取证券基础信息，返回顶层数组，每个标的一条：symbol、name_cn、name_en、name_hk、exchange（如 NASD）、currency、lot_size、total_shares、circulating_shares、hk_shares、eps、eps_ttm、bps、dividend_yield、stock_derivatives、board。仅限美股账户：`.BKKT` 加密货币代码（如 BTCUSD.BKKT）会路由到独立的美股加密货币概览接口；`.HAS`/`.OSL` 加密货币代码不受影响",
+      "description": "获取证券基础信息，返回顶层数组，每个标的一条：symbol、name_cn、name_en、name_hk、exchange（如 NASD）、currency、lot_size、total_shares、circulating_shares、hk_shares、eps、eps_ttm、bps、dividend_yield（实为以 currency 计的每股股息，不是股息率）、stock_derivatives、board。仅限美股账户：`.BKKT` 加密货币代码（如 BTCUSD.BKKT）会路由到独立的美股加密货币概览接口；`.HAS`/`.OSL` 加密货币代码不受影响",
       "properties": {
         "symbols": "证券代码，例如 `[\"700.HK\", \"AAPL.US\"]`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
       }
