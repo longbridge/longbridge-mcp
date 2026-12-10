@@ -457,14 +457,14 @@
     },
     "capital_distribution": {
       "title": "資金分布",
-      "description": "資金分布（大口・中口・小口注文の流入・流出）を取得し、{timestamp, capital_in{large, medium, small}, capital_out{large, medium, small}, data_available} を返します。data_available が false の場合、その銘柄（指数など）には資金フローデータがないことを示し、その他のフィールドは返されますがすべて意味のないゼロ値です",
+      "description": "資金分布（大口・中口・小口注文の流入・流出）を取得し、{timestamp, capital_in{large, medium, small}, capital_out{large, medium, small}, data_available} を返します（直近の取引日のみ、履歴なし）。data_available が false の場合、その銘柄（指数など）には資金フローデータがないことを示し、その他のフィールドは返されますがすべて意味のないゼロ値です",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
       }
     },
     "capital_flow": {
       "title": "資金フロー",
-      "description": "銘柄の当日の資金流入の時系列を取得し、トップレベル配列 {timestamp, inflow} を返します",
+      "description": "銘柄の直近の取引日の分単位の資金純流入を取得します。それより前の日の履歴はありません（過去の日は candlesticks の出来高と売買代金を使います）。トップレベル配列 {timestamp, inflow} を返します。時刻は取引所の現地時間（HK/CN/SG +08:00、US America/New_York）です",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
       }
@@ -809,7 +809,7 @@
     },
     "market_status": {
       "title": "市場ステータス",
-      "description": "全市場の現在の取引ステータスを取得します。market_time[]{market, trade_status（Trading/Closed/Mid-Day Break/Pre-Market/Post-Market/Overnight など）, timestamp} を返します"
+      "description": "全市場の現在の取引ステータスを取得します。market_time[]{market, trade_status（Trading/Closed/Mid-Day Break/Pre-Market/Post-Market/Overnight など）, timestamp} を返します。これは現在の状態です。休日や今後の取引日は trading_days を使います"
     },
     "macrodata_indicators": {
       "title": "マクロ指標一覧",
@@ -1056,7 +1056,7 @@
     },
     "trading_days": {
       "title": "取引日一覧",
-      "description": "指定市場の期間内の取引日を取得します。market：HK/US/CN/SG。400 日以内の期間は 1 回の呼び出しで返されます。それより長い期間は分割してください。{trade_days: [date], half_trade_days: [date]} を返します",
+      "description": "市場の 2 つの日付の間の取引日と半日取引日を一覧します。ある日が取引日かの確認、市場の休日の確認、取引日数の計算に使えます。market：HK/US/CN/SG。400 日以内は 1 回で取得し、それより長い期間は分割します。{trade_days: [date], half_trade_days: [date]} を返します",
       "properties": {
         "market": "市場コード：HK、US、CN、SG",
         "start": "開始日（`yyyy-mm-dd`）",
@@ -1108,14 +1108,15 @@
     },
     "quant_run": {
       "title": "クオンツ指標スクリプトの実行",
-      "description": "サーバー側で過去のローソク足データに対してクオンツ指標スクリプトを実行し、計算された指標/描画値を JSON 形式で返します。期間：1m/5m/15m/30m/1h/day/week/month/year（デフォルト day）。input は JSON 配列で、順序はスクリプト内の input.*() 呼び出しと一致させる必要があります",
+      "description": "サーバー側で過去の K 線に指標スクリプトを実行し、計算された指標・プロット値を JSON で返します。スクリプトは既定で Navi（Longbridge の指標言語：`indicator(\"RSI\"); plot(ta.rsi(close, 14), \"RSI\");`）です。TradingView の PineScript を送る場合は language を pine にします。任意の input は JSON 配列で、スクリプト内の input.*() 呼び出しの順に対応します（例：\"[14,2.0]\"）。",
       "properties": {
         "symbol": "銘柄コード。`<CODE>.<MARKET>` 形式。例：`TSLA.US`、`700.HK`",
         "period": "ローソク足の期間：`1m`、`5m`、`15m`、`30m`、`1h`、`day`、`week`、`month`、`year`（デフォルト `day`）",
         "start": "ローソク足期間の開始日（YYYY-MM-DD）",
         "end": "ローソク足期間の終了日（YYYY-MM-DD）",
-        "script": "指標スクリプトのソースコード",
-        "input": "スクリプトの入力パラメータ（JSON 配列文字列）。順序はスクリプト内の `input.*()` 呼び出しと一致させる必要があります。例：`\"[14,2.0]\"`"
+        "script": "指標スクリプトのソース。言語は language で指定します。Navi の例：`indicator(\"RSI\"); let length = input.int(14, \"Length\", minval: 1); plot(ta.rsi(close, length), \"RSI\");`（文は `;` で終わり、変数は `let`、名前付き引数は `name: value`）",
+        "input": "スクリプトの入力パラメータ（JSON 配列文字列）。順序はスクリプト内の `input.*()` 呼び出しと一致させる必要があります。例：`\"[14,2.0]\"`",
+        "language": "スクリプト言語：navi（Longbridge の指標言語、navi-lang.org 参照）または pine（TradingView PineScript）"
       }
     },
     "news_search": {
@@ -1346,7 +1347,7 @@
     },
     "industry_rank": {
       "title": "業界ランキング",
-      "description": "市場（US/HK/CN/SG）と指標で業界をランク付けします。indicator はランキング指標（上昇率上位、本日の値動き、人気、時価総額、売上高、売上高成長率、純利益、純利益成長率）、sort_type は単一階層か多階層かを選びます。items[]{symbol（例：IN00258.US）, name, chg, lists[]} を返し、行の symbol をそのまま industry_peers に渡せます",
+      "description": "市場（US/HK/CN/SG）と指標で業界をランク付けします。indicator はランキング指標（上昇率上位、本日の値動き、人気、時価総額、売上高、売上高成長率、純利益、純利益成長率）、sort_type は単一階層か多階層かを選びます。items[]{symbol（例：IN00258.US）, name, chg, …} を返します。single_level では各項目が業種、multi_level では各項目がセクターで、その業種は lists[] にあります。業種の symbol をそのまま industry_peers に渡せます",
       "properties": {
         "market": "市場コード：US、HK、CN、SG",
         "indicator": "ランキング指標：leading=上昇率上位、trend=本日の値動き、popularity=人気、market_cap=時価総額、revenue=売上高、revenue_growth=売上高成長率、net_income=純利益、net_income_growth=純利益成長率",
@@ -1505,16 +1506,18 @@
     },
     "fund_list": {
       "title": "ファンド一覧",
-      "description": "ファンドを閲覧・絞り込みます。filter（fund_filters から取得したオブジェクト）、quick_ids、time_interval は任意です。各行には他の fund_* ツールで使用する counter_id が含まれます。トップレベル配列 {counter_id, name, code, isin, currency, asset_class_name, risk_level_name, earning_rate, time_interval, unit_value, holding, purchase_amount, …} を返します",
+      "description": "ファンドを閲覧・絞り込みます。asset_class、currency、risk_level で絞り込みます（値は fund_filters の key または value。例：asset_class [\"Equity\"]）。time_interval は埋める騰落率の期間を指定します。各行には他の fund_* ツールで使用する counter_id が含まれます。トップレベル配列 {counter_id, name, code, isin, currency, asset_class_name, risk_level_name, earning_rate, time_interval, unit_value, holding, purchase_amount, …} を返します",
       "properties": {
-        "filter": "サーバー側で定義された絞り込みオブジェクト（fund_filters を参照）。省略すると絞り込みなし",
-        "quick_ids": "クイック絞り込み id（fund_filters から取得）",
+        "asset_class": "これらの資産クラスのファンドのみ残します：fund_filters の asset_class の key または value（例：4 または Equity）",
+        "currency": "これらの通貨のファンドのみ残します。例：[\"USD\"]",
+        "risk_level": "これらのリスクレベルのファンドのみ残します：fund_filters の risk_level の key または value（例：1 または Low Risk）",
+        "quick_ids": "プリセットのファンド一覧 id。数値または数値文字列",
         "time_interval": "各行に含める騰落率の期間（例：[\"1m\",\"1y\"]）"
       }
     },
     "fund_filters": {
       "title": "ファンド絞り込み条件",
-      "description": "fund_list がサポートする絞り込み条件（filter オブジェクトの構造とクイック絞り込み id）を取得します。パラメータなし。{asset_class, company, currency, industry_category_name, risk_level} を返し、各項目は {key, value} のような選択肢のリストです"
+      "description": "ファンドの絞り込み条件を取得します。パラメータなし。{asset_class, company, currency, industry_category_name, risk_level} を返し、各項目は選択肢 {key, value} のリストです。asset_class、currency、risk_level の key または value を fund_list に渡します。company と industry_category_name は表示用で、fund_list ではこれらで絞り込めません"
     },
     "fund_detail": {
       "title": "ファンド詳細",

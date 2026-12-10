@@ -13,11 +13,13 @@
 //! responses get a struct here. Write tools that return an unspecified
 //! "upstream API response" are deliberately omitted.
 
+use std::collections::BTreeMap;
+
 use rmcp::schemars::JsonSchema;
 use rmcp::serde::Serialize;
 
-/// One IPO in `ipo_subscriptions`. Subset of upstream fields; prices and
-/// amounts are strings.
+/// One IPO in `ipo_subscriptions`. Prices and amounts are strings; empty
+/// strings are dropped.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct IpoSubscriptionItem {
     /// Security symbol, e.g. "6157.HK".
@@ -32,36 +34,83 @@ pub struct IpoSubscriptionItem {
     /// Business description.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Security type, as upstream labels it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub security_type: Option<String>,
     /// Issue price, or a range such as "3.920 ~ 5.070".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issue_price: Option<String>,
-    /// Cash needed for one lot.
+    /// Cash needed for the minimum subscription, decimal string in
+    /// `currency`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entrance_fee: Option<String>,
-    /// Cash needed for one lot when financed.
+    /// Cash needed for the minimum subscription when financed, decimal
+    /// string in `currency`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub financing_entrance_fee: Option<String>,
     /// Subscription currency, e.g. "HKD".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub currency: Option<String>,
-    /// Last subscription day, e.g. "2026.10.20".
+    /// Minimum number of shares per subscription.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_sub_num: Option<i64>,
+    /// Shares offered, as upstream formats it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub share_planned: Option<String>,
+    /// Planned proceeds, as upstream formats it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proceeds_planned: Option<String>,
+    /// Last subscription day, as upstream formats it (e.g. "2026.10.20").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sub_end_date: Option<String>,
-    /// Subscription cut-off (RFC3339).
+    /// Subscription cut-off, RFC3339 UTC (converted from unix seconds).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sub_deadline: Option<String>,
     /// Days left to subscribe.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remaining_day: Option<i64>,
-    /// Shares offered.
+    /// Seconds left to subscribe, as an integer string.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub share_planned: Option<String>,
-    /// Whether the account can subscribe now (1 = yes).
+    pub remaining_second: Option<String>,
+    /// Cut-off notice text.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub can_subscribe: Option<i64>,
+    pub cut_off_notice: Option<String>,
+    /// Whether the subscription window has opened.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub begin: Option<bool>,
     /// Subscription state code.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<i64>,
+    /// Subscription stage code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state_stage: Option<i64>,
+    /// Final state code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub final_state: Option<i64>,
+    /// Subscription methods offered, as upstream labels them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_method: Option<String>,
+    /// Number of subscribers so far, as upstream formats it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_apply: Option<String>,
+    /// Oversubscription multiple, as upstream formats it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_multiple: Option<String>,
+    /// Margin-financed subscription amount, as upstream formats it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub margin_sub: Option<String>,
+    /// Margin oversubscription multiple, as upstream formats it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub margin_multiple: Option<String>,
+    /// Forecast allotment rate, as upstream formats it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rate_forcast: Option<String>,
+    /// The account's subscription order id, when it has subscribed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order_id: Option<String>,
+    /// Upstream sort key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<String>,
     /// Promotional tags, e.g. financing terms.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
@@ -76,7 +125,8 @@ pub struct IpoSubscriptionFeed {
 }
 
 /// Returned by `ipo_subscriptions`: the HK and US feeds under `{hk, us}`.
-/// A side is null when that market has nothing open.
+/// A side is null when that market's list could not be fetched (named in
+/// `unavailable`) or upstream sent nothing.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct IpoSubscriptionsResponse {
     /// Hong Kong subscription / pre-filing feed.
@@ -85,6 +135,10 @@ pub struct IpoSubscriptionsResponse {
     /// US subscription / pre-filing feed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub us: Option<IpoSubscriptionFeed>,
+    /// Present only when one market failed: market key (`hk` / `us`) to
+    /// the reason its list is missing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<BTreeMap<String, String>>,
 }
 
 /// One IPO in `ipo_calendar`. Milestone dates are RFC3339.
@@ -148,7 +202,7 @@ pub struct IpoCalendarResponse {
     pub list: Option<Vec<IpoCalendarItem>>,
 }
 
-/// One recently listed IPO. Prices are strings; changes are percentages.
+/// One recently listed IPO in `ipo_listed`. Prices are decimal strings.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct IpoListedItem {
     /// Security symbol, e.g. "2636.HK".
@@ -163,7 +217,7 @@ pub struct IpoListedItem {
     /// Business description.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// Listing date (yyyymmdd).
+    /// Listing date, as upstream formats it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ipo_date: Option<String>,
     /// Issue price.
@@ -175,18 +229,30 @@ pub struct IpoListedItem {
     /// Latest price.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_done: Option<String>,
-    /// Change since listing versus the issue price (%).
+    /// Change since listing versus the issue price, decimal string as
+    /// upstream sends it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ipo_change: Option<String>,
-    /// Grey-market change versus the issue price (%), HK only.
+    /// Grey-market change versus the issue price, decimal string as
+    /// upstream sends it. HK only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preipo_change: Option<String>,
-    /// Turnover.
+    /// Turnover, decimal string.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub amount: Option<String>,
     /// Whether today is the listing day.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub listed_day: Option<bool>,
+    /// US only: the account's subscription order id for this IPO (may be
+    /// empty).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order_id: Option<String>,
+    /// US only: the account's subscription state code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_state: Option<i64>,
+    /// US only: shares the account was allotted, as a string.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub win_qty: Option<String>,
 }
 
 /// One market side of `ipo_listed`.
@@ -201,29 +267,130 @@ pub struct IpoListedMarketFeed {
 }
 
 /// Returned by `ipo_listed`: the HK and US feeds under `{hk, us}`.
+/// A side is null when that market's list could not be fetched (named in
+/// `unavailable`) or upstream sent nothing.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct IpoListedResponse {
     /// Hong Kong recently-listed feed.
-    pub hk: IpoListedMarketFeed,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hk: Option<IpoListedMarketFeed>,
     /// US recently-listed feed.
-    pub us: IpoListedMarketFeed,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub us: Option<IpoListedMarketFeed>,
+    /// Present only when one market failed: market key (`hk` / `us`) to
+    /// the reason its list is missing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<BTreeMap<String, String>>,
 }
 
-/// Returned by `ipo_detail`. The tool combines three upstream payloads
-/// (`profile`, `timeline`, `eligibility`) under one wrapper object. Each part
-/// is a passthrough; only the documented portions are typed here.
+/// Returned by `ipo_detail`: the IPO profile and its timeline. Empty
+/// strings, nulls and empty arrays are dropped.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct IpoDetailResponse {
-    /// Business overview / profile payload (passthrough, shape upstream-defined).
+    /// The requested symbol.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub profile: Option<serde_json::Value>,
-    /// Timeline events. The upstream payload may wrap this differently; the
-    /// documented portion is a list of `{event, date}` entries.
+    pub symbol: Option<String>,
+    /// Market of the IPO, upper case (`HK` / `US`).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub timeline: Option<serde_json::Value>,
-    /// Subscription eligibility payload (passthrough, shape upstream-defined).
+    pub market: Option<String>,
+    /// The profile of the IPO in its own market.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub eligibility: Option<serde_json::Value>,
+    pub profile: Option<IpoDetailProfile>,
+    /// Subscription-to-listing timeline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<IpoDetailTimeline>,
+}
+
+/// `profile` of `ipo_detail`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct IpoDetailProfile {
+    /// Company name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Business overview.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Industry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub industry: Option<String>,
+    /// Final issue price, decimal string in `issue_currency`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issue_price: Option<String>,
+    /// Offer price, or price range, as upstream formats it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offer_price: Option<String>,
+    /// Low end of the offer price range, decimal string.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offer_price_min: Option<String>,
+    /// High end of the offer price range, decimal string.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offer_price_max: Option<String>,
+    /// Currency of the issue prices.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub issue_currency: Option<String>,
+    /// Board lot size in shares.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trade_unit: Option<i64>,
+    /// Minimum number of shares per subscription.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_sub_num: Option<i64>,
+    /// Listing date, RFC3339 with offset in the exchange's local time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ipo_date: Option<String>,
+    /// HK grey-market session start, RFC3339 with offset in the exchange's
+    /// local time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mart_begin: Option<String>,
+    /// HK grey-market session end, RFC3339 with offset in the exchange's
+    /// local time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mart_end: Option<String>,
+    /// Sponsors.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sponsor: Option<Vec<String>>,
+    /// Underwriters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub underwriter: Option<Vec<String>>,
+    /// Prospectus URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prospectus: Option<String>,
+    /// Intended use of proceeds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rec_purposes: Option<String>,
+    /// Link to the recommendation / research page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recommend_url: Option<String>,
+}
+
+/// `timeline` of `ipo_detail`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct IpoDetailTimeline {
+    /// Milestones in order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steps: Option<Vec<IpoDetailStep>>,
+    /// Last day to pay for a subscription, as upstream formats it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pay_end_date: Option<String>,
+    /// Display tags.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+}
+
+/// One milestone in `ipo_detail`'s `timeline.steps`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct IpoDetailStep {
+    /// Milestone name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event: Option<String>,
+    /// Milestone time, display string as upstream formats it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<String>,
+    /// Whether the milestone has been reached.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reached: Option<bool>,
+    /// Extra explanation of the milestone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub desc: Option<String>,
 }
 
 /// A single IPO order entry. Subset of upstream fields; amount fields are
@@ -398,8 +565,9 @@ pub struct IpoProfitLossResponse {
     pub items: IpoProfitLossItems,
 }
 
-/// A single screener strategy entry. Subset of upstream fields; the change
-/// figure is stringified by the transform pipeline.
+/// A single screener strategy entry. Passthrough of the upstream strategy
+/// with the `filter_` prefix stripped from condition keys and empty strings
+/// dropped; every field is optional.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ScreenerStrategyItem {
     /// Strategy ID. Pass to `screener_search` `strategy_id` to run, or to
@@ -415,12 +583,18 @@ pub struct ScreenerStrategyItem {
     /// Market the strategy targets, e.g. "US" / "HK" / "CN" / "SG".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub market: Option<String>,
-    /// Trailing three-month change (stringified decimal / percentage).
+    /// Trailing three-month change of the strategy's picks (decimal string).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub three_months_chg: Option<String>,
-    /// Risk classification label.
+    /// Risk level code (server-defined).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub risk: Option<String>,
+    pub risk: Option<i64>,
+    /// Last update time (RFC3339 when the upstream sends unix seconds).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    /// The strategy's filter conditions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filter: Option<ScreenerStrategyFilterGroup>,
 }
 
 /// Returned by `screener_recommend_strategies` and `screener_user_strategies`.
@@ -440,10 +614,10 @@ pub struct ScreenerStrategyFilter {
     /// Indicator key (without the `filter_` prefix).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
-    /// Lower bound for the condition (string, may be empty).
+    /// Lower bound (decimal string); absent when unbounded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min: Option<String>,
-    /// Upper bound for the condition (string, may be empty).
+    /// Upper bound (decimal string); absent when unbounded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max: Option<String>,
     /// Technical-indicator value selection for technical keys. Passthrough
@@ -458,12 +632,36 @@ pub struct ScreenerStrategyFilterGroup {
     /// Filter conditions making up the strategy.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub filters: Option<Vec<ScreenerStrategyFilter>>,
+    /// Tag codes attached to the strategy (server-defined).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<i64>>,
 }
 
-/// Returned by `screener_strategy`. Documented portion is `market` plus the
-/// `filter.filters[]` condition list.
+/// Returned by `screener_strategy`: one strategy, the same shape as a
+/// `strategys[]` entry plus `admin`. Every field is optional.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ScreenerStrategyResponse {
+    /// Strategy ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Strategy display name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Strategy description.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Trailing three-month change of the strategy's picks (decimal string).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub three_months_chg: Option<String>,
+    /// Risk level code (server-defined).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub risk: Option<i64>,
+    /// Last update time (RFC3339 when the upstream sends unix seconds).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    /// Whether the strategy is a platform (admin) strategy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub admin: Option<bool>,
     /// Market the strategy targets, e.g. "US" / "HK" / "CN" / "SG".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub market: Option<String>,
@@ -480,7 +678,8 @@ pub struct ScreenerResultIndicator {
     /// Indicator key (without the `filter_` prefix).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
-    /// Indicator value (stringified by the transform pipeline).
+    /// Indicator value (decimal string, at most 6 decimal places), in the
+    /// unit given by `legend`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
 }
@@ -512,12 +711,32 @@ pub struct ScreenerSearchResponse {
     /// Per-indicator display metadata, keyed by indicator key: `{ key: { name,
     /// unit } }`. The `name`/`unit` labels are identical for a given key across
     /// every result row, so they are listed once here instead of being repeated
-    /// on each row's `indicators[]`.
+    /// on each row's `indicators[]`. Absent when no row has a label.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub legend: Option<serde_json::Value>,
+    pub legend: Option<BTreeMap<String, ScreenerLegendEntry>>,
     /// Result rows for the current page.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub items: Option<Vec<ScreenerResultItem>>,
+}
+
+/// Display label of one indicator in `screener_search`'s `legend`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScreenerLegendEntry {
+    /// Indicator display name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Value unit, e.g. "亿" or "%"; absent when unitless.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+}
+
+/// One accepted value of a technical indicator's sub-key.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ScreenerTechOption {
+    /// Value to send in `screener_search` `tech_values`.
+    pub value: String,
+    /// Display label.
+    pub label: String,
 }
 
 /// A single screener indicator's metadata. The `filter_` prefix is stripped
@@ -534,6 +753,9 @@ pub struct ScreenerIndicator {
     /// Indicator display name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Indicator description.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     /// Value unit; empty when unitless.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unit: Option<String>,
@@ -544,9 +766,10 @@ pub struct ScreenerIndicator {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<i64>,
     /// For technical indicators: synthesized schema of accepted option values,
-    /// keyed by technical sub-key, each mapping to a list of `{value, label}`.
+    /// keyed by technical sub-key (e.g. `period`, `category`), each mapping to
+    /// a list of `{value, label}`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tech_values: Option<serde_json::Value>,
+    pub tech_values: Option<BTreeMap<String, Vec<ScreenerTechOption>>>,
 }
 
 /// A named group of screener indicators.
@@ -571,7 +794,9 @@ pub struct ScreenerIndicatorsResponse {
     pub groups: Option<Vec<ScreenerIndicatorGroup>>,
 }
 
-/// A single sharelist summary entry. Subset of upstream fields.
+/// A community sharelist (shared stock list): a summary row in `sharelist_list` /
+/// `sharelist_popular`, or the list itself in `sharelist_detail`. Passthrough
+/// of the upstream object; every field is optional.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct SharelistSummary {
     /// Sharelist ID; pass to sharelist_detail.
@@ -583,6 +808,12 @@ pub struct SharelistSummary {
     /// List description.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// Short digest of the list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub digest: Option<String>,
+    /// Cover image URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cover: Option<String>,
     /// Number of securities in the list.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stocks_count: Option<i64>,
@@ -592,10 +823,10 @@ pub struct SharelistSummary {
     /// Whether the current user subscribes to the list.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subscribed: Option<bool>,
-    /// Today's change of the list (fraction).
+    /// Today's change of the list (decimal string).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chg: Option<String>,
-    /// Year-to-date change of the list (fraction).
+    /// Year-to-date change of the list (decimal string).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub this_year_chg: Option<String>,
     /// Creation time (RFC3339).
@@ -604,12 +835,100 @@ pub struct SharelistSummary {
     /// Last edit time (RFC3339).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub edited_at: Option<String>,
-    /// Creator profile; passthrough, shape upstream-defined.
+    /// List type code (server-defined).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub creator: Option<serde_json::Value>,
-    /// Constituents preview; passthrough, shape upstream-defined.
+    pub sharelist_type: Option<i64>,
+    /// Status code (server-defined).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stocks: Option<serde_json::Value>,
+    pub status: Option<i64>,
+    /// Industry code, for an industry list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub industry_code: Option<String>,
+    /// Linked group ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
+    /// Linked watchlist (stock group) ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stock_group_id: Option<String>,
+    /// ID of the last change-log entry the user has read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_read_log_id: Option<String>,
+    /// Creator profile.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub creator: Option<SharelistCreator>,
+    /// Constituents (no prices; pass the symbols to quote).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stocks: Option<Vec<SharelistStock>>,
+}
+
+/// Creator of a sharelist.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SharelistCreator {
+    /// Creator ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Member ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member_id: Option<String>,
+    /// Profile ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_id: Option<String>,
+    /// Display name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Profile description.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Avatar URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    /// Invite code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invite_code: Option<String>,
+    /// Whether the creator is certified.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub certification: Option<bool>,
+    /// Certification details (upstream-defined).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cert_scopes: Option<serde_json::Value>,
+    /// The current user's relation to the creator (upstream-defined).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scopes: Option<serde_json::Value>,
+}
+
+/// One constituent of a sharelist.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SharelistStock {
+    /// Security symbol, e.g. "AAPL.US".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<String>,
+    /// Ticker code without the market.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// Market, e.g. "US" / "HK".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub market: Option<String>,
+    /// Security name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Security name per locale (`en`, `zh_c_n`, `zh_h_k`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name_locales: Option<serde_json::Value>,
+    /// Other names of the security.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alias: Option<Vec<String>>,
+    /// Short business introduction.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub intro: Option<String>,
+    /// Listing date, as sent upstream.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ipo_date: Option<String>,
+    /// Change since it was added to the list (decimal string).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change: Option<String>,
+    /// Category of the latest unread change-log entry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unread_change_log_category: Option<String>,
 }
 
 /// Returned by `sharelist_list` and `sharelist_popular`.
@@ -622,18 +941,32 @@ pub struct SharelistListResponse {
     /// Lists the user subscribes to (`sharelist_list` only).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subscribed_sharelists: Option<Vec<SharelistSummary>>,
+    /// Paging cursor returned by the upstream (`sharelist_list` only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tail_mark: Option<String>,
+}
+
+/// The current user's relation to a sharelist.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SharelistScopes {
+    /// Whether the user created the list.
+    #[serde(rename = "self", skip_serializing_if = "Option::is_none")]
+    pub is_self: Option<bool>,
+    /// Whether the user subscribes to the list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subscription: Option<bool>,
 }
 
 /// Returned by `sharelist_detail`: the list itself, the user's relation to
 /// it, and per-constituent topics. Constituents carry no prices.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct SharelistDetailResponse {
-    /// The list: id, name, description, stocks_count, subscribers_count, chg, this_year_chg, creator and its stocks[]{symbol, name, market, code, intro, …} (no prices; pass the symbols to quote).
+    /// The list with its constituents.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub sharelist: Option<serde_json::Value>,
-    /// The user's relation to the list: {self, subscription, official, industry}.
+    pub sharelist: Option<SharelistSummary>,
+    /// The user's relation to the list.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub scopes: Option<serde_json::Value>,
+    pub scopes: Option<SharelistScopes>,
     /// Discussion topics per constituent; passthrough.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stock_topics: Option<serde_json::Value>,

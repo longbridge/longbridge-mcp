@@ -8,7 +8,7 @@
 //! oversized results are trimmed here instead, keeping valid JSON and telling
 //! the model what was cut and how to ask for less.
 
-use rmcp::model::{CallToolResult, ContentBlock};
+use rmcp::model::{CallToolResult, ContentBlock, MetaObject};
 use serde_json::Value;
 
 /// Largest result text, in UTF-8 bytes, returned as-is. Sized for the
@@ -180,13 +180,11 @@ pub fn limit_with(mut result: CallToolResult, hint: RestHint) -> (CallToolResult
         summary.join("; "),
         text.len()
     );
+    let marker = marker(&cuts, text.len(), hint);
     // Object results also carry the marker inside the JSON, so it survives a
     // client that drops the note block or a model that only reads the data.
     if let Value::Object(map) = &mut value {
-        map.insert(
-            "_truncated".to_string(),
-            serde_json::json!({ "cuts": summary, "full_bytes": text.len() }),
-        );
+        map.insert(TRUNCATED.to_string(), marker.clone());
     }
     // The note goes first: some clients surface only the first block.
     result.content = vec![
@@ -194,7 +192,72 @@ pub fn limit_with(mut result: CallToolResult, hint: RestHint) -> (CallToolResult
         ContentBlock::text(value.to_string()),
     ];
     result.structured_content = None;
+    // An array result has nowhere to carry the marker in its JSON; the result
+    // `_meta` carries it for every result, and `structuredContent` copies it.
+    result
+        .meta
+        .get_or_insert_with(MetaObject::default)
+        .insert(TRUNCATED.to_string(), marker);
     (result, true)
+}
+
+/// Key of the truncation marker: inside a trimmed object result and in the
+/// trimmed result's `_meta`.
+pub const TRUNCATED: &str = "_truncated";
+
+/// The machine-readable account of a trim: per cut array its jq `path`, how
+/// many items were `kept` of the `total`, whether the kept items are the
+/// `first` or the `latest`, and, for a read-only tool's own response, the
+/// `_jq` slice that returns the rest.
+fn marker(cuts: &[Cut], full_bytes: usize, hint: RestHint) -> Value {
+    let arrays: Vec<Value> = cuts
+        .iter()
+        .map(|cut| {
+            let path = jq_path(&cut.pointer);
+            let rest = if cut.kept_latest {
+                format!("{path}[:{}]", cut.total - cut.kept)
+            } else {
+                format!("{path}[{}:]", cut.kept)
+            };
+            let mut entry = serde_json::json!({
+                "path": path,
+                "kept": cut.kept,
+                "total": cut.total,
+                "kept_items": if cut.kept_latest { "latest" } else { "first" },
+            });
+            if hint == RestHint::Response {
+                entry["rest_jq"] = Value::String(rest);
+            }
+            entry
+        })
+        .collect();
+    serde_json::json!({ "arrays": arrays, "full_bytes": full_bytes })
+}
+
+/// The JSON schema of [`marker`], declared in every published output schema.
+pub fn marker_schema() -> Value {
+    serde_json::json!({
+        "type": "object",
+        "description": "Present only when the response was trimmed to fit the client's size limit: the listed arrays are partial.",
+        "properties": {
+            "arrays": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "path": { "type": "string", "description": "jq path of the cut array; `.` is the response itself." },
+                        "kept": { "type": "integer", "description": "Items returned." },
+                        "total": { "type": "integer", "description": "Items in the full response." },
+                        "kept_items": { "type": "string", "enum": ["first", "latest"], "description": "Whether the returned items are the first ones or the latest (time series)." },
+                        "rest_jq": { "type": "string", "description": "A `_jq` slice that returns the items left out." }
+                    },
+                    "required": ["path", "kept", "total", "kept_items"]
+                }
+            },
+            "full_bytes": { "type": "integer", "description": "Size of the full response in bytes." }
+        },
+        "required": ["arrays", "full_bytes"]
+    })
 }
 
 /// The jq path for a pointer-like path: `/list/0/infos` → `.list[0].infos`,
@@ -525,11 +588,22 @@ mod tests {
             text_of(&out, 0).contains("/list/0/infos kept the first"),
             "the notice must name the cut path"
         );
-        assert!(
-            body["_truncated"]["cuts"][0]
-                .as_str()
-                .unwrap()
-                .contains("/list/0/infos")
+        let marker = &body["_truncated"]["arrays"][0];
+        assert_eq!(
+            marker["path"], ".list[0].infos",
+            "the marker names the jq path"
+        );
+        assert_eq!(marker["total"], 3000, "the marker carries the real total");
+        assert_eq!(marker["kept_items"], "first", "a calendar keeps its head");
+        assert_eq!(
+            marker["rest_jq"],
+            format!(".list[0].infos[{}:]", marker["kept"]),
+            "the marker names the slice of the rest"
+        );
+        assert_eq!(
+            out.meta.as_ref().and_then(|meta| meta.get("_truncated")),
+            Some(&body["_truncated"]),
+            "the result _meta carries the same marker"
         );
     }
 

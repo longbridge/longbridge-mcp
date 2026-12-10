@@ -457,14 +457,14 @@
     },
     "capital_distribution": {
       "title": "资金分布",
-      "description": "获取资金分布（大/中/小单流入流出），返回 {timestamp, capital_in{large, medium, small}, capital_out{large, medium, small}, data_available}。data_available 为 false 时表示该标的（如指数）没有资金流数据，此时其余字段仍会返回但都是无意义的零值时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
+      "description": "获取资金分布（大/中/小单流入流出），返回 {timestamp, capital_in{large, medium, small}, capital_out{large, medium, small}, data_available}（仅最近一个交易日，无历史）。data_available 为 false 时表示该标的（如指数）没有资金流数据，此时其余字段仍会返回但都是无意义的零值时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
       "properties": {
         "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
       }
     },
     "capital_flow": {
       "title": "资金流向",
-      "description": "获取标的当日资金流入时间序列，返回顶层数组 {timestamp, inflow}时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
+      "description": "获取标的最近一个交易日的分钟级资金净流入；没有更早日期的历史（更早的日子请看 candlesticks 的成交量和成交额）。返回顶层数组 {timestamp, inflow}。时间为交易所当地时间（HK/CN/SG +08:00，US America/New_York）",
       "properties": {
         "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
       }
@@ -809,7 +809,7 @@
     },
     "market_status": {
       "title": "市场状态",
-      "description": "获取所有市场当前交易状态，返回 market_time[]{market, trade_status（Trading/Closed/Mid-Day Break/Pre-Market/Post-Market/Overnight 等）, timestamp}时间戳为所属市场的当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。"
+      "description": "获取所有市场当前交易状态，返回 market_time[]{market, trade_status（Trading/Closed/Mid-Day Break/Pre-Market/Post-Market/Overnight 等）, timestamp}时间戳为所属市场的当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。这是当前状态；假期和未来交易日请用 trading_days。"
     },
     "macrodata_indicators": {
       "title": "宏观指标列表",
@@ -1056,7 +1056,7 @@
     },
     "trading_days": {
       "title": "交易日列表",
-      "description": "获取指定市场在日期区间内的交易日。market：HK/US/CN/SG。400 天以内的区间一次调用即可返回；更长的区间请拆分。返回 {trade_days: [date], half_trade_days: [date]}",
+      "description": "列出某市场在两个日期之间的交易日和半日交易日：可用来判断某天是否交易、查市场假期或统计交易日数。market：HK/US/CN/SG。400 天以内一次取完，更长请拆分。返回 {trade_days: [date], half_trade_days: [date]}",
       "properties": {
         "market": "市场代码：HK、US、CN、SG",
         "start": "起始日期（`yyyy-mm-dd`）",
@@ -1108,14 +1108,15 @@
     },
     "quant_run": {
       "title": "量化指标脚本运行",
-      "description": "在服务端对历史 K 线数据运行量化指标脚本，以 JSON 形式返回计算的指标/绘图值。周期：1m/5m/15m/30m/1h/day/week/month/year（默认 day）；input 为 JSON 数组，顺序需与脚本中 input.*() 调用一致",
+      "description": "在服务端对历史 K 线运行指标脚本，以 JSON 返回计算出的指标/绘图值。脚本默认使用 Navi（长桥的指标语言：`indicator(\"RSI\"); plot(ta.rsi(close, 14), \"RSI\");`）；发送 TradingView PineScript 时把 language 设为 pine。可选 input 为 JSON 数组，顺序与脚本中 input.*() 调用一致，例如 \"[14,2.0]\"。",
       "properties": {
         "symbol": "证券代码，`<CODE>.<MARKET>` 格式，例如 `TSLA.US`、`700.HK`",
         "period": "K 线周期：`1m`、`5m`、`15m`、`30m`、`1h`、`day`、`week`、`month`、`year`（默认 `day`）",
         "start": "K 线区间起始日期（YYYY-MM-DD）",
         "end": "K 线区间结束日期（YYYY-MM-DD）",
-        "script": "指标脚本源代码",
-        "input": "脚本输入参数（JSON 数组字符串），顺序需与脚本中 `input.*()` 调用一致，例如 `\"[14,2.0]\"`"
+        "script": "指标脚本源码，语言由 language 决定。Navi 示例：`indicator(\"RSI\"); let length = input.int(14, \"Length\", minval: 1); plot(ta.rsi(close, length), \"RSI\");`（语句以 `;` 结尾，变量用 `let`，具名参数写作 `name: value`）",
+        "input": "脚本输入参数（JSON 数组字符串），顺序需与脚本中 `input.*()` 调用一致，例如 `\"[14,2.0]\"`",
+        "language": "脚本语言：navi（长桥指标语言，见 navi-lang.org）或 pine（TradingView PineScript）"
       }
     },
     "news_search": {
@@ -1346,7 +1347,7 @@
     },
     "industry_rank": {
       "title": "行业排行榜",
-      "description": "按市场（US/HK/CN/SG）和指标排列行业。indicator 为排列指标（领涨、今日走势、人气、市值、营收、营收增长率、净利润、净利润增长率）；sort_type 选择单级或多层行业。返回 items[]{symbol（如 IN00258.US）, name, chg, lists[]}，可将某行的 symbol 直接传入 industry_peers",
+      "description": "按市场（US/HK/CN/SG）和指标排列行业。indicator 为排列指标（领涨、今日走势、人气、市值、营收、营收增长率、净利润、净利润增长率）；sort_type 选择单级或多层行业。返回 items[]{symbol（如 IN00258.US）, name, chg, …}：single_level 时每项是一个行业；multi_level 时每项是一个板块，其下行业在 lists[] 中。可将行业的 symbol 直接传入 industry_peers",
       "properties": {
         "market": "市场代码：US、HK、CN、SG",
         "indicator": "排列指标：leading=领涨、trend=今日走势、popularity=人气、market_cap=市值、revenue=营收、revenue_growth=营收增长率、net_income=净利润、net_income_growth=净利润增长率",
@@ -1505,16 +1506,18 @@
     },
     "fund_list": {
       "title": "基金列表",
-      "description": "浏览 / 筛选基金。可选 filter（来自 fund_filters 的对象）、quick_ids、time_interval。每行包含供其他 fund_* 工具使用的 counter_id。返回顶层数组 {counter_id, name, code, isin, currency, asset_class_name, risk_level_name, earning_rate, time_interval, unit_value, holding, purchase_amount, …}",
+      "description": "浏览 / 筛选基金。用 asset_class、currency、risk_level 过滤（取值为 fund_filters 中的 key 或 value，如 asset_class [\"Equity\"]）；time_interval 指定要填充的收益率区间。每行包含供其他 fund_* 工具使用的 counter_id。返回顶层数组 {counter_id, name, code, isin, currency, asset_class_name, risk_level_name, earning_rate, time_interval, unit_value, holding, purchase_amount, …}",
       "properties": {
-        "filter": "服务端定义的筛选对象（见 fund_filters），省略则不过滤",
-        "quick_ids": "快捷筛选 id（来自 fund_filters）",
+        "asset_class": "只保留这些资产类别的基金：fund_filters 中 asset_class 的 key 或 value（如 4 或 Equity）",
+        "currency": "只保留这些币种的基金，如 [\"USD\"]",
+        "risk_level": "只保留这些风险等级的基金：fund_filters 中 risk_level 的 key 或 value（如 1 或 Low Risk）",
+        "quick_ids": "预设基金列表 id，数字或数字字符串",
         "time_interval": "每行包含的收益率时间区间（如 [\"1m\",\"1y\"]）"
       }
     },
     "fund_filters": {
       "title": "基金筛选项",
-      "description": "获取 fund_list 支持的筛选项（filter 对象结构与快捷筛选 id）。无参数。返回 {asset_class, company, currency, industry_category_name, risk_level}，每项为选项列表，如 {key, value}"
+      "description": "获取基金筛选项。无参数。返回 {asset_class, company, currency, industry_category_name, risk_level}，每项为选项列表 {key, value}；把 asset_class、currency 或 risk_level 的 key 或 value 传给 fund_list。company 和 industry_category_name 仅供展示，fund_list 不能按它们过滤"
     },
     "fund_detail": {
       "title": "基金详情",

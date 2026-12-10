@@ -22,10 +22,41 @@ pub struct RunScriptParam {
     pub start: String,
     /// End date (YYYY-MM-DD) for the K-line range
     pub end: String,
-    /// Indicator script source.
+    /// Indicator script source, in the language named by `language`. Navi
+    /// example: `indicator("RSI"); let length = input.int(14, "Length",
+    /// minval: 1); plot(ta.rsi(close, length), "RSI");` (statements end with
+    /// `;`, variables use `let`, named arguments use `name: value`).
     pub script: Option<String>,
     /// Script input values as a JSON array, e.g. "[14,2.0]". Must match the order of input.*() calls in the script.
     pub input: Option<String>,
+    /// Script language: `navi` (Longbridge's indicator language, see
+    /// navi-lang.org) or `pine` for TradingView PineScript.
+    #[serde(default = "default_language")]
+    #[schemars(extend("enum" = LANGUAGE_VALUES, "default" = "navi"))]
+    pub language: String,
+}
+
+/// The `language` values `run_script` accepts.
+pub const LANGUAGE_VALUES: &[&str] = &["navi", "pine"];
+
+fn default_language() -> String {
+    "navi".to_string()
+}
+
+/// The upstream `language` code of a script language. Unknown is rejected so a
+/// PineScript sent as Navi does not come back as a bare syntax error.
+fn language_code(language: &str) -> Result<i32, McpError> {
+    match language.trim().to_ascii_lowercase().as_str() {
+        "navi" => Ok(0),
+        "pine" | "pinescript" => Ok(1),
+        _ => Err(McpError::invalid_params(
+            format!(
+                "invalid language: {language:?}, expected one of: {}",
+                LANGUAGE_VALUES.join(", ")
+            ),
+            None,
+        )),
+    }
 }
 
 fn default_period() -> String {
@@ -63,6 +94,7 @@ pub async fn run_script(
     p: RunScriptParam,
 ) -> Result<CallToolResult, McpError> {
     let line_type = period_to_line_type(&p.period)?;
+    let language = language_code(&p.language)?;
 
     let start_dt = parse::parse_date(&p.start)?
         .with_time(Time::MIDNIGHT)
@@ -104,12 +136,13 @@ pub async fn run_script(
         "start_time": start_time,
         "end_time": end_time,
         "script": script,
-        "input_json": input_json,
+        "inputs_json": input_json,
         "line_type": line_type,
+        "language": language,
     });
 
     let client = mctx.create_http_client();
-    http_post_tool(&client, "/v1/quant/run_script", body).await
+    http_post_tool(&client, "/v2/quant/run_script", body).await
 }
 
 #[cfg(test)]
@@ -128,6 +161,19 @@ mod tests {
             period_to_line_type("1h").ok(),
             period_to_line_type("60m").ok(),
             "1h is still accepted as 60m"
+        );
+    }
+
+    #[test]
+    fn every_advertised_language_maps_to_its_code() {
+        let codes: Vec<i32> = LANGUAGE_VALUES
+            .iter()
+            .map(|language| language_code(language).expect("advertised language maps"))
+            .collect();
+        assert_eq!(codes, [0, 1], "navi is 0 and pine is 1 upstream");
+        assert!(
+            language_code("python").is_err(),
+            "an unknown language is rejected"
         );
     }
 }

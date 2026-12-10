@@ -502,11 +502,37 @@ pub async fn industry_rank(
     // 市值) was requested. Drop the empty-string fields; they are re-added
     // automatically when an indicator actually populates them.
     crate::serialize::strip_empty_strings(&mut data);
+    flatten_blank_industry_groups(&mut data);
     let out = serde_json::to_string(&data).map_err(crate::error::Error::Serialize)?;
-    let structured = serde_json::from_str::<serde_json::Value>(&out).ok();
-    let mut res = rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(out)]);
-    res.structured_content = structured;
-    Ok(res)
+    Ok(rmcp::model::CallToolResult::success(vec![
+        rmcp::model::ContentBlock::text(out),
+    ]))
+}
+
+/// Replace each blank group in `items` (no `symbol`, after empty strings are
+/// stripped) by the rows under its `lists`. A single-level ranking comes back
+/// as one such group holding every industry, so without this `items` has one
+/// row with no symbol to pass on. Real groups (multi-level sectors) stay.
+fn flatten_blank_industry_groups(data: &mut serde_json::Value) {
+    let Some(items) = data
+        .get_mut("items")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    let mut flat = Vec::with_capacity(items.len());
+    for mut item in items.drain(..) {
+        let blank = item.get("symbol").is_none_or(serde_json::Value::is_null);
+        match item.get_mut("lists").map(serde_json::Value::take) {
+            Some(serde_json::Value::Array(rows)) if blank => flat.extend(rows),
+            Some(rows) => {
+                item["lists"] = rows;
+                flat.push(item);
+            }
+            None => flat.push(item),
+        }
+    }
+    *items = flat;
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -909,9 +935,9 @@ fn trim_rank_list_rows(value: &mut serde_json::Value) {
 mod tests {
     use super::{
         AH_PREMIUM_PERIOD_VALUES, INDUSTRY_RANK_INDICATOR_VALUES, INDUSTRY_RANK_SORT_TYPE_VALUES,
-        TOP_MOVERS_SORT_VALUES, ah_premium_line_type, hoist_intraday_prev_closes,
-        rank_key_and_market, top_broker_holdings, top_movers_sort, trade_status_label,
-        upstream_code,
+        TOP_MOVERS_SORT_VALUES, ah_premium_line_type, flatten_blank_industry_groups,
+        hoist_intraday_prev_closes, rank_key_and_market, top_broker_holdings, top_movers_sort,
+        trade_status_label, upstream_code,
     };
 
     #[test]
@@ -929,6 +955,26 @@ mod tests {
                 "period {period} must map to line_type {line_type}"
             );
         }
+    }
+
+    #[test]
+    fn industry_rank_flattens_the_blank_group_of_a_single_level_ranking() {
+        let mut data = serde_json::json!({"items": [
+            {"lists": [{"symbol": "IN1.US", "name": "A"}, {"symbol": "IN2.US", "name": "B"}]}
+        ]});
+        flatten_blank_industry_groups(&mut data);
+        assert_eq!(
+            data["items"],
+            serde_json::json!([{"symbol": "IN1.US", "name": "A"}, {"symbol": "IN2.US", "name": "B"}]),
+            "the industries become the items"
+        );
+
+        let mut sectors = serde_json::json!({"items": [
+            {"symbol": "S1.HK", "name": "Tech", "lists": [{"symbol": "IN3.HK"}]}
+        ]});
+        let before = sectors.clone();
+        flatten_blank_industry_groups(&mut sectors);
+        assert_eq!(sectors, before, "a real sector group keeps its rows");
     }
 
     #[test]

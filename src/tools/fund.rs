@@ -7,7 +7,7 @@
 //! passes a single `counter_id` (string) or an `order_id` (i64).
 
 use longbridge::fund::{
-    FundContext, FundNavRangeOptions, FundPageOptions, GetFundAnalysisOptions,
+    FundBrief, FundContext, FundNavRangeOptions, FundPageOptions, GetFundAnalysisOptions,
     GetFundHoldingsOptions, GetFundOrdersOptions, GetFundPositionDividendsOptions,
     GetFundPositionOptions, GetFundPositionProfitsOptions, GetFundPositionsOptions,
     GetFundStockHoldingsOptions, GetFundTransactionsOptions, GetFundsOptions,
@@ -75,10 +75,26 @@ pub struct CounterIdNavRangeParam {
 /// Fund list filters.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct FundListParam {
-    /// Server-defined filter object (as returned/described by `fund_filters`).
-    /// Omit for the unfiltered list.
+    /// Keep only funds of these asset classes: a `key` or `value` from
+    /// `fund_filters` `asset_class` (e.g. `4` or `Equity`).
+    #[serde(default, deserialize_with = "filter_values")]
+    #[schemars(extend("maxItems" = 20, "uniqueItems" = true))]
+    pub asset_class: Option<Vec<String>>,
+    /// Keep only funds in these currencies, e.g. `["USD"]`.
+    #[serde(default, deserialize_with = "filter_values")]
+    #[schemars(extend("maxItems" = 20, "uniqueItems" = true))]
+    pub currency: Option<Vec<String>>,
+    /// Keep only funds of these risk levels: a `key` or `value` from
+    /// `fund_filters` `risk_level` (e.g. `1` or `Low Risk`).
+    #[serde(default, deserialize_with = "filter_values")]
+    #[schemars(extend("maxItems" = 20, "uniqueItems" = true))]
+    pub risk_level: Option<Vec<String>>,
+    /// Accepted for older callers: an object with the same keys as the
+    /// parameters above. Not published.
+    #[schemars(skip)]
+    #[serde(default)]
     pub filter: Option<serde_json::Value>,
-    /// Quick-filter ids (from `fund_filters`; numbers or numeric strings).
+    /// Preset fund-list ids, numbers or numeric strings. Applied upstream.
     #[serde(default, deserialize_with = "tolerant_option_vec_i64")]
     pub quick_ids: Option<Vec<i64>>,
     /// Earning-rate time intervals to include in each row. `1d`–`10y` are
@@ -322,18 +338,137 @@ pub async fn fund_hot(mctx: &McpContext) -> Result<CallToolResult, McpError> {
 }
 
 pub async fn fund_list(mctx: &McpContext, p: FundListParam) -> Result<CallToolResult, McpError> {
+    let filter = FundListFilter::from_param(&p)?;
     let mut opts = GetFundsOptions::new();
-    if let Some(filter) = p.filter {
-        opts = opts.filter(filter);
-    }
     if let Some(quick_ids) = p.quick_ids {
         opts = opts.quick_ids(quick_ids);
     }
     if let Some(time_interval) = p.time_interval {
         opts = opts.time_interval(time_interval);
     }
-    let data = context(mctx).funds(opts).await.map_err(Error::longbridge)?;
+    let mut data = context(mctx).funds(opts).await.map_err(Error::longbridge)?;
+    data.retain(|fund| filter.keeps(fund));
     tool_json(&data)
+}
+
+/// A filter parameter: one value or a list, each a string or a number (a
+/// `fund_filters` key such as `4` may arrive either way).
+fn filter_values<'de, D>(d: D) -> Result<Option<Vec<String>>, D::Error>
+where
+    D: rmcp::serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(d)?;
+    let items = match value {
+        None | Some(serde_json::Value::Null) => return Ok(None),
+        Some(serde_json::Value::Array(items)) => items,
+        Some(other) => vec![other],
+    };
+    items
+        .into_iter()
+        .map(|item| match item {
+            serde_json::Value::String(text) => Ok(text),
+            serde_json::Value::Number(number) => Ok(number.to_string()),
+            other => Err(rmcp::serde::de::Error::custom(format!(
+                "expected a string or number, got {other}"
+            ))),
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(|values| (!values.is_empty()).then_some(values))
+}
+
+/// The fund list filter, applied here: upstream ignores the `filter` body
+/// field and returns the whole list whatever it holds.
+#[derive(Debug, Default)]
+struct FundListFilter {
+    asset_class: Vec<String>,
+    currency: Vec<String>,
+    risk_level: Vec<String>,
+}
+
+impl FundListFilter {
+    /// The keys a fund row can be filtered on.
+    const KEYS: &[&str] = &["asset_class", "currency", "risk_level"];
+
+    fn from_param(p: &FundListParam) -> Result<Self, McpError> {
+        let mut filter = Self {
+            asset_class: p.asset_class.clone().unwrap_or_default(),
+            currency: p.currency.clone().unwrap_or_default(),
+            risk_level: p.risk_level.clone().unwrap_or_default(),
+        };
+        let Some(object) = p.filter.as_ref() else {
+            return Ok(filter);
+        };
+        let object = match object {
+            serde_json::Value::Null => return Ok(filter),
+            serde_json::Value::Object(object) => object,
+            _ => {
+                return Err(McpError::invalid_params(
+                    "filter must be an object; use the asset_class, currency and risk_level parameters",
+                    None,
+                ));
+            }
+        };
+        for (key, value) in object {
+            let target = match key.as_str() {
+                "asset_class" => &mut filter.asset_class,
+                "currency" => &mut filter.currency,
+                "risk_level" => &mut filter.risk_level,
+                _ => {
+                    return Err(McpError::invalid_params(
+                        format!(
+                            "fund_list cannot filter on {key:?}; it filters on {}",
+                            Self::KEYS.join(", ")
+                        ),
+                        None,
+                    ));
+                }
+            };
+            let values: Vec<&serde_json::Value> = match value {
+                serde_json::Value::Array(items) => items.iter().collect(),
+                other => vec![other],
+            };
+            for value in values {
+                match value {
+                    serde_json::Value::String(text) => target.push(text.clone()),
+                    serde_json::Value::Number(number) => target.push(number.to_string()),
+                    serde_json::Value::Null => {}
+                    _ => {
+                        return Err(McpError::invalid_params(
+                            format!("filter.{key} values must be strings or numbers"),
+                            None,
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(filter)
+    }
+
+    fn keeps(&self, fund: &FundBrief) -> bool {
+        matches_any(&self.asset_class, fund.asset_class, &fund.asset_class_name)
+            && matches_any(&self.risk_level, fund.risk_level, &fund.risk_level_name)
+            && (self.currency.is_empty()
+                || self
+                    .currency
+                    .iter()
+                    .any(|currency| currency.trim().eq_ignore_ascii_case(&fund.currency)))
+    }
+}
+
+/// Whether a coded row field matches any wanted value, given as the code
+/// (`4`) or the name (`Equity`, any case and spacing). No wanted values
+/// matches everything.
+fn matches_any(wanted: &[String], code: i32, name: &str) -> bool {
+    let loose = |text: &str| {
+        text.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
+    wanted.is_empty()
+        || wanted.iter().any(|value| {
+            value.trim() == code.to_string() || (!name.is_empty() && loose(value) == loose(name))
+        })
 }
 
 pub async fn fund_filters(mctx: &McpContext) -> Result<CallToolResult, McpError> {
@@ -845,4 +980,55 @@ fn nav_range_opts(month_before: Option<i32>, year_before: Option<i32>) -> FundNa
         opts = opts.year_before(year_before);
     }
     opts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fund(asset_class: i32, asset_class_name: &str, currency: &str) -> FundBrief {
+        serde_json::from_value(serde_json::json!({
+            "asset_class": asset_class,
+            "asset_class_name": asset_class_name,
+            "currency": currency,
+            "risk_level": 2,
+            "risk_level_name": "Low-Medium Risk",
+        }))
+        .expect("a fund row deserializes from its fields")
+    }
+
+    fn param(json: serde_json::Value) -> FundListParam {
+        serde_json::from_value(json).expect("fund_list params deserialize")
+    }
+
+    #[test]
+    fn fund_list_filters_by_code_or_name() {
+        let equity_usd = fund(4, "Equity", "USD");
+        let bonds_hkd = fund(2, "Bonds", "HKD");
+        for args in [
+            serde_json::json!({"asset_class": ["4"]}),
+            serde_json::json!({"asset_class": ["equity"]}),
+            serde_json::json!({"currency": "usd"}),
+            serde_json::json!({"filter": {"asset_class": 4}}),
+            serde_json::json!({"risk_level": ["low-medium risk"], "currency": ["USD"]}),
+        ] {
+            let filter = FundListFilter::from_param(&param(args.clone())).expect("valid filter");
+            assert!(
+                filter.keeps(&equity_usd),
+                "{args} keeps the USD equity fund"
+            );
+            assert!(!filter.keeps(&bonds_hkd), "{args} drops the HKD bond fund");
+        }
+        let all = FundListFilter::from_param(&param(serde_json::json!({}))).expect("no filter");
+        assert!(all.keeps(&bonds_hkd), "no filter keeps every fund");
+    }
+
+    #[test]
+    fn fund_list_rejects_a_filter_it_cannot_apply() {
+        assert!(
+            FundListFilter::from_param(&param(serde_json::json!({"filter": {"company": ["x"]}})))
+                .is_err(),
+            "company is not on a fund row, so it is refused instead of ignored"
+        );
+    }
 }

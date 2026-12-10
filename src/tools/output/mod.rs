@@ -12,10 +12,12 @@
 pub mod account;
 pub mod discovery;
 pub mod fact;
+pub mod fund;
 pub mod fundamental;
 pub mod grid;
 pub mod macrodata;
 pub mod market;
+pub mod market_data;
 pub mod quote;
 pub mod signal;
 pub mod social;
@@ -296,10 +298,12 @@ pub struct DepthLevel {
     /// Price at this level. May be null when the level is empty.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub price: Option<String>,
-    /// Total quantity at this price level.
-    pub volume: i64,
-    /// Number of orders sitting at this price level.
-    pub order_num: i64,
+    /// Total quantity at this price level (integer string).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub volume: Option<String>,
+    /// Number of orders sitting at this price level (integer string).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order_num: Option<String>,
 }
 
 /// Returned by `brokers`. Bid/ask broker queues for a security.
@@ -329,8 +333,16 @@ pub struct AttachedOrderDetailResponse {
     pub order_id: String,
     /// Leg type: `PROFIT_TAKER`, `STOP_LOSS` or `BRACKET`.
     pub attached_type_display: String,
-    /// Security symbol, e.g. "700.HK".
-    pub symbol: String,
+    /// Security symbol, e.g. "700.HK". The SDK's leg carries `counter_id`
+    /// instead, so this is usually absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<String>,
+    /// Counter ID of the security, e.g. "ST/HK/700".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counter_id: Option<String>,
+    /// Depth level of a depth-pegged limit leg (null when unset).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit_depth_level: Option<i64>,
     /// Order status.
     pub status: String,
     /// Trigger price (null when unset).
@@ -473,4 +485,86 @@ pub struct OrderDetailResponse {
     /// US accounts only: security type, e.g. `CS` (stock) or `VA` (crypto).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub security_type: Option<String>,
+    /// Order remark.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remark: Option<String>,
+    /// Depth level of a depth-pegged limit order (null when unset).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit_depth_level: Option<i64>,
+    /// Number of times a conditional order may trigger (null when unset).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trigger_count: Option<i64>,
+    /// Monitoring price of a trailing order (decimal string; null when unset).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub monitor_price: Option<String>,
+    /// AP only: time a delayed order is held until (RFC3339, UTC; null when
+    /// unset).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delayed_until: Option<String>,
+    /// AP only: commission-free status.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub free_status: Option<String>,
+    /// AP only: commission waived (decimal string; null when none).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub free_amount: Option<String>,
+    /// AP only: currency of `free_amount`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub free_currency: Option<String>,
+    /// AP only: deduction status.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deductions_status: Option<String>,
+    /// AP only: amount deducted (decimal string; null when none).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deductions_amount: Option<String>,
+    /// AP only: currency of `deductions_amount`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deductions_currency: Option<String>,
+    /// AP only: platform-fee deduction status.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform_deducted_status: Option<String>,
+    /// AP only: platform fee deducted (decimal string; null when none).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform_deducted_amount: Option<String>,
+    /// AP only: currency of `platform_deducted_amount`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform_deducted_currency: Option<String>,
+    /// AP only: fee breakdown (null for an attached leg).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub charge_detail: Option<account::OrderChargeDetail>,
+    /// AP only: multi-leg (option strategy) information (null when none).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub multi_leg: Option<account::MultiLegInfo>,
+    /// Status history of the order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub history: Option<Vec<account::OrderHistoryEntry>>,
+    /// US accounts only: counter ID, when the order has no `symbol`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counter_id: Option<String>,
+    /// US accounts only: underlying symbol of an option order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub underlying_symbol: Option<String>,
+    /// US accounts only: raw trigger-status code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub us_trigger_status: Option<i64>,
+    /// US accounts only: GTD expiry date.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gtd: Option<String>,
+    /// US accounts only: operate direction as returned by the US endpoint.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operate_direction: Option<String>,
+    /// US accounts only: executed amount (decimal string).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executed_amount: Option<String>,
+    /// US accounts only: estimated fee (decimal string).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub estimated_fee: Option<String>,
+    /// US accounts only: attached legs, as the US endpoint returns them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub us_attached_orders: Option<Vec<serde_json::Value>>,
+    /// US accounts only: fee breakdown, as the US endpoint returns it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub us_charge_detail: Option<serde_json::Value>,
+    /// US accounts only: the active attached leg, in this same order shape.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub us_current_attached_order: Option<serde_json::Value>,
 }

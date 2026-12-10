@@ -18,10 +18,15 @@
 //!   and counted so the schema gets fixed, rather than failing a client that
 //!   validates `structuredContent`.
 //!
+//! A response trimmed to fit the client's size limit carries `_truncated`
+//! (see `support::response_limit`) next to its data, declared in the schema.
+//!
 //! The text content keeps the tool's response as it is, so clients that read
 //! text (and `_jq` filters) see the same shape as before.
 
 use serde_json::{Map, Value, json};
+
+use crate::tools::support::response_limit::{TRUNCATED, marker_schema};
 
 /// Key of the branch that carries a `_jq` filter's output.
 pub const JQ_RESULT: &str = "jq_result";
@@ -42,10 +47,13 @@ pub fn advertised(data: &Map<String, Value>, writes: bool) -> Map<String, Value>
         json!({
             "type": "object",
             "description": "The tool's response (a JSON array) under `items`.",
-            "properties": { ITEMS: Value::Object(data) },
+            "properties": { ITEMS: Value::Object(data), TRUNCATED: marker_schema() },
             "required": [ITEMS]
         })
     } else {
+        if let Some(Value::Object(properties)) = data.get_mut("properties") {
+            properties.insert(TRUNCATED.into(), marker_schema());
+        }
         Value::Object(data)
     };
     let mut branches = vec![

@@ -134,12 +134,30 @@ pub struct ScreenerStrategyParam {
     pub id: String,
 }
 
+/// A screener strategy id, which is numeric. Upstream answers any other id
+/// with a bare "internal server error"; the usual mistake is a strategy-signal
+/// id such as `buffett-value`, which belongs to the `signals` tool.
+fn screener_strategy_id<'a>(name: &str, raw: &'a str) -> Result<&'a str, McpError> {
+    let id = parse::path_segment(name, raw)?;
+    if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) {
+        return Ok(id);
+    }
+    Err(McpError::invalid_params(
+        format!(
+            "{name} must be a numeric screener strategy id from screener_recommend_strategies or \
+             screener_user_strategies (strategys[].id), got {raw:?}. Ids such as \
+             \"buffett-value\" are strategy-signal ids: use them with the signals tool."
+        ),
+        None,
+    ))
+}
+
 pub async fn screener_strategy(
     mctx: &crate::tools::McpContext,
     p: ScreenerStrategyParam,
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
-    let id = parse::path_segment("id", &p.id)?;
+    let id = screener_strategy_id("id", &p.id)?;
     let path = format!("/v1/quote/ai/screener/strategy/{id}");
     let result = http_get_tool(&client, &path, &[]).await?;
     Ok(strip_strategy_keys(result))
@@ -345,7 +363,7 @@ pub async fn screener_search(
     let mut suspects: Vec<String> = Vec::new();
     let (market, filters, returns) = if let Some(ref sid) = p.strategy_id {
         // Mode A: fetch strategy and build filters/returns automatically
-        let sid = parse::path_segment("strategy_id", sid)?;
+        let sid = screener_strategy_id("strategy_id", sid)?;
         let strategy_path = format!("/v1/quote/ai/screener/strategy/{sid}");
         let raw: String = client
             .request(Method::GET, &strategy_path)
@@ -718,7 +736,9 @@ fn strip_filter_prefix_from_indicators(
 
 #[cfg(test)]
 mod tests {
-    use super::{SORT_ORDER_VALUES, postprocess_search_results, sort_order_code};
+    use super::{
+        SORT_ORDER_VALUES, postprocess_search_results, screener_strategy_id, sort_order_code,
+    };
 
     #[test]
     fn every_advertised_sort_order_maps_to_its_code() {
@@ -850,5 +870,18 @@ mod tests {
     #[test]
     fn postprocess_passes_through_unparsable_payload() {
         assert_eq!(postprocess_search_results("not json".into()), "not json");
+    }
+
+    #[test]
+    fn screener_strategy_ids_must_be_numeric() {
+        assert_eq!(
+            screener_strategy_id("id", "19").expect("numeric id"),
+            "19",
+            "a numeric id passes"
+        );
+        assert!(
+            screener_strategy_id("id", "buffett-value").is_err(),
+            "a signal strategy id is rejected before reaching upstream"
+        );
     }
 }
