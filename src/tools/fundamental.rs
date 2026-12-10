@@ -1440,6 +1440,20 @@ const TRIMMED_HISTORY_POINTS: usize = 20;
 /// Upstream's "called too soon after the previous call" code.
 const RATE_LIMITED: i64 = 429_003;
 
+/// A symbol in the form upstream returns it: trimmed, upper-case, and for
+/// Hong Kong without leading zeros ("00700.hk" -> "700.HK"), so a padded code
+/// neither repeats a peer nor reads as missing from the result.
+fn canonical_symbol(symbol: &str) -> String {
+    let symbol = symbol.trim().to_ascii_uppercase();
+    match symbol.strip_suffix(".HK") {
+        Some(code) if code.len() > 1 && code.bytes().all(|b| b.is_ascii_digit()) => {
+            let code = code.trim_start_matches('0');
+            format!("{}.HK", if code.is_empty() { "0" } else { code })
+        }
+        _ => symbol,
+    }
+}
+
 /// The requested peers in upstream-sized batches: trimmed, without blanks,
 /// repeats or the primary symbol itself (case-insensitive). `None` when no
 /// peer is left, so the server picks industry peers.
@@ -1447,13 +1461,14 @@ fn comparison_batches(
     primary: &str,
     symbols: Option<&str>,
 ) -> Result<Option<Vec<Vec<String>>>, McpError> {
-    let mut seen = std::collections::HashSet::from([primary.trim().to_ascii_uppercase()]);
+    let mut seen = std::collections::HashSet::from([canonical_symbol(primary)]);
     let peers: Vec<String> = symbols
         .unwrap_or_default()
         .split(',')
         .map(str::trim)
-        .filter(|s| !s.is_empty() && seen.insert(s.to_ascii_uppercase()))
-        .map(str::to_owned)
+        .filter(|s| !s.is_empty())
+        .map(canonical_symbol)
+        .filter(|s| seen.insert(s.clone()))
         .collect();
     if peers.len() > MAX_TOTAL_COMPARISON_SYMBOLS {
         return Err(McpError::invalid_params(
@@ -1481,7 +1496,7 @@ fn merge_comparison(list: &mut Vec<ValuationComparisonItem>, batch: Vec<Valuatio
     for item in batch {
         if !list
             .iter()
-            .any(|seen| seen.symbol.eq_ignore_ascii_case(&item.symbol))
+            .any(|seen| canonical_symbol(&seen.symbol) == canonical_symbol(&item.symbol))
         {
             list.push(item);
         }
@@ -1548,6 +1563,128 @@ fn missing_symbols(
         .collect()
 }
 
+/// What a batched comparison collected: the merged rows and the peers whose
+/// request failed.
+#[derive(Debug, Default)]
+struct Compared {
+    list: Vec<ValuationComparisonItem>,
+    failed: Vec<String>,
+}
+
+/// Run the comparison batch by batch through `fetch` (one upstream request
+/// per call), pausing `pause` between requests. A failed batch is retried
+/// symbol by symbol so one bad symbol does not fail the rest. When every peer
+/// of a batch fails alone and nothing has come back yet, the first peer of
+/// the next batch is tried alone: if that fails too, the primary symbol or the
+/// service is at fault and the error is returned; otherwise it carries on.
+async fn compare_in_batches<F, Fut, E>(
+    batches: Option<Vec<Vec<String>>>,
+    mut fetch: F,
+    pause: std::time::Duration,
+) -> Result<Compared, E>
+where
+    F: FnMut(Option<Vec<String>>) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<ValuationComparisonItem>, E>>,
+{
+    let Some(batches) = batches else {
+        let list = fetch(None).await?;
+        return Ok(Compared {
+            list,
+            failed: Vec::new(),
+        });
+    };
+    let mut out = Compared::default();
+    let mut first_error = None;
+    let mut calls = 0usize;
+    let wait = |calls: &mut usize| {
+        let first = *calls == 0;
+        *calls += 1;
+        async move {
+            if !first {
+                tokio::time::sleep(pause).await;
+            }
+        }
+    };
+    for (index, peers) in batches.iter().enumerate() {
+        wait(&mut calls).await;
+        let err = match fetch(Some(peers.clone())).await {
+            Ok(rows) => {
+                merge_comparison(&mut out.list, rows);
+                continue;
+            }
+            Err(err) => err,
+        };
+        let mut all_failed = true;
+        if peers.len() > 1 {
+            for peer in peers {
+                wait(&mut calls).await;
+                match fetch(Some(vec![peer.clone()])).await {
+                    Ok(rows) => {
+                        all_failed = false;
+                        merge_comparison(&mut out.list, rows);
+                    }
+                    Err(e) => {
+                        out.failed.push(peer.clone());
+                        first_error.get_or_insert(e);
+                    }
+                }
+            }
+        } else {
+            out.failed.extend(peers.iter().cloned());
+        }
+        first_error.get_or_insert(err);
+        if all_failed && out.list.is_empty() {
+            // Nothing has worked yet: check the primary symbol with one peer
+            // of the next batch before spending a request on every batch.
+            let Some(next) = batches.get(index + 1).and_then(|b| b.first()) else {
+                break;
+            };
+            wait(&mut calls).await;
+            match fetch(Some(vec![next.clone()])).await {
+                Ok(rows) => merge_comparison(&mut out.list, rows),
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    match first_error {
+        Some(err) if out.list.is_empty() => Err(err),
+        _ => Ok(out),
+    }
+}
+
+/// The error returned when no request succeeded, telling the caller to check
+/// the symbols: upstream answers an unknown symbol with a bare 500.
+fn nothing_compared(err: longbridge::Error) -> McpError {
+    const CHECK: &str = " (no comparison request succeeded: check symbol and comparison_symbols)";
+    let mut err: McpError = crate::error::Error::longbridge(err).into();
+    err.message = format!("{}{CHECK}", err.message).into();
+    if let Some(Value::String(upstream)) = err
+        .data
+        .as_mut()
+        .and_then(|d| d.get_mut("upstream_message"))
+    {
+        upstream.push_str(CHECK);
+    }
+    err
+}
+
+/// The note added to a result when something in it needs explaining.
+fn comparison_note(history_left_out: bool, failed: bool, missing: bool) -> Option<String> {
+    let mut parts = Vec::new();
+    if history_left_out {
+        parts.push("history is left out for more than 5 peers; pass history=true to include it");
+    }
+    if failed {
+        parts.push(
+            "failed_symbols: the request for these failed (a wrong symbol or a temporary error)",
+        );
+    }
+    if missing {
+        parts.push("missing_symbols: the service has no comparison data for these");
+    }
+    (!parts.is_empty()).then(|| parts.join(". "))
+}
+
 pub async fn valuation_comparison(
     mctx: &crate::tools::McpContext,
     p: ValuationComparisonParam,
@@ -1557,65 +1694,23 @@ pub async fn valuation_comparison(
     let ctx = longbridge::fundamental::FundamentalContext::new(mctx.create_config());
     // A lower-case code ("usd") silently returns an empty comparison.
     let currency = p.currency.trim().to_uppercase();
-    let batches = comparison_batches(&p.symbol, p.comparison_symbols.as_deref())?;
+    let symbol = canonical_symbol(&p.symbol);
+    let batches = comparison_batches(&symbol, p.comparison_symbols.as_deref())?;
     let requested: Vec<String> = batches.iter().flatten().flatten().cloned().collect();
     let with_history = p
         .history
         .unwrap_or(requested.len() <= MAX_COMPARISON_SYMBOLS);
     let fetch = |peers: Option<Vec<String>>| {
-        let (ctx, symbol, currency) = (&ctx, p.symbol.clone(), currency.clone());
-        async move { compare_once(ctx, symbol, currency, peers).await }
+        let (ctx, symbol, currency) = (&ctx, symbol.clone(), currency.clone());
+        async move {
+            compare_once(ctx, symbol, currency, peers)
+                .await
+                .map(|r| r.list)
+        }
     };
-    let mut list = Vec::new();
-    let mut failed: Vec<String> = Vec::new();
-    let mut first_error = None;
-    let mut calls = 0usize;
-    for peers in batches.map_or(vec![None], |b| b.into_iter().map(Some).collect()) {
-        if calls > 0 {
-            tokio::time::sleep(BATCH_INTERVAL).await;
-        }
-        calls += 1;
-        match fetch(peers.clone()).await {
-            Ok(batch) => merge_comparison(&mut list, batch.list),
-            // Upstream fails a whole request on one unknown symbol without
-            // naming it: try each of the batch's peers alone to find it.
-            Err(err) => match peers {
-                Some(peers) if peers.len() > 1 => {
-                    let failed_before = failed.len();
-                    let count = peers.len();
-                    for peer in peers {
-                        tokio::time::sleep(BATCH_INTERVAL).await;
-                        calls += 1;
-                        match fetch(Some(vec![peer.clone()])).await {
-                            Ok(one) => merge_comparison(&mut list, one.list),
-                            Err(e) => {
-                                failed.push(peer);
-                                first_error.get_or_insert(e);
-                            }
-                        }
-                    }
-                    // Every peer failed alone and nothing has come back yet:
-                    // the primary symbol or the service is the problem, so
-                    // stop rather than repeat it for every remaining batch.
-                    if list.is_empty() && failed.len() - failed_before == count {
-                        return Err(crate::error::Error::longbridge(err).into());
-                    }
-                }
-                Some(peers) => {
-                    failed.extend(peers);
-                    first_error.get_or_insert(err);
-                }
-                None => return Err(crate::error::Error::longbridge(err).into()),
-            },
-        }
-    }
-    // Nothing came back at all: the primary symbol (or the service) is the
-    // problem, so report the upstream error rather than an empty comparison.
-    if list.is_empty()
-        && let Some(err) = first_error
-    {
-        return Err(crate::error::Error::longbridge(err).into());
-    }
+    let Compared { list, failed } = compare_in_batches(batches, fetch, BATCH_INTERVAL)
+        .await
+        .map_err(nothing_compared)?;
     let missing = missing_symbols(&requested, &failed, &list);
     let result = ValuationComparisonResponse { list };
     // Valuation ratios arrive with ~16-19 fractional digits of bogus precision
@@ -1646,6 +1741,13 @@ pub async fn valuation_comparison(
     if !missing.is_empty() {
         value["missing_symbols"] = missing.into();
     }
+    if let Some(note) = comparison_note(
+        !with_history && p.history.is_none(),
+        value.get("failed_symbols").is_some(),
+        value.get("missing_symbols").is_some(),
+    ) {
+        value["note"] = note.into();
+    }
     crate::serialize::round_decimals(&mut value, 6);
     localize_tool_output("valuation_comparison", &mut value, None);
     crate::tools::tool_json(&value)
@@ -1655,7 +1757,178 @@ pub async fn valuation_comparison(
 mod comparison_batch_tests {
     use longbridge::fundamental::types::ValuationComparisonItem;
 
-    use super::{comparison_batches, keep_latest, merge_comparison, missing_symbols};
+    use std::cell::RefCell;
+    use std::time::Duration;
+
+    use super::{
+        Compared, canonical_symbol, compare_in_batches, comparison_batches, comparison_note,
+        keep_latest, merge_comparison, missing_symbols,
+    };
+
+    /// An upstream stand-in: a request fails when the primary is bad or any
+    /// of its peers is in `bad`; otherwise it returns the primary and peers.
+    /// Every request is recorded.
+    struct FakeUpstream {
+        primary_ok: bool,
+        bad: Vec<&'static str>,
+        requests: RefCell<Vec<Option<Vec<String>>>>,
+    }
+
+    impl FakeUpstream {
+        fn new(primary_ok: bool, bad: &[&'static str]) -> Self {
+            Self {
+                primary_ok,
+                bad: bad.to_vec(),
+                requests: RefCell::new(Vec::new()),
+            }
+        }
+
+        async fn run(&self, peers: Vec<&str>) -> Result<Compared, String> {
+            let batches = comparison_batches(
+                "AAPL.US",
+                Some(&peers.join(","))
+                    .filter(|s| !s.is_empty())
+                    .map(String::as_str),
+            )
+            .expect("valid peers");
+            compare_in_batches(
+                batches,
+                |peers: Option<Vec<String>>| {
+                    self.requests.borrow_mut().push(peers.clone());
+                    let peers = peers.unwrap_or_default();
+                    let fails =
+                        !self.primary_ok || peers.iter().any(|p| self.bad.contains(&p.as_str()));
+                    async move {
+                        if fails {
+                            return Err("500 internal server error".to_owned());
+                        }
+                        Ok(std::iter::once("AAPL.US".to_owned())
+                            .chain(peers)
+                            .map(|s| item(&s))
+                            .collect())
+                    }
+                },
+                Duration::ZERO,
+            )
+            .await
+        }
+
+        fn request_count(&self) -> usize {
+            self.requests.borrow().len()
+        }
+    }
+
+    fn symbols(c: &Compared) -> Vec<&str> {
+        c.list.iter().map(|i| i.symbol.as_str()).collect()
+    }
+
+    fn peers(n: usize) -> Vec<String> {
+        (1..=n).map(|i| format!("S{i}.US")).collect()
+    }
+
+    #[tokio::test]
+    async fn all_batches_succeed_in_one_request_each() {
+        let up = FakeUpstream::new(true, &[]);
+        let names = peers(7);
+        let c = up
+            .run(names.iter().map(String::as_str).collect())
+            .await
+            .expect("ok");
+        assert_eq!(symbols(&c).len(), 8, "primary once plus 7 peers");
+        assert!(c.failed.is_empty(), "nothing failed");
+        assert_eq!(up.request_count(), 2, "batches of 5 and 2");
+    }
+
+    #[tokio::test]
+    async fn one_bad_peer_fails_alone() {
+        let up = FakeUpstream::new(true, &["S3.US"]);
+        let names = peers(7);
+        let c = up
+            .run(names.iter().map(String::as_str).collect())
+            .await
+            .expect("ok");
+        assert_eq!(c.failed, ["S3.US"], "the bad peer is named");
+        assert_eq!(symbols(&c).len(), 7, "every other peer and the primary");
+        assert_eq!(
+            up.request_count(),
+            1 + 5 + 1,
+            "the failed batch is retried symbol by symbol"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bad_primary_stops_after_one_check() {
+        let up = FakeUpstream::new(false, &[]);
+        let names = peers(15);
+        let err = up
+            .run(names.iter().map(String::as_str).collect())
+            .await
+            .expect_err("nothing compared");
+        assert!(err.contains("500"), "upstream error kept: {err}");
+        assert_eq!(
+            up.request_count(),
+            1 + 5 + 1,
+            "first batch, its peers alone, one check of the next batch"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_first_batch_of_bad_peers_does_not_stop_the_rest() {
+        let up = FakeUpstream::new(true, &["S1.US", "S2.US", "S3.US", "S4.US", "S5.US"]);
+        let names = peers(8);
+        let c = up
+            .run(names.iter().map(String::as_str).collect())
+            .await
+            .expect("ok");
+        assert_eq!(c.failed.len(), 5, "the five bad peers");
+        assert_eq!(
+            symbols(&c),
+            ["AAPL.US", "S6.US", "S7.US", "S8.US"],
+            "the second batch still compared"
+        );
+    }
+
+    #[tokio::test]
+    async fn no_peers_is_one_request() {
+        let up = FakeUpstream::new(true, &[]);
+        let c = up.run(Vec::new()).await.expect("ok");
+        assert_eq!(symbols(&c), ["AAPL.US"], "server-picked comparison");
+        assert_eq!(up.requests.borrow().as_slice(), [None], "no peers sent");
+    }
+
+    #[test]
+    fn padded_hong_kong_codes_are_one_symbol() {
+        assert_eq!(canonical_symbol(" 00700.hk "), "700.HK", "zeros and case");
+        assert_eq!(canonical_symbol("0.HK"), "0.HK", "a lone zero stays");
+        assert_eq!(
+            canonical_symbol("brk.b.us"),
+            "BRK.B.US",
+            "other markets upper-cased"
+        );
+        let batches = comparison_batches("700.HK", Some("00700.HK,9988.HK,09988.HK"))
+            .expect("ok")
+            .expect("peers");
+        assert_eq!(
+            batches,
+            [vec!["9988.HK".to_owned()]],
+            "padded repeats dropped"
+        );
+    }
+
+    #[test]
+    fn the_note_explains_only_what_applies() {
+        assert!(
+            comparison_note(false, false, false).is_none(),
+            "nothing to explain"
+        );
+        let note = comparison_note(true, true, false).expect("note");
+        assert!(
+            note.contains("history=true")
+                && note.contains("failed_symbols")
+                && !note.contains("missing_symbols"),
+            "{note}"
+        );
+    }
 
     fn item(symbol: &str) -> ValuationComparisonItem {
         serde_json::from_value(serde_json::json!({
@@ -1689,7 +1962,7 @@ mod comparison_batch_tests {
             .expect("peers");
         assert_eq!(
             batches,
-            [vec!["msft.us".to_owned(), "GOOGL.US".to_owned()]],
+            [vec!["MSFT.US".to_owned(), "GOOGL.US".to_owned()]],
             "cleaned"
         );
         assert!(

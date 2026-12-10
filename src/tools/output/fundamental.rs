@@ -1928,6 +1928,10 @@ pub struct ValuationComparisonResponse {
     /// when none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub missing_symbols: Option<Vec<String>>,
+    /// Explains `failed_symbols`, `missing_symbols` or history left out by
+    /// default, when any of them applies. Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// One stock in `valuation_comparison`'s `list`.
