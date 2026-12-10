@@ -1,4 +1,6 @@
-use longbridge::fundamental::types::FinancialStatementKind;
+use longbridge::fundamental::types::{
+    FinancialStatementKind, ValuationComparisonItem, ValuationComparisonResponse,
+};
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 use rmcp::schemars::JsonSchema;
@@ -1407,50 +1409,88 @@ pub struct ValuationComparisonParam {
     pub symbol: String,
     /// Currency: "USD" | "HKD" | "CNY"
     pub currency: String,
-    /// Comparison symbols, comma-separated, max 5, e.g. "MSFT.US,GOOGL.US".
-    /// Note: pending backend support — currently server auto-selects industry peers.
+    /// Peers to compare with, comma-separated, up to 30, e.g. "MSFT.US,GOOGL.US".
+    /// Omit to let the server pick industry peers.
     pub comparison_symbols: Option<String>,
 }
 
-/// Peers `valuation_comparison` accepts alongside the primary symbol: the
+/// Peers one upstream request accepts alongside the primary symbol: the
 /// upstream caps the request at 6 counter ids in total (verified live: 5 peers
 /// are accepted, 6 fail with "allCounterIDs quantity is greater than 6").
 const MAX_COMPARISON_SYMBOLS: usize = 5;
+
+/// Peers one `valuation_comparison` call accepts; they are sent upstream in
+/// batches of [`MAX_COMPARISON_SYMBOLS`], one request after another.
+const MAX_TOTAL_COMPARISON_SYMBOLS: usize = 30;
+
+/// The requested peers in upstream-sized batches: trimmed, without blanks,
+/// repeats or the primary symbol itself (case-insensitive). `None` when no
+/// peer is left, so the server picks industry peers.
+fn comparison_batches(
+    primary: &str,
+    symbols: Option<&str>,
+) -> Result<Option<Vec<Vec<String>>>, McpError> {
+    let mut seen = std::collections::HashSet::from([primary.trim().to_ascii_uppercase()]);
+    let peers: Vec<String> = symbols
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && seen.insert(s.to_ascii_uppercase()))
+        .map(str::to_owned)
+        .collect();
+    if peers.len() > MAX_TOTAL_COMPARISON_SYMBOLS {
+        return Err(McpError::invalid_params(
+            format!(
+                "comparison_symbols has {} symbols; at most {MAX_TOTAL_COMPARISON_SYMBOLS} are allowed",
+                peers.len()
+            ),
+            Some(serde_json::json!({ "error_code": "too_many_symbols" })),
+        ));
+    }
+    if peers.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(
+        peers
+            .chunks(MAX_COMPARISON_SYMBOLS)
+            .map(<[String]>::to_vec)
+            .collect(),
+    ))
+}
+
+/// Append a batch's items to `list`, skipping symbols already in it (every
+/// batch repeats the primary symbol).
+fn merge_comparison(list: &mut Vec<ValuationComparisonItem>, batch: Vec<ValuationComparisonItem>) {
+    for item in batch {
+        if !list
+            .iter()
+            .any(|seen| seen.symbol.eq_ignore_ascii_case(&item.symbol))
+        {
+            list.push(item);
+        }
+    }
+}
 
 pub async fn valuation_comparison(
     mctx: &crate::tools::McpContext,
     p: ValuationComparisonParam,
 ) -> Result<CallToolResult, McpError> {
-    // Delegate to the SDK: the gateway does not yet accept user symbols for
-    // the peers parameter, and the SDK's `valuation_comparison` handles the
-    // required `comparison_counter_ids` conversion internally (and converts
-    // history dates to RFC 3339).
+    // Delegate to the SDK, which converts the peers to the upstream's
+    // `comparison_counter_ids` (and history dates to RFC 3339).
     let ctx = longbridge::fundamental::FundamentalContext::new(mctx.create_config());
-    let peers: Option<Vec<String>> = p.comparison_symbols.as_deref().map(|syms| {
-        syms.split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect()
-    });
-    // The upstream rejects too many counter ids with an opaque HTTP 500
-    // ("allCounterIDs quantity is greater than 6").
-    if let Some(count) = peers
-        .as_ref()
-        .map(Vec::len)
-        .filter(|n| *n > MAX_COMPARISON_SYMBOLS)
-    {
-        return Err(McpError::invalid_params(
-            format!(
-                "comparison_symbols has {count} symbols; at most {MAX_COMPARISON_SYMBOLS} are allowed"
-            ),
-            Some(serde_json::json!({ "error_code": "too_many_symbols" })),
-        ));
+    // A lower-case code ("usd") silently returns an empty comparison.
+    let currency = p.currency.trim().to_uppercase();
+    let batches = comparison_batches(&p.symbol, p.comparison_symbols.as_deref())?;
+    let mut result = ValuationComparisonResponse { list: Vec::new() };
+    // One request per batch, in turn: the gateway rate-limits calls made too
+    // close together (429003).
+    for peers in batches.map_or(vec![None], |b| b.into_iter().map(Some).collect()) {
+        let batch = ctx
+            .valuation_comparison(p.symbol.clone(), currency.clone(), peers)
+            .await
+            .map_err(crate::error::Error::longbridge)?;
+        merge_comparison(&mut result.list, batch.list);
     }
-    let result = ctx
-        // A lower-case code ("usd") silently returns an empty comparison.
-        .valuation_comparison(p.symbol, p.currency.trim().to_uppercase(), peers)
-        .await
-        .map_err(crate::error::Error::longbridge)?;
     // Valuation ratios arrive with ~16-19 fractional digits of bogus precision
     // (e.g. pe "41.0867665494152307"), on both the top-level metrics and every
     // `history` row; cap at 6 dp.
@@ -1458,6 +1498,92 @@ pub async fn valuation_comparison(
     crate::serialize::round_decimals(&mut value, 6);
     localize_tool_output("valuation_comparison", &mut value, None);
     crate::tools::tool_json(&value)
+}
+
+#[cfg(test)]
+mod comparison_batch_tests {
+    use longbridge::fundamental::types::ValuationComparisonItem;
+
+    use super::{comparison_batches, merge_comparison};
+
+    fn item(symbol: &str) -> ValuationComparisonItem {
+        serde_json::from_value(serde_json::json!({
+            "symbol": symbol, "name": "", "currency": "", "market_value": "", "price_close": "",
+            "pe": "", "pb": "", "ps": "", "roe": "", "eps": "", "bps": "", "dps": "",
+            "div_yld": "", "assets": "", "history": []
+        }))
+        .expect("item")
+    }
+
+    #[test]
+    fn peers_are_sent_five_at_a_time() {
+        let syms = (1..=12)
+            .map(|i| format!("S{i}.US"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let batches = comparison_batches("AAPL.US", Some(&syms))
+            .expect("ok")
+            .expect("peers");
+        assert_eq!(
+            batches.iter().map(Vec::len).collect::<Vec<_>>(),
+            [5, 5, 2],
+            "batches of 5"
+        );
+    }
+
+    #[test]
+    fn blanks_repeats_and_the_primary_are_dropped() {
+        let batches = comparison_batches("AAPL.US", Some(" msft.us, ,MSFT.US,aapl.us,GOOGL.US"))
+            .expect("ok")
+            .expect("peers");
+        assert_eq!(
+            batches,
+            [vec!["msft.us".to_owned(), "GOOGL.US".to_owned()]],
+            "cleaned"
+        );
+        assert!(
+            comparison_batches("AAPL.US", Some("AAPL.US, "))
+                .expect("ok")
+                .is_none(),
+            "nothing left: server picks peers"
+        );
+        assert!(
+            comparison_batches("AAPL.US", None).expect("ok").is_none(),
+            "no peers given"
+        );
+    }
+
+    #[test]
+    fn more_than_thirty_peers_is_an_argument_error() {
+        let syms = (1..=31)
+            .map(|i| format!("S{i}.US"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let err = comparison_batches("AAPL.US", Some(&syms)).expect_err("too many");
+        assert_eq!(
+            err.code,
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            "fix_params"
+        );
+        assert!(
+            err.message.contains("30"),
+            "names the limit: {}",
+            err.message
+        );
+    }
+
+    #[test]
+    fn batches_merge_without_repeating_the_primary() {
+        let mut list = Vec::new();
+        merge_comparison(&mut list, vec![item("AAPL.US"), item("MSFT.US")]);
+        merge_comparison(&mut list, vec![item("AAPL.US"), item("GOOGL.US")]);
+        let symbols: Vec<&str> = list.iter().map(|i| i.symbol.as_str()).collect();
+        assert_eq!(
+            symbols,
+            ["AAPL.US", "MSFT.US", "GOOGL.US"],
+            "primary once, in order"
+        );
+    }
 }
 
 #[cfg(test)]
