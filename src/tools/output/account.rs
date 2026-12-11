@@ -218,16 +218,19 @@ pub struct UsCashExtra {
 /// AP orders are the SDK order with unset fields dropped; US orders are
 /// mapped into the same shape with US-only extras. Prices and quantities are
 /// decimal strings.
+///
+/// The fields every order carries in both regions are required, so a client
+/// that shortens the type (a code-mode signature keeps required fields first)
+/// still shows them. `symbol` is not among them: a US order without one
+/// carries `counter_id`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct OrderRow {
     /// Order ID.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub order_id: Option<String>,
+    pub order_id: String,
     /// `Buy`, `Sell` or `Unknown`.
     pub side: String,
     /// Order status, e.g. `Filled`, `NewStatus`, `Canceled`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
+    pub status: String,
     /// Security symbol, e.g. "700.HK". US orders without a symbol carry
     /// `counter_id` instead.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -236,11 +239,9 @@ pub struct OrderRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stock_name: Option<String>,
     /// Submitted quantity (decimal string).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub quantity: Option<String>,
+    pub quantity: String,
     /// Executed quantity (decimal string).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub executed_quantity: Option<String>,
+    pub executed_quantity: String,
     /// Submitted limit price (decimal string; absent for market orders).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub price: Option<String>,
@@ -248,14 +249,12 @@ pub struct OrderRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub executed_price: Option<String>,
     /// Submission time (RFC3339, UTC).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub submitted_at: Option<String>,
+    pub submitted_at: String,
     /// Last update time (RFC3339, UTC).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
     /// Order type, e.g. `LO`, `MO`, `LIT`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub order_type: Option<String>,
+    pub order_type: String,
     /// Last price (decimal string).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_done: Option<String>,
