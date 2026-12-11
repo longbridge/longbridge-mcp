@@ -1388,11 +1388,12 @@
     },
     "valuation_comparison": {
       "title": "多股股票对比",
-      "description": "股票估值对比。模式A（单股）：只传 symbol，服务端自动返回该股票及同行业推荐对标股。模式B（多股）：传 symbol 作为主股 + comparison_symbols（逗号分隔，如 'MSFT.US,GOOGL.US'）进行指定股票对比。currency: USD/HKD/CNY。返回 list[]{symbol, name, market_value, price_close, pe, pb, ps, history[]{date, pe, pb, ps}}。时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
+      "description": "股票估值对比。模式A（单股）：只传 symbol，服务端自动返回该股票及同行业推荐对标股。模式B（多股）：传 symbol 作为主股 + comparison_symbols（逗号分隔，如 'MSFT.US,GOOGL.US'，一次最多 15 个）进行指定股票对比；超过 5 个时默认不返回 history（可传 history=true，此时每只只保留最近 20 个点），失败或无数据的标的列在 failed_symbols / missing_symbols。currency: USD/HKD/CNY。返回 list[]{symbol, name, market_value, price_close, pe, pb, ps, history[]{date, pe, pb, ps}}。时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
       "properties": {
         "symbol": "要比较的证券代码，如 AAPL.US",
         "currency": "货币单位：USD/HKD/CNY",
-        "comparison_symbols": "对比标的，逗号分隔，最多 5 个，如 MSFT.US,GOOGL.US"
+        "comparison_symbols": "对比标的，逗号分隔，最多 15 个，如 MSFT.US,GOOGL.US；不传则由服务端选同行业股票",
+        "history": "是否返回每只股票的 PE/PB/PS 历史（每只约 5 KB）。对比标的不超过 5 个时默认 true，超过时默认 false；超过 5 个且传 true 时每只只保留最近 20 个点"
       }
     },
     "screener_strategy": {
