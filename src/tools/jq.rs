@@ -1405,7 +1405,7 @@ mod tests {
                 assert_eq!(serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap(), expected);
                 // A filtered result carries its structured copy under `jq_result`
                 // (see `support::output_contract::structured`).
-                assert_eq!(result["structuredContent"], json!({"jq_result": expected}), "{response}");
+                assert_eq!(result["structuredContent"], json!({"_outcome": "jq", "jq_result": expected}), "{response}");
             }
             drop(writer);
             drop(reader);

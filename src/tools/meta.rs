@@ -279,6 +279,24 @@ mod tests {
         );
     }
 
+    /// Every `R4` tool (money and trading) is marked `destructiveHint=true`.
+    /// Clients use the hint to decide whether to ask the user before a call;
+    /// placing a grid or a recurring investment moves money just as an order
+    /// does, so none of them may look like a harmless, additive write.
+    #[test]
+    fn money_tools_are_marked_destructive() {
+        let unmarked: Vec<_> = crate::tools::list_tools()
+            .into_iter()
+            .filter(|tool| LABELS[tool.name.as_ref()].risk_tier == "R4")
+            .filter(|tool| tool.annotations.as_ref().and_then(|a| a.destructive_hint) != Some(true))
+            .map(|tool| tool.name.to_string())
+            .collect();
+        assert!(
+            unmarked.is_empty(),
+            "R4 tools without destructiveHint=true: {unmarked:?}"
+        );
+    }
+
     /// `requires_account` (derived from the domain) is true exactly for the
     /// tools in an account scope.
     #[test]

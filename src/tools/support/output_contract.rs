@@ -21,9 +21,18 @@
 //!   and counted so the schema gets fixed, rather than failing a client that
 //!   validates `structuredContent`.
 //!
+//! Every branch requires `_outcome`, a constant naming it (`data`, `jq`,
+//! `error`, `dry_run`, `unvalidated`). It is set in `structuredContent` only,
+//! never in the text, and lets a client that generates types from the schema
+//! tell the branches apart: most data branches have no required field of
+//! their own and would otherwise match any object.
+//!
 //! A response trimmed to fit the client's size limit carries `_truncated`
 //! (see `support::response_limit`) next to its data or `jq_result`, declared
-//! in the schema.
+//! once per tool under `$defs` and referenced from both branches.
+//!
+//! The parts every tool repeats carry no prose: the same schema is published
+//! 200 times, and the tool's own field descriptions are what a client needs.
 //!
 //! The text content keeps the tool's response as it is, so clients that read
 //! text (and `_jq` filters) see the same shape as before.
@@ -68,74 +77,103 @@ pub const ITEMS: &str = "items";
 /// Key of the branch that carries a response not matching the schema.
 pub const UNVALIDATED: &str = "unvalidated";
 
+/// Key, set in every `structuredContent`, that names the branch it matches.
+pub const OUTCOME: &str = "_outcome";
+
+/// Name of the truncation marker's schema under each tool's `$defs`.
+const TRUNCATION_DEF: &str = "TruncationMarker";
+
+/// `"_outcome": {"const": outcome}`, the discriminator property of a branch.
+fn outcome_property(outcome: &str) -> Value {
+    json!({ "const": outcome })
+}
+
+/// Adds the `_outcome` discriminator to a branch's properties and required.
+fn discriminate(branch: &mut Value, outcome: &str) {
+    if let Some(properties) = branch.get_mut("properties").and_then(Value::as_object_mut) {
+        properties.insert(OUTCOME.into(), outcome_property(outcome));
+    }
+    let required = branch
+        .as_object_mut()
+        .expect("a branch is an object")
+        .entry("required")
+        .or_insert_with(|| json!([]));
+    if let Some(required) = required.as_array_mut() {
+        required.insert(0, json!(OUTCOME));
+    }
+}
+
 /// The `outputSchema` to publish for a tool whose response matches `data`.
 /// `writes` adds the dry-run branch of a confirmation-gated write.
 pub fn advertised(data: &Map<String, Value>, writes: bool) -> Map<String, Value> {
     let mut data = data.clone();
-    let defs = data.remove("$defs");
+    let mut defs = match data.remove("$defs") {
+        Some(Value::Object(defs)) => defs,
+        _ => Map::new(),
+    };
     data.remove("$schema");
-    let data_branch = if is_array_schema(&data) {
+    defs.insert(TRUNCATION_DEF.into(), marker_schema());
+    let marker = json!({ "$ref": format!("#/$defs/{TRUNCATION_DEF}") });
+    let mut data_branch = if is_array_schema(&data) {
         json!({
             "type": "object",
-            "properties": { ITEMS: Value::Object(data), TRUNCATED: marker_schema() },
+            "properties": { ITEMS: Value::Object(data), TRUNCATED: marker.clone() },
             "required": [ITEMS]
         })
     } else {
         if let Some(Value::Object(properties)) = data.get_mut("properties") {
-            properties.insert(TRUNCATED.into(), marker_schema());
+            properties.insert(TRUNCATED.into(), marker.clone());
         }
         Value::Object(data)
     };
-    let mut branches = vec![
-        data_branch,
-        json!({
-            "type": "object",
-            "properties": { JQ_RESULT: {}, TRUNCATED: marker_schema() },
-            "required": [JQ_RESULT],
-            "additionalProperties": false
-        }),
-        json!({
-            "type": "object",
-            "description": "An error reported without failing the call.",
-            "properties": {
-                "error_code": { "type": ["integer", "string"] },
-                "error_reason": { "type": "string", "enum": ERROR_REASONS, "description": "Stable across upstream codes: branch on this." },
-                "message": { "type": "string" },
-                "recoverable": { "type": "string", "enum": RECOVERABLE_ACTIONS, "description": "What to do next." },
-                "retryable": { "type": "boolean", "description": "Whether the identical call can succeed later; with fix_params, change the arguments and call again." },
-                "hint": { "type": ["string", "null"] },
-                "note": { "type": "string" }
-            },
-            "required": ["error_code", "error_reason", "message", "recoverable", "retryable"]
-        }),
-        json!({
-            "type": "object",
-            "description": "Response passed through unchanged: it did not match the schema.",
-            "properties": {
-                UNVALIDATED: {},
-                "schema_violation": { "type": "string" }
-            },
-            "required": [UNVALIDATED, "schema_violation"],
-            "additionalProperties": false
-        }),
-    ];
+    discriminate(&mut data_branch, "data");
+    let mut jq_branch = json!({
+        "type": "object",
+        "properties": { JQ_RESULT: {}, TRUNCATED: marker },
+        "required": [JQ_RESULT],
+        "additionalProperties": false
+    });
+    discriminate(&mut jq_branch, "jq");
+    let mut error_branch = json!({
+        "type": "object",
+        "properties": {
+            "error_code": { "type": ["integer", "string"] },
+            "error_reason": { "type": "string", "enum": ERROR_REASONS },
+            "message": { "type": "string" },
+            "recoverable": { "type": "string", "enum": RECOVERABLE_ACTIONS },
+            "retryable": { "type": "boolean" }
+        },
+        "required": ["error_code", "error_reason", "message", "recoverable", "retryable"]
+    });
+    discriminate(&mut error_branch, "error");
+    let mut unvalidated_branch = json!({
+        "type": "object",
+        "properties": {
+            UNVALIDATED: {},
+            "schema_violation": { "type": "string" }
+        },
+        "required": [UNVALIDATED, "schema_violation"],
+        "additionalProperties": false
+    });
+    discriminate(&mut unvalidated_branch, "unvalidated");
+    let mut branches = vec![data_branch, jq_branch, error_branch, unvalidated_branch];
     if writes {
-        branches.push(json!({
+        let mut dry_run_branch = json!({
             "type": "object",
-            "description": "Dry run of a write: nothing was executed. Show the preview and call again with `execute` set to `confirmation_code` once the user confirms.",
+            "description": "Nothing was executed: show the preview, then call again with `execute` set to `confirmation_code` once the user confirms.",
             "properties": {
                 "dry_run": { "const": true },
                 "confirmation_code": { "type": "string" }
             },
             "required": ["dry_run"]
-        }));
+        });
+        discriminate(&mut dry_run_branch, "dry_run");
+        branches.push(dry_run_branch);
     }
     let mut root = Map::new();
     root.insert("type".into(), json!("object"));
     root.insert("anyOf".into(), Value::Array(branches));
-    if let Some(defs) = defs {
-        root.insert("$defs".into(), defs);
-    }
+    root.insert("$defs".into(), Value::Object(defs));
     root
 }
 
@@ -149,16 +187,19 @@ pub fn structured(
 ) -> (Value, Option<String>) {
     // `_jq` never filters an error envelope or a dry run (see `jq::call`),
     // so they keep their own branches even when a filter was requested.
-    if is_error_envelope(&value) || is_dry_run(&value) {
-        return (value, None);
+    if is_error_envelope(&value) {
+        return (labelled(value, "error"), None);
+    }
+    if is_dry_run(&value) {
+        return (labelled(value, "dry_run"), None);
     }
     if with_jq {
-        return (single(JQ_RESULT, value), None);
+        return (labelled(single(JQ_RESULT, value), "jq"), None);
     }
     let root = Value::Object(data.clone());
     match validate(&value, &root, &root, "") {
-        Ok(()) if value.is_array() => (single(ITEMS, value), None),
-        Ok(()) if value.is_object() => (value, None),
+        Ok(()) if value.is_array() => (labelled(single(ITEMS, value), "data"), None),
+        Ok(()) if value.is_object() => (labelled(value, "data"), None),
         Ok(()) => (
             unvalidated(value, "the response is not a JSON object or array".into()),
             Some("non-object response".into()),
@@ -177,6 +218,21 @@ pub fn clipped_text(text: String) -> Value {
     )
 }
 
+/// `value` (an object) with `_outcome` set first, naming its branch.
+fn labelled(value: Value, outcome: &str) -> Value {
+    let Value::Object(fields) = value else {
+        return value;
+    };
+    let mut out = Map::new();
+    out.insert(OUTCOME.into(), json!(outcome));
+    for (key, field) in fields {
+        if key != OUTCOME {
+            out.insert(key, field);
+        }
+    }
+    Value::Object(out)
+}
+
 /// An error returned with `isError: false`.
 pub fn is_error_envelope(value: &Value) -> bool {
     value.get("error_code").is_some() && value.get("recoverable").is_some()
@@ -193,7 +249,7 @@ fn single(key: &str, value: Value) -> Value {
 }
 
 fn unvalidated(value: Value, problem: String) -> Value {
-    json!({ UNVALIDATED: value, "schema_violation": problem })
+    json!({ OUTCOME: "unvalidated", UNVALIDATED: value, "schema_violation": problem })
 }
 
 fn is_array_schema(schema: &Map<String, Value>) -> bool {
@@ -381,9 +437,12 @@ mod tests {
     fn a_conforming_object_is_returned_as_it_is() {
         let value = json!({ "list": [{ "symbol": "700.HK", "pe": null }] });
         assert_eq!(
-            structured(&object_schema(), value.clone(), false),
-            (value, None),
-            "a valid object response is its own structured content"
+            structured(&object_schema(), value, false),
+            (
+                json!({ "_outcome": "data", "list": [{ "symbol": "700.HK", "pe": null }] }),
+                None
+            ),
+            "a valid object response is its own structured content, labelled"
         );
     }
 
@@ -392,7 +451,7 @@ mod tests {
         let value = json!([{ "symbol": "700.HK" }]);
         assert_eq!(
             structured(&array_schema(), value.clone(), false).0,
-            json!({ "items": value }),
+            json!({ "_outcome": "data", "items": value }),
             "an array response must be wrapped so structured content is an object"
         );
     }
@@ -401,7 +460,7 @@ mod tests {
     fn jq_output_is_wrapped_whatever_its_shape() {
         assert_eq!(
             structured(&object_schema(), json!(3), true).0,
-            json!({ "jq_result": 3 }),
+            json!({ "_outcome": "jq", "jq_result": 3 }),
             "a filter's output goes under jq_result"
         );
     }
@@ -425,15 +484,15 @@ mod tests {
     fn error_envelopes_and_dry_runs_are_their_own_branches() {
         let envelope = json!({ "error_code": "no_quote_access", "recoverable": "none" });
         assert_eq!(
-            structured(&object_schema(), envelope.clone(), false).0,
-            envelope,
-            "an envelope is kept"
+            structured(&object_schema(), envelope, false).0,
+            json!({ "_outcome": "error", "error_code": "no_quote_access", "recoverable": "none" }),
+            "an envelope is kept, labelled"
         );
         let preview = json!({ "dry_run": true, "confirmation_code": "123" });
         assert_eq!(
-            structured(&object_schema(), preview.clone(), false).0,
-            preview,
-            "a dry run is kept"
+            structured(&object_schema(), preview, false).0,
+            json!({ "_outcome": "dry_run", "dry_run": true, "confirmation_code": "123" }),
+            "a dry run is kept, labelled"
         );
     }
 
@@ -453,16 +512,17 @@ mod tests {
     fn jq_never_hides_an_error_envelope_or_a_dry_run() {
         // `jq::call` returns both unfiltered, so a `_jq` request must not
         // put them under `jq_result`, where no client would look for them.
+        let (value, _) = structured(&array_schema(), envelope(), true);
         assert_eq!(
-            structured(&array_schema(), envelope(), true).0,
-            envelope(),
+            value["_outcome"], "error",
             "an envelope returned to a `_jq` call keeps the error branch"
         );
+        assert_eq!(value["error_reason"], "no_quote_access", "{value}");
         let preview = json!({ "dry_run": true, "confirmation_code": "123", "symbol": "700.HK" });
-        let (value, _) = structured(&object_schema(), preview.clone(), true);
+        let (value, _) = structured(&object_schema(), preview, true);
         assert_eq!(
-            value, preview,
-            "a dry run returned to a `_jq` call keeps confirmation_code at the top"
+            value["_outcome"], "dry_run",
+            "a dry run returned to a `_jq` call keeps its branch"
         );
         assert_eq!(
             value["confirmation_code"], "123",
@@ -489,6 +549,47 @@ mod tests {
             error["properties"]["recoverable"]["enum"],
             json!(RECOVERABLE_ACTIONS),
             "recoverable lists its values"
+        );
+    }
+
+    #[test]
+    fn every_structured_value_matches_exactly_one_branch() {
+        // A data branch without required fields of its own would otherwise
+        // also match a `_jq` result, an error envelope or a passed-through
+        // value, and a generated return type could not tell them apart.
+        let loose = json!({
+            "type": "object",
+            "properties": { "pe": { "type": ["string", "null"] } }
+        })
+        .as_object()
+        .expect("schema is an object")
+        .clone();
+        let published = Value::Object(advertised(&loose, true));
+        let branches = published["anyOf"].as_array().expect("branches").clone();
+        for (value, with_jq) in [
+            (json!({ "pe": "12" }), false),
+            (json!({ "pe": 12 }), false),
+            (json!([1, 2]), true),
+            (envelope(), false),
+            (json!({ "dry_run": true, "confirmation_code": "1" }), false),
+        ] {
+            let (structured, _) = structured(&loose, value, with_jq);
+            let matching = branches
+                .iter()
+                .filter(|branch| validate(&structured, branch, &published, "").is_ok())
+                .count();
+            assert_eq!(matching, 1, "exactly one branch matches {structured}");
+        }
+    }
+
+    #[test]
+    fn the_truncation_marker_is_published_once_per_tool() {
+        let published = Value::Object(advertised(&array_schema(), false));
+        let text = published.to_string();
+        assert_eq!(
+            text.matches("\"full_bytes\":").count(),
+            1,
+            "the marker schema is defined once and referenced: {text}"
         );
     }
 

@@ -6012,7 +6012,7 @@ impl Longbridge {
         title = "Create DCA Plan",
         annotations(
             read_only_hint = false,
-            destructive_hint = false,
+            destructive_hint = true,
             idempotent_hint = false,
             open_world_hint = true
         ),
@@ -6068,7 +6068,7 @@ impl Longbridge {
         title = "Pause DCA Plan",
         annotations(
             read_only_hint = false,
-            destructive_hint = false,
+            destructive_hint = true,
             idempotent_hint = true,
             open_world_hint = true
         ),
@@ -6096,7 +6096,7 @@ impl Longbridge {
         title = "Resume DCA Plan",
         annotations(
             read_only_hint = false,
-            destructive_hint = false,
+            destructive_hint = true,
             idempotent_hint = true,
             open_world_hint = true
         ),
@@ -6335,7 +6335,7 @@ impl Longbridge {
         title = "Submit Grid Order",
         annotations(
             read_only_hint = false,
-            destructive_hint = false,
+            destructive_hint = true,
             idempotent_hint = false,
             open_world_hint = true
         ),
@@ -6419,7 +6419,7 @@ impl Longbridge {
         title = "Suspend Grid Order",
         annotations(
             read_only_hint = false,
-            destructive_hint = false,
+            destructive_hint = true,
             idempotent_hint = true,
             open_world_hint = true
         ),
@@ -6447,7 +6447,7 @@ impl Longbridge {
         title = "Restart Grid Order",
         annotations(
             read_only_hint = false,
-            destructive_hint = false,
+            destructive_hint = true,
             idempotent_hint = true,
             open_world_hint = true
         ),
@@ -11734,9 +11734,12 @@ mod jq_catalog_tests {
                     .as_array()
                     .expect("published schema has branches");
                 assert!(
-                    branches
-                        .iter()
-                        .any(|branch| branch["required"] == serde_json::json!(["jq_result"])),
+                    branches.iter().any(|branch| {
+                        branch["properties"]["_outcome"]["const"] == "jq"
+                            && branch["required"].as_array().is_some_and(|required| {
+                                required.contains(&serde_json::json!("jq_result"))
+                            })
+                    }),
                     "{} must publish a jq_result branch for arbitrary _jq output",
                     tool.name
                 );
@@ -12385,7 +12388,7 @@ mod write_result_contract_tests {
         let result = attach_structured("now", false, result);
         assert_eq!(
             result.structured_content,
-            Some(json!({ "now": text })),
+            Some(json!({ "_outcome": "data", "now": text })),
             "structuredContent carries the timestamp as {{now}}"
         );
     }

@@ -88,7 +88,10 @@ engine's jq-compatible syntax; no separate `jq` executable is needed.
 
 Every tool publishes an `outputSchema` in `tools/list`, and every successful
 call returns `structuredContent` that matches it. MCP requires the schema root
-to be an object, so the schema is an object with one branch per outcome:
+to be an object, so the schema is an object with one branch per outcome.
+Every branch requires `_outcome`, a constant naming it (`data`, `jq`, `error`,
+`dry_run` or `unvalidated`), so a client can tell the branches apart; it is set
+in `structuredContent` only, never in the text content:
 
 - **Data**: the tool's response. An object is returned as it is; a tool whose
   response is a JSON array (for example `quote` or `candlesticks`) puts it under
@@ -112,7 +115,8 @@ Responses are capped at 36,000 bytes of text, published per tool as
 longest arrays, keeping valid JSON. The text starts with a `[TRUNCATED …]` note,
 and a machine-readable `_truncated` marker (`arrays[{path, kept, total,
 kept_items, rest_jq}]`, `full_bytes`) appears in the result `_meta` and in
-`structuredContent` next to the data, `items` or `jq_result`. `rest_jq` is a
+`structuredContent` next to the data, `items` or `jq_result`; its schema is
+defined once per tool under `$defs` and referenced from both branches. `rest_jq` is a
 `_jq` slice of the full response that returns the items left out.
 
 A size argument outside its published range (`limit`, `count`, `page_size`,
