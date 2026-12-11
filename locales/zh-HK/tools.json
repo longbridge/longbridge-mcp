@@ -565,7 +565,7 @@
     },
     "finance_calendar": {
       "title": "財經日曆",
-      "description": "按日列出某一類別的預定事件：業績（report）、CPI、非農、利率決議等宏觀數據（macrodata）、派息、拆合股、IPO 或休市（closed）。單隻股票自身的事件請用 corp_action。start_date 預設今天（UTC），end_date 預設 start_date 加 7 天；每次最多 31 天（更長時返回首 31 天並帶 partial: true）。只關心一個市場時請傳 market：不篩選的業績數據會被截斷。返回 {list[]{date, count, infos[]}}；infos 少於 count 表示當天不完整。report、macrodata、closed 的時間為市場當地時間，其餘為 UTC。",
+      "description": "按日列出某一類別的預定事件：業績（report）、CPI、非農、利率決議等宏觀數據（macrodata）、派息、拆合股、IPO 或休市（closed）。單隻股票自身的事件請用 corp_action。start_date 預設今天（UTC），end_date 預設 start_date 加 7 天；每次最多 31 天（更長時返回首 31 天並帶 partial: true）。只關心一個市場時請傳 market：不篩選的業績數據會被截斷。返回 {list[]{date, count, infos[]}}；infos 少於 count 表示當天不完整。date 是 UTC+8 的日期（美東中午之後的美股事件會落在後一天），按 infos[].datetime 判斷當地日期。report、macrodata、closed 的時間為市場當地時間，其餘為 UTC。",
       "properties": {
         "market": "可選市場篩選：HK、US、CN、SG、JP、UK、DE、AU，省略則包含所有市場",
         "start_date": "起始日期（`YYYY-MM-DD`，含當日），預設為今天（UTC）",

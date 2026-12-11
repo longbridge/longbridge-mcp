@@ -58,11 +58,7 @@ pub fn rewrite(
         };
         let used = !arguments.contains_key(*new);
         arguments.entry(new.to_string()).or_insert(value);
-        rewritten.push(Renamed {
-            old,
-            new,
-            used,
-        });
+        rewritten.push(Renamed { old, new, used });
     }
     rewritten
 }

@@ -565,7 +565,7 @@
     },
     "finance_calendar": {
       "title": "财经日历",
-      "description": "按日列出某一类别的预定事件：财报（report）、CPI、非农、利率决议等宏观数据（macrodata）、分红、拆合股、IPO 或休市（closed）。单只股票自身的事件请用 corp_action。start_date 默认今天（UTC），end_date 默认 start_date 加 7 天；每次最多 31 天（更长时返回前 31 天并带 partial: true）。只关心一个市场时请传 market：不筛选的财报数据会被截断。返回 {list[]{date, count, infos[]}}；infos 少于 count 表示当天不完整。report、macrodata、closed 的时间为市场当地时间，其余为 UTC。",
+      "description": "按日列出某一类别的预定事件：财报（report）、CPI、非农、利率决议等宏观数据（macrodata）、分红、拆合股、IPO 或休市（closed）。单只股票自身的事件请用 corp_action。start_date 默认今天（UTC），end_date 默认 start_date 加 7 天；每次最多 31 天（更长时返回前 31 天并带 partial: true）。只关心一个市场时请传 market：不筛选的财报数据会被截断。返回 {list[]{date, count, infos[]}}；infos 少于 count 表示当天不完整。date 是 UTC+8 的日期（美东中午之后的美股事件会落在后一天），按 infos[].datetime 判断当地日期。report、macrodata、closed 的时间为市场当地时间，其余为 UTC。",
       "properties": {
         "market": "可选的市场过滤：HK、US、CN、SG、JP、UK、DE、AU，省略则包含所有市场",
         "start_date": "起始日期（`yyyy-mm-dd`，含当日），可选，默认为今天（UTC）",

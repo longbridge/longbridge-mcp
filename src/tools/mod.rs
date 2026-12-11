@@ -4768,7 +4768,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::market::FinanceCalendarResponse>(),
-        description = "List scheduled events by day for one category: earnings (report), macro releases like CPI, NFP, rate decisions (macrodata), dividends, splits, IPOs or market closures (closed). For one stock's own events use corp_action. start_date defaults to today (UTC), end_date to start_date + 7 days; at most 31 days per call (longer returns the first 31 with partial: true). Pass market when only one matters: unfiltered earnings get truncated. Returns {list[]{date, count, infos[]}}; fewer infos than count means an incomplete day. report, macrodata, closed times are market-local; others UTC."
+        description = "List scheduled events by day for one category: earnings (report), macro data (macrodata), dividends, splits, IPOs or market closures (closed). For one stock's own events use corp_action. start_date defaults to today (UTC), end_date to start_date + 7 days; at most 31 days per call (longer: the first 31 with partial: true). Pass market if only one matters: unfiltered earnings get truncated. Returns {list[]{date, count, infos[]}}; fewer infos than count: incomplete day. date is a UTC+8 day (US events after noon ET fall a day later). Times are market-local for report, macrodata, closed, else UTC."
     )]
     async fn finance_calendar(
         &self,

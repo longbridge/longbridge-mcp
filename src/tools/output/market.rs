@@ -569,7 +569,9 @@ pub struct FinanceCalendarResponse {
 /// One date of `finance_calendar`'s `list`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct FinanceCalendarBucket {
-    /// Bucket date (yyyy-mm-dd).
+    /// Bucket date (yyyy-mm-dd), a UTC+8 calendar day rather than the
+    /// exchange's local day: a US event at 12:30 New York time on 2026-12-09
+    /// is listed under 2026-12-10. Read the event's `datetime` for its local day.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
     /// Total events on this date for the query, as reported upstream. When it

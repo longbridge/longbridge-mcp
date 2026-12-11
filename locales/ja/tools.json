@@ -565,7 +565,7 @@
     },
     "finance_calendar": {
       "title": "経済カレンダー",
-      "description": "1 つのカテゴリの予定イベントを日ごとに一覧します：決算（report）、CPI・雇用統計・政策金利などのマクロ指標（macrodata）、配当、株式分割・併合、IPO、休場（closed）。個別銘柄自身のイベントには corp_action を使ってください。start_date の既定は今日（UTC）、end_date の既定は start_date の 7 日後。1 回で最大 31 日（それより長いと最初の 31 日を partial: true 付きで返します）。1 市場だけが対象なら market を指定してください：絞り込まない決算データは切り詰められます。返り値は {list[]{date, count, infos[]}}。infos が count より少ない日は不完全です。report、macrodata、closed の時刻は市場の現地時間、その他は UTC です。",
+      "description": "1 つのカテゴリの予定イベントを日ごとに一覧します：決算（report）、CPI・雇用統計・政策金利などのマクロ指標（macrodata）、配当、株式分割・併合、IPO、休場（closed）。個別銘柄自身のイベントには corp_action を使ってください。start_date の既定は今日（UTC）、end_date の既定は start_date の 7 日後。1 回で最大 31 日（それより長いと最初の 31 日を partial: true 付きで返します）。1 市場だけが対象なら market を指定してください：絞り込まない決算データは切り詰められます。返り値は {list[]{date, count, infos[]}}。infos が count より少ない日は不完全です。date は UTC+8 の日付です（米東部時間の正午以降の米国イベントは翌日に入ります）。現地の日付は infos[].datetime で判断してください。report、macrodata、closed の時刻は市場の現地時間、その他は UTC です。",
       "properties": {
         "market": "任意の市場フィルター：HK、US、CN、SG、JP、UK、DE、AU。省略するとすべての市場を含みます",
         "start_date": "開始日（`yyyy-mm-dd`、当日を含む）。任意で、デフォルトは今日（UTC）です",

@@ -39,6 +39,9 @@ pub struct TopicIdParam {
     pub topic_id: String,
 }
 
+/// Every `topic_type` `topic_create` accepts.
+pub const TOPIC_TYPE_VALUES: &[&str] = &["post", "article"];
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct TopicCreateParam {
     /// Topic title. Required when topic_type is "article", optional for "post".
@@ -49,7 +52,8 @@ pub struct TopicCreateParam {
     #[serde(default, deserialize_with = "tolerant_option_vec_string")]
     #[schemars(extend("maxItems" = 10))]
     pub symbols: Option<Vec<String>>,
-    /// Topic type: "post" (default, plain text) or "article" (Markdown, title required).
+    /// Topic type: `post` (default, plain text) or `article` (Markdown, title required).
+    #[schemars(extend("enum" = TOPIC_TYPE_VALUES, "default" = "post"))]
     pub topic_type: Option<String>,
 }
 
