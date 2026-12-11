@@ -23,13 +23,25 @@ const RENAMES: &[(&str, &[&str])] = &[
     ("report_type", &["report_period"]),
 ];
 
+/// One older parameter name found in a call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Renamed {
+    /// The older name the caller used.
+    pub old: &'static str,
+    /// The current name it was rewritten to.
+    pub new: &'static str,
+    /// Whether the call runs with the older name's value: `false` when the
+    /// current name was given too and won.
+    pub used: bool,
+}
+
 /// Renames every older parameter name in `arguments` that the tool's schema
-/// no longer lists but whose current name it does. Returns the older names
-/// that were rewritten.
+/// no longer lists but whose current name it does. Returns each older name
+/// found, with the name it became.
 pub fn rewrite(
     input_schema: &Map<String, Value>,
     arguments: &mut Map<String, Value>,
-) -> Vec<&'static str> {
+) -> Vec<Renamed> {
     let Some(properties) = input_schema.get("properties").and_then(Value::as_object) else {
         return Vec::new();
     };
@@ -44,8 +56,13 @@ pub fn rewrite(
         let Some(value) = arguments.remove(*old) else {
             continue;
         };
+        let used = !arguments.contains_key(*new);
         arguments.entry(new.to_string()).or_insert(value);
-        rewritten.push(*old);
+        rewritten.push(Renamed {
+            old,
+            new,
+            used,
+        });
     }
     rewritten
 }
@@ -72,7 +89,10 @@ mod tests {
             .as_object()
             .expect("arguments are an object")
             .clone();
-        let names = rewrite(&schema(params), &mut arguments);
+        let names = rewrite(&schema(params), &mut arguments)
+            .into_iter()
+            .map(|renamed| renamed.old)
+            .collect();
         (Value::Object(arguments), names)
     }
 
@@ -108,6 +128,32 @@ mod tests {
             rewritten(&["page_size"], json!({"size": 5000, "page_size": 20})),
             (json!({"page_size": 20}), vec!["size"]),
             "the older duplicate is dropped"
+        );
+    }
+
+    #[test]
+    fn a_rename_says_whether_its_value_was_used() {
+        let mut arguments =
+            json!({"size": 5000, "start": "2026-01-01", "start_date": "2026-02-01"})
+                .as_object()
+                .expect("arguments are an object")
+                .clone();
+        let renamed = rewrite(&schema(&["page_size", "start_date"]), &mut arguments);
+        assert_eq!(
+            renamed,
+            vec![
+                Renamed {
+                    old: "size",
+                    new: "page_size",
+                    used: true
+                },
+                Renamed {
+                    old: "start",
+                    new: "start_date",
+                    used: false
+                },
+            ],
+            "start_date was given too, so the older start was dropped"
         );
     }
 

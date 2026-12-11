@@ -1440,10 +1440,23 @@ fn restricted_version(ctx: &RequestContext<RoleServer>) -> Option<RestrictedVers
 
 /// Server instructions on `/public`. Its callers never sign in to us, so the
 /// text names no brand (see `public_text_names_no_brand`).
+/// How a failed call is reported, appended to the instructions of the
+/// restricted endpoints, which replace the main endpoint's instructions (the
+/// main endpoint carries the same sentence in its own text).
+const ERROR_INSTRUCTIONS: &str = "On failure, tools return a JSON envelope with `error_code`, `error_reason` (what went wrong, e.g. `no_data`, `scope_missing`, `history_quota_exhausted`) and `recoverable`, which says what to do next: `reauth` (re-authenticate, then retry), `backoff` (wait, then retry), `fix_params` (fix the arguments, then retry) or `none` (do not retry; tell the user). `retryable` only says whether the identical call could succeed later; `retryable: false` with `fix_params` still means fix the arguments and call again.";
+
 const PUBLIC_INSTRUCTIONS: &str = "Public market-data endpoint — login-free market data for US, \
      HK, A-share, and SG markets: quotes, charts, order-book depth, fundamentals, valuations, \
      analyst research, news, filings and screeners. No account, portfolio, order or watchlist \
      access. On a rate-limit error, wait before retrying.";
+
+/// How a failed call is reported on `/public`, where nobody signs in, so
+/// there is nothing to re-authorize.
+const PUBLIC_ERROR_INSTRUCTIONS: &str = "On failure, tools return a JSON envelope with \
+     `error_code`, `error_reason` (what went wrong, e.g. `no_data`, `rate_limited`) and \
+     `recoverable`: `backoff` (wait, then retry), `fix_params` (fix the arguments, then retry) or \
+     `none` (do not retry). `retryable: false` with `fix_params` still means fix the arguments \
+     and call again.";
 
 /// Brand names that must not reach a `/public` caller, lowercase.
 const BRAND_NAMES: [&str; 4] = ["longbridge", "longport", "长桥", "長橋"];
@@ -2166,11 +2179,20 @@ fn prepare_arguments(
     let Some(tool) = cached_router().get(name) else {
         return Ok(Vec::new());
     };
-    for old in support::legacy_params::rewrite(&tool.input_schema, arguments) {
-        crate::metrics::record_legacy_param(tool_label(name), old);
+    let renamed = support::legacy_params::rewrite(&tool.input_schema, arguments);
+    for rename in &renamed {
+        crate::metrics::record_legacy_param(tool_label(name), rename.old);
     }
     support::enum_args::normalize_arguments(&tool.input_schema, arguments);
-    support::arg_bounds::check(&tool.input_schema, arguments)
+    let mut clamps = support::arg_bounds::check(&tool.input_schema, arguments)?;
+    // A clamp names the current parameter; say which name the caller used.
+    for clamp in &mut clamps {
+        clamp.passed_as = renamed
+            .iter()
+            .find(|rename| rename.used && rename.new == clamp.param)
+            .map(|rename| rename.old.to_string());
+    }
+    Ok(clamps)
 }
 
 /// Key of the size arguments clamped into range, in a result's `_meta`.
@@ -2202,10 +2224,22 @@ fn report_clamps(
 /// left out: size arguments clamped (`_meta.clamped`) and an order list cut
 /// to a page (`_meta.page`). Most clients show the model only the content,
 /// never `_meta`, so without the note a model reads a partial list as the
-/// whole answer. The note goes first; the data stays the last text block,
-/// where [`attach_structured`] and truncation expect it.
+/// whole answer.
+///
+/// The first block stays what it was, since some clients show only that one
+/// and scripts parse it: on a trimmed result the note joins the truncation
+/// note there, and otherwise it goes after the data. Error envelopes and dry
+/// runs get no note: nothing ran, so nothing was left out.
 fn note_meta(mut result: CallToolResult) -> CallToolResult {
     if result.is_error == Some(true) {
+        return result;
+    }
+    let outcome = result
+        .structured_content
+        .as_ref()
+        .and_then(|structured| structured.get(support::output_contract::OUTCOME))
+        .and_then(serde_json::Value::as_str);
+    if matches!(outcome, Some("error" | "dry_run")) {
         return result;
     }
     let Some(meta) = result.meta.as_ref() else {
@@ -2214,11 +2248,15 @@ fn note_meta(mut result: CallToolResult) -> CallToolResult {
     let mut notes = Vec::new();
     if let Some(clamps) = meta.get(CLAMPED).and_then(serde_json::Value::as_array) {
         for clamp in clamps {
+            let param = clamp["param"].as_str().unwrap_or("a size argument");
+            let named = match clamp["passed_as"].as_str() {
+                Some(old) => format!("{param} (passed as {old})"),
+                None => param.to_string(),
+            };
             notes.push(format!(
-                "{} was {} and ran as {}.",
-                clamp["param"].as_str().unwrap_or("a size argument"),
-                clamp["requested"],
-                clamp["used"]
+                "{named} was {} and ran as {}.",
+                plain(&clamp["requested"]),
+                plain(&clamp["used"])
             ));
         }
     }
@@ -2233,12 +2271,26 @@ fn note_meta(mut result: CallToolResult) -> CallToolResult {
             page["page"].as_u64().map_or(2, |p| p + 1)
         ));
     }
-    if !notes.is_empty() {
-        result
-            .content
-            .insert(0, ContentBlock::text(format!("Note: {}", notes.join(" "))));
+    if notes.is_empty() {
+        return result;
+    }
+    let note = format!("Note: {}", notes.join(" "));
+    if support::response_limit::is_trimmed(&result)
+        && let Some(first) = result.content[0].as_text()
+    {
+        result.content[0] = ContentBlock::text(format!("{} {note}", first.text));
+    } else {
+        result.content.push(ContentBlock::text(note));
     }
     result
+}
+
+/// A JSON scalar as a person writes it: strings without their quotes.
+fn plain(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
 }
 
 fn extract_context(ctx: &RequestContext<RoleServer>) -> Result<McpContext, McpError> {
@@ -7807,14 +7859,17 @@ impl ServerHandler for Longbridge {
             // self-contained (clients surface the first ~512 chars).
             info.instructions = Some(match version {
                 RestrictedVersion::V2 => {
-                    "Longbridge MCP — market analysis and portfolio insight for US, HK, A-share, \
+                    format!(
+                        "Longbridge MCP — market analysis and portfolio insight for US, HK, A-share, \
                      and SG markets. Provides live quotes, charts, order-book depth, fundamentals, \
                      valuations, analyst research, news, filings, screeners, watchlists, and \
                      read-only account, portfolio, and order history. Does not place, modify, or \
-                     cancel orders."
-                        .to_string()
+                     cancel orders. {ERROR_INSTRUCTIONS}"
+                    )
                 }
-                RestrictedVersion::Public => PUBLIC_INSTRUCTIONS.to_string(),
+                RestrictedVersion::Public => {
+                    format!("{PUBLIC_INSTRUCTIONS} {PUBLIC_ERROR_INSTRUCTIONS}")
+                }
             });
         }
         // Several tools return a different shape for US accounts. The model
@@ -9132,6 +9187,27 @@ mod tests {
                  (add it with V2 or 0)"
             );
         }
+    }
+
+    /// The restricted endpoints replace the main instructions, so they carry
+    /// their own copy of how errors are reported; `/public` has no sign-in,
+    /// so it never mentions re-authorizing, and it names no brand.
+    #[test]
+    fn restricted_endpoints_explain_the_error_envelope() {
+        for text in [super::ERROR_INSTRUCTIONS, super::PUBLIC_ERROR_INSTRUCTIONS] {
+            assert!(
+                text.contains("error_reason") && text.contains("fix_params"),
+                "{text}"
+            );
+        }
+        assert!(
+            !super::PUBLIC_ERROR_INSTRUCTIONS.contains("reauth"),
+            "nothing to re-authorize on /public"
+        );
+        assert!(
+            !super::names_brand(super::PUBLIC_ERROR_INSTRUCTIONS),
+            "public error instructions"
+        );
     }
 
     /// `/public` callers never sign in to us: the text this server writes for
@@ -12258,8 +12334,10 @@ mod write_result_contract_tests {
                 .iter()
                 .map(support::arg_bounds::Clamp::to_json)
                 .collect::<Vec<_>>(),
-            vec![json!({"param": "page_size", "requested": 5000, "used": 100})],
-            "the clamp is reported under the current name"
+            vec![
+                json!({"param": "page_size", "requested": 5000, "used": 100, "passed_as": "size"})
+            ],
+            "the clamp is reported under the current name, with the name the caller used"
         );
         let mut args = arguments(json!({"size": 5000, "page_size": 10}));
         prepare_arguments("screener_search", &mut args).expect("within bounds");
@@ -12276,6 +12354,7 @@ mod write_result_contract_tests {
             param: "count".into(),
             requested: json!(0),
             used: json!(1),
+            passed_as: None,
         };
         let result = report_clamps(
             CallToolResult::success(vec![ContentBlock::text("[]")]),
@@ -12294,30 +12373,35 @@ mod write_result_contract_tests {
         assert!(untouched.meta.is_none(), "no clamp, no _meta");
     }
 
+    fn texts(result: &CallToolResult) -> Vec<String> {
+        result
+            .content
+            .iter()
+            .filter_map(|content| content.as_text())
+            .map(|text| text.text.clone())
+            .collect()
+    }
+
     #[test]
-    fn meta_about_left_out_rows_is_repeated_in_the_text() {
+    fn meta_about_left_out_rows_is_repeated_after_the_data() {
         let clamp = support::arg_bounds::Clamp {
-            param: "count".into(),
-            requested: json!(5000),
-            used: json!(1000),
+            param: "page_size".into(),
+            requested: json!("5000"),
+            used: json!(100),
+            passed_as: Some("size".into()),
         };
         let result = note_meta(report_clamps(
             CallToolResult::success(vec![ContentBlock::text("[1]")]),
             &[clamp],
         ));
-        let texts: Vec<_> = result
-            .content
-            .iter()
-            .filter_map(|content| content.as_text())
-            .map(|text| text.text.clone())
-            .collect();
-        assert_eq!(texts.len(), 2, "a note, then the data: {texts:?}");
+        let blocks = texts(&result);
+        assert_eq!(blocks.len(), 2, "the data, then a note: {blocks:?}");
+        assert_eq!(blocks[0], "[1]", "the first block is still the data");
         assert!(
-            texts[0].contains("count was 5000 and ran as 1000"),
-            "{}",
-            texts[0]
+            blocks[1].contains("page_size (passed as size) was 5000 and ran as 100"),
+            "the note names the old name and has no quotes: {}",
+            blocks[1]
         );
-        assert_eq!(texts[1], "[1]", "the data stays last");
 
         let mut paged = CallToolResult::success(vec![ContentBlock::text("[1]")]);
         paged
@@ -12327,8 +12411,7 @@ mod write_result_contract_tests {
                 "page".into(),
                 json!({"page": 1, "page_size": 50, "total": 120, "has_more": true}),
             );
-        let paged = note_meta(paged);
-        let note = &paged.content[0].as_text().expect("a note").text;
+        let note = texts(&note_meta(paged))[1].clone();
         assert!(
             note.contains("page 1") && note.contains("of 120") && note.contains("page=2"),
             "{note}"
@@ -12336,6 +12419,80 @@ mod write_result_contract_tests {
 
         let plain = note_meta(CallToolResult::success(vec![ContentBlock::text("[1]")]));
         assert_eq!(plain.content.len(), 1, "nothing left out, no note");
+    }
+
+    #[test]
+    fn a_clamp_on_a_trimmed_result_joins_the_truncation_note() {
+        let big = format!(
+            "[{}]",
+            vec!["\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\""; 2_000].join(",")
+        );
+        let (trimmed, cut) =
+            support::response_limit::limit(CallToolResult::success(vec![ContentBlock::text(big)]));
+        assert!(cut, "the result is over the limit");
+        let clamp = support::arg_bounds::Clamp {
+            param: "count".into(),
+            requested: json!(5000),
+            used: json!(1000),
+            passed_as: None,
+        };
+        let result = note_meta(report_clamps(trimmed, &[clamp]));
+        let blocks = texts(&result);
+        assert_eq!(
+            blocks.len(),
+            2,
+            "still a note block and a data block: {blocks:?}"
+        );
+        assert!(
+            blocks[0].starts_with("[TRUNCATED") && blocks[0].contains("count was 5000"),
+            "the truncation note stays first and carries the clamp: {}",
+            blocks[0]
+        );
+        assert!(
+            serde_json::from_str::<serde_json::Value>(&blocks[1]).is_ok(),
+            "the data block stays plain JSON"
+        );
+        assert!(
+            support::response_limit::is_trimmed(&result),
+            "it still reads as a trimmed result"
+        );
+    }
+
+    #[test]
+    fn error_envelopes_get_no_note() {
+        let mut envelope = CallToolResult::success(vec![ContentBlock::text(
+            r#"{"error_code":301604,"recoverable":"none"}"#,
+        )]);
+        envelope.structured_content = Some(json!({"_outcome": "error"}));
+        let clamp = support::arg_bounds::Clamp {
+            param: "count".into(),
+            requested: json!(5000),
+            used: json!(1000),
+            passed_as: None,
+        };
+        let result = note_meta(report_clamps(envelope, &[clamp]));
+        assert_eq!(
+            result.content.len(),
+            1,
+            "nothing ran, so nothing was left out"
+        );
+    }
+
+    #[test]
+    fn a_clamp_reports_the_name_the_caller_used() {
+        let mut args = arguments(json!({"size": 5000}));
+        let clamps = prepare_arguments("screener_search", &mut args).expect("a size is clamped");
+        assert_eq!(
+            clamps.first().and_then(|clamp| clamp.passed_as.as_deref()),
+            Some("size"),
+            "the caller passed the size as size"
+        );
+        let mut args = arguments(json!({"page_size": 5000}));
+        let clamps = prepare_arguments("screener_search", &mut args).expect("a size is clamped");
+        assert_eq!(
+            clamps.first().and_then(|clamp| clamp.passed_as.clone()),
+            None
+        );
     }
 
     #[test]

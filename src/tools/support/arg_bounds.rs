@@ -24,12 +24,20 @@ pub struct Clamp {
     pub requested: Value,
     /// The value the call ran with.
     pub used: Value,
+    /// The older parameter name the caller passed the value under, when it
+    /// was rewritten to `param` (see `support::legacy_params`).
+    pub passed_as: Option<String>,
 }
 
 impl Clamp {
     /// The clamp as reported in a result's `_meta.clamped`.
     pub fn to_json(&self) -> Value {
-        json!({ "param": self.param, "requested": self.requested, "used": self.used })
+        let mut out =
+            json!({ "param": self.param, "requested": self.requested, "used": self.used });
+        if let Some(old) = &self.passed_as {
+            out["passed_as"] = json!(old);
+        }
+        out
     }
 }
 
@@ -113,6 +121,7 @@ fn clamp_size(name: &str, schema: &Value, value: &mut Value) -> Option<Clamp> {
         param: name.to_string(),
         requested,
         used: Value::Number(Number::from(used)),
+        passed_as: None,
     })
 }
 
@@ -199,12 +208,14 @@ mod tests {
                 Clamp {
                     param: "count".into(),
                     requested: json!(5000),
-                    used: json!(1000)
+                    used: json!(1000),
+                    passed_as: None
                 },
                 Clamp {
                     param: "page_size".into(),
                     requested: json!("0"),
-                    used: json!(1)
+                    used: json!(1),
+                    passed_as: None
                 },
             ],
             "each clamp names the requested and the used value"

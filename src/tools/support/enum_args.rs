@@ -4,10 +4,11 @@
 //! A model that writes `"hk"`, `"monthly"` or `"close-at-last"` where the
 //! schema advertises `"HK"`, `"Monthly"` or `"close_at_last"` means the
 //! advertised value; failing that call only makes it probe again. When a
-//! string matches exactly one advertised value once surrounding spaces and
-//! `_` / `-` / space separators are ignored (and, for values without a digit,
-//! case), it is replaced by that value. Case is kept for values with a digit,
-//! where it carries meaning: `1M` (a month) must not become `1m` (a minute).
+//! string matches exactly one advertised value once surrounding spaces,
+//! `_` / `-` / space separators and case are ignored, it is replaced by that
+//! value. Case is kept only for a number followed by `m` or `M`, where it
+//! carries meaning: `1M` (a month) must not become `1m` (a minute). Other
+//! values with digits (`lt_3`, `1Y`, `RCT_5`) still fold case.
 //! Anything else is left untouched for the tool's own parser, so aliases and
 //! legacy codes that the enum does not list (`1h`, `"0"`) keep working.
 
@@ -100,15 +101,25 @@ fn canonicalize(value: &mut Value, allowed: &[Value]) {
 }
 
 /// The key two spellings of one choice share: `s` with spaces, `_` and `-`
-/// removed, lowercased unless it contains a digit. In `1m` / `1M` case is the
-/// difference between a minute and a month, so it must match exactly.
+/// removed, and lowercased unless it is a number followed by `m` or `M`. In
+/// `1m` / `1M` case is the difference between a minute and a month, so it
+/// must match exactly; nowhere else does case change the meaning.
 pub fn loose_key(s: &str) -> String {
-    let kept = s.chars().filter(|c| !matches!(c, ' ' | '_' | '-'));
-    if s.chars().any(|c| c.is_ascii_digit()) {
-        kept.collect()
+    let kept: String = s
+        .chars()
+        .filter(|c| !matches!(c, ' ' | '_' | '-'))
+        .collect();
+    if is_minute_or_month(&kept) {
+        kept
     } else {
-        kept.flat_map(char::to_lowercase).collect()
+        kept.to_lowercase()
     }
+}
+
+/// Whether `s` is digits followed by a single `m` or `M`, such as `5m`.
+fn is_minute_or_month(s: &str) -> bool {
+    s.strip_suffix(['m', 'M'])
+        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
 }
 
 #[cfg(test)]
@@ -190,6 +201,19 @@ mod tests {
         let mut day = json!("DAY");
         canonicalize(&mut day, &periods);
         assert_eq!(day, json!("day"), "letters-only values still fold case");
+    }
+
+    #[test]
+    fn other_values_with_a_digit_still_fold_case() {
+        let mut lower = json!("lt_3");
+        canonicalize(&mut lower, &[json!("LT_3"), json!("Between_3_6")]);
+        assert_eq!(lower, json!("LT_3"), "a warrant expiry range folds case");
+        let mut year = json!("1Y");
+        canonicalize(&mut year, &[json!("1y"), json!("3y")]);
+        assert_eq!(year, json!("1y"), "a year has one meaning in either case");
+        let mut recent = json!("RCT_5");
+        canonicalize(&mut recent, &[json!("rct_1"), json!("rct_5")]);
+        assert_eq!(recent, json!("rct_5"), "a broker-holding period folds case");
     }
 
     #[test]
