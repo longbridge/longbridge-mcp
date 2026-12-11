@@ -89,13 +89,14 @@ engine's jq-compatible syntax; no separate `jq` executable is needed.
 Every tool publishes an `outputSchema` in `tools/list`, and every successful
 call returns `structuredContent` that matches it. MCP requires the schema root
 to be an object, so the schema is an object with one branch per outcome.
-Every branch requires `_outcome`, a constant naming it (`data`, `jq`, `error`,
-`dry_run` or `unvalidated`), so a client can tell the branches apart; it is set
-in `structuredContent` only, never in the text content:
+Every branch requires `_outcome`, a constant naming it (`data`, `array`, `jq`,
+`error`, `dry_run` or `unvalidated`), so a client can tell the branches apart;
+it is set in `structuredContent` only, never in the text content:
 
-- **Data**: the tool's response. An object is returned as it is; a tool whose
-  response is a JSON array (for example `quote` or `candlesticks`) puts it under
-  `items`. The text content is unchanged: it still holds the top-level array.
+- **Data** (`data`): the tool's response when it is an object, as it is.
+- **Array** (`array`): a tool whose response is a JSON array (for example
+  `quote` or `candlesticks`) puts it under `items`. The text content is
+  unchanged: it still holds the top-level array.
 - **`_jq`**: the filter's output, any JSON value, under `jq_result`.
 - **Error**: an error reported without failing the call (no data, no
   market-data access) is the error envelope itself: `error_code`,
@@ -127,6 +128,12 @@ the content, both are also repeated in a `Note:` text block before the data.
 `structuredContent` repeats the data that is already in the text content, so a
 client that reads both receives roughly twice the payload. Clients that pass
 tool results to a model should pass one of the two.
+
+A client that hands `structuredContent` to code written against the plain
+response (a code-mode sandbox, for example) gets that response back by branch:
+`array` → `items`, `jq` → `jq_result`, `unvalidated` → `unvalidated`, and any
+other outcome → the object without `_outcome`. Unwrap by `_outcome`, never by
+shape.
 
 Typed data schemas, without the outcome branches, also remain available through
 `resources/list` and `resources/read` at `lb://tools/{tool-name}/output-schema`.

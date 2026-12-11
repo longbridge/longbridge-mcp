@@ -21,11 +21,15 @@
 //!   and counted so the schema gets fixed, rather than failing a client that
 //!   validates `structuredContent`.
 //!
-//! Every branch requires `_outcome`, a constant naming it (`data`, `jq`,
-//! `error`, `dry_run`, `unvalidated`). It is set in `structuredContent` only,
-//! never in the text, and lets a client that generates types from the schema
-//! tell the branches apart: most data branches have no required field of
-//! their own and would otherwise match any object.
+//! Every branch requires `_outcome`, a constant naming it (`data`, `array`,
+//! `jq`, `error`, `dry_run`, `unvalidated`). It is set in `structuredContent`
+//! only, never in the text, and lets a client that generates types from the
+//! schema tell the branches apart: most data branches have no required field
+//! of their own and would otherwise match any object. `array` is a tool whose
+//! response is an array, wrapped under `items`; it is kept apart from `data`
+//! because some object responses have a single `items` field of their own
+//! (`corp_action`, `forecast_eps`, `industry_rank`), so a client unwrapping
+//! `{items}` by shape would turn those objects into arrays.
 //!
 //! A response trimmed to fit the client's size limit carries `_truncated`
 //! (see `support::response_limit`) next to its data or `jq_result`, declared
@@ -114,19 +118,22 @@ pub fn advertised(data: &Map<String, Value>, writes: bool) -> Map<String, Value>
     data.remove("$schema");
     defs.insert(TRUNCATION_DEF.into(), marker_schema());
     let marker = json!({ "$ref": format!("#/$defs/{TRUNCATION_DEF}") });
-    let mut data_branch = if is_array_schema(&data) {
-        json!({
+    let data_branch = if is_array_schema(&data) {
+        let mut branch = json!({
             "type": "object",
             "properties": { ITEMS: Value::Object(data), TRUNCATED: marker.clone() },
             "required": [ITEMS]
-        })
+        });
+        discriminate(&mut branch, "array");
+        branch
     } else {
         if let Some(Value::Object(properties)) = data.get_mut("properties") {
             properties.insert(TRUNCATED.into(), marker.clone());
         }
-        Value::Object(data)
+        let mut branch = Value::Object(data);
+        discriminate(&mut branch, "data");
+        branch
     };
-    discriminate(&mut data_branch, "data");
     let mut jq_branch = json!({
         "type": "object",
         "properties": { JQ_RESULT: {}, TRUNCATED: marker },
@@ -198,7 +205,7 @@ pub fn structured(
     }
     let root = Value::Object(data.clone());
     match validate(&value, &root, &root, "") {
-        Ok(()) if value.is_array() => (labelled(single(ITEMS, value), "data"), None),
+        Ok(()) if value.is_array() => (labelled(single(ITEMS, value), "array"), None),
         Ok(()) if value.is_object() => (labelled(value, "data"), None),
         Ok(()) => (
             unvalidated(value, "the response is not a JSON object or array".into()),
@@ -451,9 +458,26 @@ mod tests {
         let value = json!([{ "symbol": "700.HK" }]);
         assert_eq!(
             structured(&array_schema(), value.clone(), false).0,
-            json!({ "_outcome": "data", "items": value }),
+            json!({ "_outcome": "array", "items": value }),
             "an array response must be wrapped so structured content is an object"
         );
+    }
+
+    #[test]
+    fn an_object_with_its_own_items_field_is_data_not_array() {
+        // corp_action, forecast_eps and industry_rank answer `{items: [...]}`
+        // themselves: a client must be able to tell that from a wrapped array.
+        let own_items = json!({
+            "type": "object",
+            "properties": { "items": { "type": ["array", "null"] } }
+        })
+        .as_object()
+        .expect("schema is an object")
+        .clone();
+        let (value, _) = structured(&own_items, json!({ "items": [1] }), false);
+        assert_eq!(value, json!({ "_outcome": "data", "items": [1] }));
+        let (value, _) = structured(&array_schema(), json!([{ "symbol": "A" }]), false);
+        assert_eq!(value["_outcome"], "array", "{value}");
     }
 
     #[test]
