@@ -2086,6 +2086,18 @@ pub struct ShareholderTradingDetail {
 pub struct ValuationComparisonResponse {
     /// Compared stocks: the requested symbol and its peers.
     pub list: Vec<ValuationComparisonItem>,
+    /// Requested peers whose own request failed (a temporary error); the
+    /// others are still compared. Absent when none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed_symbols: Option<Vec<String>>,
+    /// Requested peers with no comparison data, including unknown symbols.
+    /// Absent when none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_symbols: Option<Vec<String>>,
+    /// Explains `failed_symbols`, `missing_symbols` or history left out by
+    /// default, when any of them applies. Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// One stock in `valuation_comparison`'s `list`.
@@ -2120,8 +2132,10 @@ pub struct ValuationComparisonItem {
     pub div_yld: String,
     /// Total assets, decimal string.
     pub assets: String,
-    /// PE / PB / PS history.
-    pub history: Vec<ValuationComparisonHistoryPoint>,
+    /// PE / PB / PS history. Left out for more than 5 peers unless
+    /// `history` is true, which then keeps the latest 20 points.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub history: Option<Vec<ValuationComparisonHistoryPoint>>,
 }
 
 /// One history point in `valuation_comparison`'s nested `history`.
