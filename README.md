@@ -70,8 +70,8 @@ engine's jq-compatible syntax; no separate `jq` executable is needed.
 
 - Omit `_jq` (or pass `null`) to preserve the original response.
 - One output value is returned directly, multiple values as an array, and no
-  values as `[]`. Scalars and arrays are JSON text; objects also appear in
-  `structuredContent`, containing only the filtered fields.
+  values as `[]`. The text content holds the filter's output; `structuredContent`
+  carries the same value under `jq_result` (see [Output contract](#output-contract)).
 - Plain text responses are available as JSON strings. Multiple content blocks
   without structured content are available as an array.
 - Tool errors and permission/no-data explanations remain unfiltered.
@@ -79,12 +79,64 @@ engine's jq-compatible syntax; no separate `jq` executable is needed.
   If filtering fails at runtime, the response explicitly says the tool already
   executed. Do not automatically retry writes such as placing an order.
 - Environment access, filesystem imports, and logging filters are unavailable.
-  Output is limited to 10,000 values and 8 MiB; exceeding a limit returns an
-  error rather than a partial result.
+  Filter output is limited to 10,000 values and 8 MiB; exceeding either returns
+  an error. Output over the response size cap (below) comes back trimmed, like
+  any tool result, with a note telling you to narrow the filter or append a
+  slice to it.
 
-Because filters can change the response shape, tools do not advertise a fixed
-`outputSchema`. Original typed schemas remain available through `resources/list`
-and `resources/read` at `lb://tools/{tool-name}/output-schema` for schema-backed tools.
+## Output contract
+
+Every tool publishes an `outputSchema` in `tools/list`, and every successful
+call returns `structuredContent` that matches it. MCP requires the schema root
+to be an object, so the schema is an object with one branch per outcome.
+Every branch requires `_outcome`, a constant naming it (`data`, `array`, `jq`,
+`error`, `dry_run` or `unvalidated`), so a client can tell the branches apart;
+it is set in `structuredContent` only, never in the text content:
+
+- **Data** (`data`): the tool's response when it is an object, as it is.
+- **Array** (`array`): a tool whose response is a JSON array (for example
+  `quote` or `candlesticks`) puts it under `items`. The text content is
+  unchanged: it still holds the top-level array.
+- **`_jq`**: the filter's output, any JSON value, under `jq_result`.
+- **Error**: an error reported without failing the call (no data, no
+  market-data access) is the error envelope itself: `error_code`,
+  `error_reason` (a fixed list, branch on it), `message`, `recoverable`
+  (`backoff`, `reauth`, `unauthorized`, `fix_params` or `none`) and
+  `retryable` (whether the identical call could succeed later; a `fix_params`
+  error is still meant to be called again with corrected arguments). A call
+  with `_jq` gets this branch too: errors are never filtered.
+- **Dry run**: the preview of a write that needs confirmation, with
+  `dry_run: true` and the `confirmation_code`, with or without `_jq`.
+- **Unvalidated**: a response that does not match the declared schema is still
+  delivered, under `unvalidated` with a `schema_violation` naming the mismatch,
+  and counted so the schema gets fixed.
+
+Responses are capped at 36,000 bytes of text, published per tool as
+`_meta.max_response_bytes`. A larger response is trimmed by shortening its
+longest arrays, keeping valid JSON. The text starts with a `[TRUNCATED …]` note,
+and a machine-readable `_truncated` marker (`arrays[{path, kept, total,
+kept_items, rest_jq}]`, `full_bytes`) appears in the result `_meta` and in
+`structuredContent` next to the data, `items` or `jq_result`; its schema is
+defined once per tool under `$defs` and referenced from both branches. `rest_jq` is a
+`_jq` slice of the full response that returns the items left out.
+
+A size argument outside its published range (`limit`, `count`, `page_size`,
+`size`) is clamped into it and reported in `_meta.clamped`; an AP order list
+cut to a page reports `_meta.page`. Because most clients show the model only
+the content, both are also repeated in a `Note:` text block before the data.
+
+`structuredContent` repeats the data that is already in the text content, so a
+client that reads both receives roughly twice the payload. Clients that pass
+tool results to a model should pass one of the two.
+
+A client that hands `structuredContent` to code written against the plain
+response (a code-mode sandbox, for example) gets that response back by branch:
+`array` → `items`, `jq` → `jq_result`, `unvalidated` → `unvalidated`, and any
+other outcome → the object without `_outcome`. Unwrap by `_outcome`, never by
+shape.
+
+Typed data schemas, without the outcome branches, also remain available through
+`resources/list` and `resources/read` at `lb://tools/{tool-name}/output-schema`.
 
 ## Connect your own client
 

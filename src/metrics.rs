@@ -124,6 +124,22 @@ static OAUTH_REVOKE_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
     counter
 });
 
+static TOOL_OUTPUT_SCHEMA_VIOLATIONS_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
+    let counter = IntCounterVec::new(
+        Opts::new(
+            "mcp_tool_output_schema_violations_total",
+            "Successful tool results that did not match the tool's published \
+             outputSchema and were passed through as `unvalidated`. Each one is \
+             a schema to fix: code-mode clients typed against it read the wrong \
+             fields.",
+        ),
+        &["tool_name"],
+    )
+    .unwrap();
+    REGISTRY.register(Box::new(counter.clone())).unwrap();
+    counter
+});
+
 static TOOL_TERMINAL_DEGRADED_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
     let counter = IntCounterVec::new(
         Opts::new(
@@ -232,6 +248,28 @@ static AUTH_EXPIRED_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
     counter
 });
 
+static TOOL_LEGACY_PARAM_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
+    let counter = IntCounterVec::new(
+        Opts::new(
+            "mcp_tool_legacy_param_total",
+            "Tool calls that passed a parameter under an older name, rewritten to \
+             the current name before the call ran. When a `param` stays at zero \
+             for a release cycle its alias can be removed.",
+        ),
+        &["tool", "param"],
+    )
+    .unwrap();
+    REGISTRY.register(Box::new(counter.clone())).unwrap();
+    counter
+});
+
+/// Record one older parameter name rewritten to its current name on `tool`.
+pub fn record_legacy_param(tool: &str, param: &str) {
+    TOOL_LEGACY_PARAM_TOTAL
+        .with_label_values(&[tool, param])
+        .inc();
+}
+
 /// Record a request whose bearer token had expired. `client` is a
 /// [`classify_client`] bucket (the HTTP layer has no `CURRENT_CLIENT` yet).
 pub fn record_auth_expired(client: &str) {
@@ -338,6 +376,13 @@ pub fn record_terminal_degraded(tool_name: &str, code: Option<i64>) {
     let code = code.map_or_else(|| "unknown".to_string(), |c| c.to_string());
     TOOL_TERMINAL_DEGRADED_TOTAL
         .with_label_values(&[tool_name, &code, client])
+        .inc();
+}
+
+/// Records a tool result that did not match its published output schema.
+pub fn record_output_schema_violation(tool_name: &str) {
+    TOOL_OUTPUT_SCHEMA_VIOLATIONS_TOTAL
+        .with_label_values(&[tool_name])
         .inc();
 }
 
@@ -475,6 +520,18 @@ mod tests {
             .with_label_values(&["authorization_code", "success"])
             .get();
         assert_eq!(after - before, 1);
+    }
+
+    #[test]
+    fn record_legacy_param_increments() {
+        let before = TOOL_LEGACY_PARAM_TOTAL
+            .with_label_values(&["legacy_test_tool", "size"])
+            .get();
+        record_legacy_param("legacy_test_tool", "size");
+        let after = TOOL_LEGACY_PARAM_TOTAL
+            .with_label_values(&["legacy_test_tool", "size"])
+            .get();
+        assert_eq!(after - before, 1, "one rewrite counts once");
     }
 
     #[test]

@@ -26,6 +26,7 @@ pub struct NewsParam {
     /// each); the upstream returns about 50.
     #[serde(default, deserialize_with = "tolerant_option_usize")]
     #[schemars(extend("default" = 20))]
+    #[schemars(range(min = 1, max = 50))]
     pub count: Option<usize>,
 }
 
@@ -38,6 +39,9 @@ pub struct TopicIdParam {
     pub topic_id: String,
 }
 
+/// Every `topic_type` `topic_create` accepts.
+pub const TOPIC_TYPE_VALUES: &[&str] = &["post", "article"];
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct TopicCreateParam {
     /// Topic title. Required when topic_type is "article", optional for "post".
@@ -46,8 +50,10 @@ pub struct TopicCreateParam {
     pub body: String,
     /// Related security symbols, e.g. ["700.HK", "TSLA.US"] (max 10).
     #[serde(default, deserialize_with = "tolerant_option_vec_string")]
+    #[schemars(extend("maxItems" = 10))]
     pub symbols: Option<Vec<String>>,
-    /// Topic type: "post" (default, plain text) or "article" (Markdown, title required).
+    /// Topic type: `post` (default, plain text) or `article` (Markdown, title required).
+    #[schemars(extend("enum" = TOPIC_TYPE_VALUES, "default" = "post"))]
     pub topic_type: Option<String>,
 }
 
@@ -70,9 +76,11 @@ pub struct TopicRepliesParam {
     #[schemars(extend("default" = 1))]
     pub page: Option<i32>,
     /// Records per page, 1-50 (default: 20).
-    #[serde(default, deserialize_with = "tolerant_option_i32")]
+    // Published as `size` before the parameter dictionary.
+    #[serde(alias = "size", default, deserialize_with = "tolerant_option_i32")]
     #[schemars(extend("default" = 20))]
-    pub size: Option<i32>,
+    #[schemars(range(min = 1, max = 50))]
+    pub page_size: Option<i32>,
 }
 
 pub async fn news(
@@ -255,7 +263,7 @@ pub async fn topic_replies(
     let ctx = ContentContext::new(mctx.create_config());
     let opts = longbridge::content::ListTopicRepliesOptions {
         page: p.page,
-        size: p.size,
+        size: p.page_size,
     };
     let result = ctx
         .list_topic_replies(p.topic_id, opts)
@@ -305,6 +313,14 @@ pub async fn topic_create_reply(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn topic_replies_accepts_size_for_page_size() {
+        let p: super::TopicRepliesParam =
+            serde_json::from_value(serde_json::json!({"topic_id": "1", "size": "5"}))
+                .expect("size must still deserialize");
+        assert_eq!(p.page_size, Some(5), "size fills page_size");
+    }
+
     /// `news` passes the upstream items through, so fields the upstream adds
     /// (the `content_via`/`source*` citation fields) reach callers unchanged;
     /// `published_at` becomes RFC3339 and the list is newest first.

@@ -1,0 +1,26 @@
+[
+  {
+    "symbol": "700.HK",
+    "last_done": "349.400",
+    "change_rate": "0.52",
+    "volume": "14874352",
+    "turnover_rate": "0.16",
+    "total_market_value": "3176241013766.60",
+    "pe_ttm_ratio": "11.55",
+    "pb_ratio": "2.25",
+    "dividend_ratio_ttm": "1.52",
+    "change_value": "1.800"
+  },
+  {
+    "symbol": "AAPL.US",
+    "last_done": "352.270",
+    "change_rate": "-0.50",
+    "volume": "31715296",
+    "turnover_rate": "0.22",
+    "total_market_value": "5119251753140.00",
+    "pe_ttm_ratio": "38.73",
+    "pb_ratio": "45.67",
+    "dividend_ratio_ttm": "0.30",
+    "change_value": "-1.7800"
+  }
+]

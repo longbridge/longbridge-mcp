@@ -1,5 +1,6 @@
 //! Common response projection for every MCP tool. Keep jq out of business
 //! parameters: it controls only the response, never an upstream request.
+use crate::tools::support::output_contract;
 use jaq_core::{
     Ctx, Vars, data,
     load::{Arena, File, Loader},
@@ -14,9 +15,10 @@ use serde_json::Value;
 use tokio::sync::Semaphore;
 
 use crate::tools::jq_sandbox::{self, Reply, SandboxError};
+use crate::tools::support::response_limit::TRUNCATED;
 
 type Filter = jaq_core::Filter<data::JustLut<Val>>;
-pub(super) const INSTRUCTIONS: &str = "All tools accept optional `_jq`, a filter expression using jq CLI syntax applied to the response; one output is returned as-is, several as a JSON array. Response shapes differ per tool (some are a top-level array, some an object; most have no `data` wrapper) and most tool descriptions say what they return. If unsure, probe cheaply with keys (object) or .[0] | keys (array) rather than fetching the full response. Omit it for the full JSON response.";
+pub(super) const INSTRUCTIONS: &str = "All tools accept optional `_jq`, a filter expression using jq CLI syntax applied to the response; one output is returned as-is, several as a JSON array. Response shapes differ per tool (some are a top-level array, some an object; most have no `data` wrapper) and most tool descriptions say what they return. The filter sees the response as the text content shows it, not the `items` / `jq_result` wrapper of `structuredContent`. If unsure, probe cheaply with keys (object) or .[0] | keys (array) rather than fetching the full response. Omit it for the full JSON response.";
 
 /// Per-tool schema description for the injected `_jq` property, so a client
 /// inspecting a single tool's schema learns the contract without depending on
@@ -79,14 +81,19 @@ pub(super) fn describe(tool: &mut Tool) {
             "_jq".into(),
             serde_json::json!({"type": "string", "description": JQ_PROPERTY_DESCRIPTION}),
         );
-    // A jq projection may return any JSON value. A fixed object schema would
-    // reject valid filtered results. Full unfiltered schemas remain resources.
-    //
-    // Not replaced by a shape summary derived from it: most hand-written
-    // output schemas have drifted from the real responses, and advertising
-    // their field names would steer `_jq` filters wrong. A failed filter
-    // reports the real response's shape instead (see `shape_of`).
-    tool.output_schema = None;
+    // A `_jq` filter may return any JSON value, an array response cannot be
+    // an object, and errors and dry runs have their own shapes: publish the
+    // tool's schema as one branch of the output contract (see
+    // `support::output_contract`). The unwrapped schema stays a resource.
+    let writes = tool
+        .annotations
+        .as_ref()
+        .and_then(|annotations| annotations.read_only_hint)
+        != Some(true);
+    tool.output_schema = tool
+        .output_schema
+        .as_ref()
+        .map(|schema| std::sync::Arc::new(output_contract::advertised(schema, writes)));
 }
 
 fn compile(code: &str) -> Result<Filter, McpError> {
@@ -302,9 +309,15 @@ where
         Err(error) => ("busy", Failure::Busy(error.to_string())),
         Ok(slot) => match jq_sandbox::run(slot, &code, input, read_only).await {
             Ok(Reply::Values(values)) => return Ok(finish(result, values)),
-            Ok(Reply::Trimmed(blocks)) => {
+            Ok(Reply::Trimmed { blocks, marker }) => {
                 result.content = blocks.into_iter().map(ContentBlock::text).collect();
                 result.structured_content = None;
+                if let Some(marker) = marker {
+                    result
+                        .meta
+                        .get_or_insert_with(Default::default)
+                        .insert(TRUNCATED.to_string(), marker);
+                }
                 return Ok(result);
             }
             Ok(Reply::FilterError(message)) => (
@@ -657,6 +670,11 @@ fn trim(value: Value, read_only: bool) -> Reply {
         CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
         hint,
     );
+    let marker = trimmed
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.get(TRUNCATED))
+        .cloned();
     let blocks: Vec<String> = trimmed
         .content
         .iter()
@@ -674,7 +692,7 @@ fn trim(value: Value, read_only: bool) -> Reply {
              (no array to cut); narrow the _jq expression"
         ));
     }
-    Reply::Trimmed(blocks)
+    Reply::Trimmed { blocks, marker }
 }
 
 #[cfg(test)]
@@ -991,6 +1009,22 @@ mod tests {
         let kept = serde_json::from_str::<Value>(texts[1]).unwrap();
         assert!(kept.as_array().unwrap().len() < 3000);
         assert!(texts[1].len() <= MAX_RESPONSE_BYTES, "{}", texts[1].len());
+        // An array has nowhere to carry the marker in its JSON: the worker
+        // hands it back so `_meta` (and from it `structuredContent`) has it.
+        let marker = result
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.get(TRUNCATED))
+            .expect("the truncation marker survives the worker");
+        assert_eq!(
+            marker["arrays"][0]["total"], 3000,
+            "the marker counts the filter output"
+        );
+        assert_eq!(
+            marker["arrays"][0]["kept"],
+            kept.as_array().unwrap().len(),
+            "the marker matches what was kept"
+        );
         // Just under the limit passes untouched.
         let result = filtered(r#"[range(100)] | map("x" * 300)"#, json!(null)).await;
         assert_eq!(result.content.len(), 1);
@@ -1369,9 +1403,9 @@ mod tests {
                 let result = &response["result"];
                 assert_eq!(result["isError"], false, "{response}");
                 assert_eq!(serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap(), expected);
-                // The text JSON is the whole result: no outputSchema is listed, so
-                // `call_tool` drops the structured copy (see `finish_result`).
-                assert!(result.get("structuredContent").is_none(), "{response}");
+                // A filtered result carries its structured copy under `jq_result`
+                // (see `support::output_contract::structured`).
+                assert_eq!(result["structuredContent"], json!({"_outcome": "jq", "jq_result": expected}), "{response}");
             }
             drop(writer);
             drop(reader);

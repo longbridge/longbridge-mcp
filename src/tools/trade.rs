@@ -21,6 +21,7 @@ use crate::error::Error;
 use crate::serialize::{strip_nulls, strip_trailing_zeros};
 use crate::tools::support::confirm::{Confirmer, Decision};
 use crate::tools::support::dry_run;
+use crate::tools::support::enum_args::loose_key;
 use crate::tools::support::http_client::http_get_tool;
 use crate::tools::support::parse;
 use crate::tools::support::tolerant::{
@@ -64,16 +65,134 @@ pub struct TodayOrdersParam {
     /// carries that leg itself as an order entry. On its own it does nothing,
     /// and it has no effect for US accounts either.
     pub is_attached: Option<bool>,
-    /// US accounts only: filter by side, "Buy" or "Sell". Omit for
-    /// all. Ignored for AP accounts (the region is inferred from the
-    /// account — do not pass it).
+    #[serde(flatten)]
+    pub page: OrderPageParam,
+}
+
+/// Side filter and paging shared by `today_orders` and `history_orders`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct OrderPageParam {
+    /// Only orders of this side. Omit for both.
+    #[schemars(extend("enum" = SIDE_VALUES))]
+    pub side: Option<String>,
+    /// Return just this page, counted from 1 (default: every order).
+    #[schemars(range(min = 1))]
+    pub page: Option<i32>,
+    /// Orders per page when paging (default 50).
+    #[schemars(range(min = 1, max = 500))]
+    pub page_size: Option<i32>,
+    /// Side filter for US accounts only; ignored for AP accounts.
+    #[serde(default)]
+    #[schemars(skip)]
     pub us_action: Option<String>,
-    /// US accounts only: return just this page (default: every page, up to
-    /// 500 orders). Ignored for AP accounts.
+    /// Page for US accounts only; ignored for AP accounts.
+    #[serde(default)]
+    #[schemars(skip)]
     pub us_page: Option<i32>,
-    /// US accounts only: page size when paging with us_page (default 50).
-    /// Ignored for AP accounts.
+    /// Page size for US accounts only; ignored for AP accounts.
+    #[serde(default)]
+    #[schemars(skip)]
     pub us_limit: Option<i32>,
+}
+
+/// The paging an AP order list was cut to, reported in the result's
+/// `_meta.page` when orders remain beyond the page.
+#[derive(Debug, PartialEq)]
+struct ApPage {
+    page: usize,
+    page_size: usize,
+    total: usize,
+    has_more: bool,
+}
+
+impl ApPage {
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "page": self.page,
+            "page_size": self.page_size,
+            "total": self.total,
+            "has_more": self.has_more,
+        })
+    }
+}
+
+impl OrderPageParam {
+    /// The side filter for the US order endpoint: `side`, else the US-only
+    /// `us_action`.
+    fn us_side(&self) -> longbridge::trade::OrderSide {
+        match self
+            .side
+            .as_deref()
+            .or(self.us_action.as_deref())
+            .map(str::trim)
+        {
+            Some(s) if s.eq_ignore_ascii_case("buy") => longbridge::trade::OrderSide::Buy,
+            Some(s) if s.eq_ignore_ascii_case("sell") => longbridge::trade::OrderSide::Sell,
+            _ => longbridge::trade::OrderSide::Unknown,
+        }
+    }
+
+    /// The page for the US order endpoint: `page`, else the US-only `us_page`.
+    fn us_page(&self) -> Option<i32> {
+        self.page.or(self.us_page)
+    }
+
+    /// The page size for the US order endpoint: `page_size`, else the US-only
+    /// `us_limit`.
+    fn us_page_size(&self) -> Option<i32> {
+        self.page_size.or(self.us_limit)
+    }
+
+    /// Applies the side filter and the page to an AP order list, which the
+    /// upstream returns whole and unfiltered by side. The US-only names are
+    /// ignored here. Paging applies only when `page` or `page_size` is given;
+    /// the page is returned when it leaves orders out.
+    fn apply_to_ap(&self, mut orders: serde_json::Value) -> (serde_json::Value, Option<ApPage>) {
+        let Some(list) = orders.as_array_mut() else {
+            return (orders, None);
+        };
+        if let Some(side) = self.side.as_deref().map(str::trim) {
+            list.retain(|order| {
+                order["side"]
+                    .as_str()
+                    .is_some_and(|value| value.eq_ignore_ascii_case(side))
+            });
+        }
+        if self.page.is_none() && self.page_size.is_none() {
+            return (orders, None);
+        }
+        let size =
+            usize::try_from(self.page_size.unwrap_or(US_ORDER_PAGE_SIZE).max(1)).unwrap_or(1);
+        let page = usize::try_from(self.page.unwrap_or(1).max(1)).unwrap_or(1);
+        let total = list.len();
+        let start = (page - 1).saturating_mul(size).min(total);
+        let end = start.saturating_add(size).min(total);
+        *list = list.drain(start..end).collect();
+        let cut = end - start < total;
+        let paging = cut.then_some(ApPage {
+            page,
+            page_size: size,
+            total,
+            has_more: end < total,
+        });
+        (orders, paging)
+    }
+}
+
+/// An AP order list as a tool result, with `_meta.page` when paging cut it.
+fn ap_orders_result(
+    page: &OrderPageParam,
+    orders: serde_json::Value,
+) -> Result<CallToolResult, McpError> {
+    let (orders, paging) = page.apply_to_ap(orders);
+    let mut result = tool_json(&orders)?;
+    if let Some(paging) = paging {
+        result
+            .meta
+            .get_or_insert_with(rmcp::model::MetaObject::default)
+            .insert("page".to_string(), paging.to_json());
+    }
+    Ok(result)
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -88,10 +207,11 @@ pub struct TodayExecutionsParam {
 pub struct SubmitOrderParam {
     /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
     pub symbol: String,
-    /// Order type (HK supports all; US supports LO/MO/LIT/MIT/TSLPAMT/TSLPPCT only):
+    /// Order type. HK supports every type; US supports LO, MO, LIT, MIT,
+    /// TSLPAMT and TSLPPCT only.
     /// - LO (Limit Order): requires submitted_price
-    /// - ELO (Enhanced Limit Order, HK only): requires submitted_price
     /// - MO (Market Order): no price required
+    /// - ELO (Enhanced Limit Order, HK only): requires submitted_price
     /// - AO (At-auction Order, HK only): executed at auction price, no price required
     /// - ALO (At-auction Limit Order, HK only): requires submitted_price
     /// - ODD (Odd Lots Order, HK only): requires submitted_price, for non-standard lot sizes
@@ -99,14 +219,19 @@ pub struct SubmitOrderParam {
     /// - MIT (Market If Touched): requires trigger_price only; executes at market when trigger_price is touched
     /// - TSLPAMT (Trailing Limit If Touched by Amount): requires trailing_amount and limit_offset; trailing stop by fixed amount
     /// - TSLPPCT (Trailing Limit If Touched by Percent): requires trailing_percent (0-1) and limit_offset; trailing stop by percentage
+    /// - TSMAMT / TSMPCT (Trailing Market If Touched by Amount / Percent): trailing stop that executes at market
     /// - SLO (Special Limit Order, HK only): requires submitted_price; cannot be replaced after submission
+    #[schemars(extend("enum" = ORDER_TYPE_VALUES))]
     pub order_type: String,
-    /// Buy or Sell
+    /// Order side.
+    #[schemars(extend("enum" = SIDE_VALUES))]
     pub side: String,
     /// Order quantity (number of shares)
     #[serde(deserialize_with = "tolerant_string")]
     pub submitted_quantity: String,
-    /// Order validity: "Day" (Day Order, expires end of session), "GTC" (Good Til Canceled), "GTD" (Good Til Date, requires expire_date)
+    /// Order validity: `Day` expires at the end of the session, `GTC` is good
+    /// til canceled, `GTD` good til `expire_date`.
+    #[schemars(extend("enum" = TIME_IN_FORCE_VALUES))]
     pub time_in_force: String,
     /// Limit price. Required for: LO, ELO, ALO, ODD, LIT, SLO
     #[serde(default, deserialize_with = "tolerant_option_string")]
@@ -125,7 +250,10 @@ pub struct SubmitOrderParam {
     pub trailing_percent: Option<String>,
     /// Expiry date (yyyy-mm-dd). Required when time_in_force is GTD
     pub expire_date: Option<String>,
-    /// Outside regular trading hours: "RTH_ONLY" (regular trading hours only), "ANY_TIME" (any time including pre/post market), "OVERNIGHT" (overnight session, US only), "OPTION_PRE_MARKET" (US option pre-market session)
+    /// Sessions the order may trade in: `RTH_ONLY` is regular hours only,
+    /// `ANY_TIME` adds pre/post market, `OVERNIGHT` is the US overnight
+    /// session, `OPTION_PRE_MARKET` the US option pre-market session.
+    #[schemars(extend("enum" = OUTSIDE_RTH_VALUES))]
     pub outside_rth: Option<String>,
     /// Order remark (max 255 characters)
     pub remark: Option<String>,
@@ -135,10 +263,10 @@ pub struct SubmitOrderParam {
     /// dropped connection cannot double-fill. Set it whenever you may retry;
     /// generate a NEW value for a genuinely new order.
     pub client_request_id: Option<String>,
-    /// Attach a take-profit / stop-loss leg to this order: "PROFIT_TAKER"
-    /// (take-profit only), "STOP_LOSS" (stop-loss only) or "BRACKET" (both).
-    /// Omit for a plain order; every other attached_* field is ignored without
-    /// it.
+    /// Attach a take-profit / stop-loss leg to this order: `BRACKET` attaches
+    /// both. Omit for a plain order; every other attached_* field is ignored
+    /// without it.
+    #[schemars(extend("enum" = ATTACHED_ORDER_TYPE_VALUES))]
     pub attached_order_type: Option<String>,
     /// Take-profit trigger price. Required for PROFIT_TAKER and BRACKET.
     #[serde(default, deserialize_with = "tolerant_option_string")]
@@ -152,18 +280,20 @@ pub struct SubmitOrderParam {
     /// Limit price of the stop-loss leg, for an LO attached_activate_order_type.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub attached_stop_loss_submit_price: Option<String>,
-    /// Time-in-force of the attached leg: "Day" / "GTC" / "GTD". Defaults to
-    /// the parent order's setting when omitted.
+    /// Time-in-force of the attached leg. Defaults to the parent order's
+    /// setting when omitted.
+    #[schemars(extend("enum" = TIME_IN_FORCE_VALUES))]
     pub attached_time_in_force: Option<String>,
     /// Expiry of the attached leg as a unix timestamp in seconds (e.g.
     /// "1767139200"). Required when attached_time_in_force is GTD.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub attached_expire_time: Option<String>,
-    /// Order type the attached leg is submitted as once triggered, e.g. "LO"
-    /// (then set the matching attached_*_submit_price) or "MO".
+    /// Order type the attached leg is submitted as once triggered. With `LO`,
+    /// set the matching attached_*_submit_price.
+    #[schemars(extend("enum" = ATTACHED_ACTIVATE_ORDER_TYPE_VALUES))]
     pub attached_activate_order_type: Option<String>,
-    /// Outside-RTH setting of the triggered leg: "RTH_ONLY" / "ANY_TIME" /
-    /// "OVERNIGHT" / "OPTION_PRE_MARKET".
+    /// Outside-RTH setting of the triggered leg, as `outside_rth`.
+    #[schemars(extend("enum" = OUTSIDE_RTH_VALUES))]
     pub attached_outside_rth: Option<String>,
     /// The `confirmation_code` from this order's dry run. WITHOUT IT NOTHING IS
     /// SENT.
@@ -196,19 +326,21 @@ pub struct MultiLegParam {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SubmitMultiLegOrderParam {
     /// Strategy, which fixes how many legs are required and the direction of
-    /// each: CoveredCall / CoveredPut (stock + option) / VerticalCallSpread /
-    /// VerticalPutSpread / Collar / Straddle / Strangle / CalendarCallSpread /
-    /// CalendarPutSpread (the two calendar spreads pair the same strike across
-    /// two expiries)
+    /// each. CoveredCall and CoveredPut pair stock with an option; the two
+    /// calendar spreads pair the same strike across two expiries.
+    #[schemars(extend("enum" = MULTI_LEG_STRATEGY_VALUES))]
     pub strategy: String,
-    /// Buy or Sell — the direction of the strategy as a whole
+    /// The direction of the strategy as a whole.
+    #[schemars(extend("enum" = SIDE_VALUES))]
     pub side: String,
-    /// Order type: LO (Limit, requires submitted_price) or MO (Market)
+    /// Order type: `LO` (limit) requires submitted_price; `MO` is market.
+    #[schemars(extend("enum" = MULTI_LEG_ORDER_TYPE_VALUES))]
     pub order_type: String,
     /// Number of strategy units to trade (each unit is one set of legs in the
     /// ratios given by `legs`)
     pub submitted_quantity: String,
     /// The legs of the combination, in strategy order. Option symbols only.
+    #[schemars(extend("minItems" = 1, "maxItems" = 4))]
     pub legs: Vec<MultiLegParam>,
     /// Net limit price for the whole combination. Required for LO.
     pub submitted_price: Option<String>,
@@ -256,8 +388,9 @@ pub struct ReplaceOrderParam {
     /// Set to true to cancel every attached take-profit / stop-loss leg of this
     /// order, leaving the order itself in place.
     pub attached_cancel_all: Option<bool>,
-    /// Attached leg to add or update: "PROFIT_TAKER", "STOP_LOSS" or "BRACKET".
-    /// Required unless the only attached change is attached_cancel_all.
+    /// Attached leg to add or update; `BRACKET` is both. Required unless the
+    /// only attached change is attached_cancel_all.
+    #[schemars(extend("enum" = ATTACHED_ORDER_TYPE_VALUES))]
     pub attached_order_type: Option<String>,
     /// ID of the existing take-profit leg to update (from
     /// order_detail's attached_orders[]). Omit to add a new leg.
@@ -279,16 +412,19 @@ pub struct ReplaceOrderParam {
     /// New limit price for the stop-loss leg.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub attached_stop_loss_submit_price: Option<String>,
-    /// New time-in-force for the attached leg: "Day" / "GTC" / "GTD".
+    /// New time-in-force for the attached leg.
+    #[schemars(extend("enum" = TIME_IN_FORCE_VALUES))]
     pub attached_time_in_force: Option<String>,
     /// New expiry for the attached leg as a unix timestamp in seconds.
     /// Required when attached_time_in_force is GTD.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub attached_expire_time: Option<String>,
-    /// New order type for the triggered leg, e.g. "LO" or "MO".
+    /// New order type for the triggered leg.
+    #[schemars(extend("enum" = ATTACHED_ACTIVATE_ORDER_TYPE_VALUES))]
     pub attached_activate_order_type: Option<String>,
-    /// New outside-RTH setting for the triggered leg: "RTH_ONLY" / "ANY_TIME"
-    /// / "OVERNIGHT" / "OPTION_PRE_MARKET".
+    /// New outside-RTH setting for the triggered leg, as submit_order's
+    /// `outside_rth`.
+    #[schemars(extend("enum" = OUTSIDE_RTH_VALUES))]
     pub attached_outside_rth: Option<String>,
     /// ID of the parent order that owns the attached leg, when the leg is
     /// modified on its own rather than through its parent.
@@ -371,16 +507,13 @@ pub struct HistoryOrdersParam {
     /// Filter by symbol (optional)
     pub symbol: Option<String>,
     /// Start time: RFC3339 (e.g. 2026-09-01T00:00:00Z), or a date (yyyy-mm-dd) for the start of that day in UTC (US accounts: in New York time)
-    pub start_at: String,
+    #[serde(alias = "start_at")]
+    pub start_time: String,
     /// End time: RFC3339 (e.g. 2026-09-30T23:59:59Z), or a date (yyyy-mm-dd) for the end of that day in UTC (US accounts: in New York time)
-    pub end_at: String,
-    /// US accounts only: return just this page (default: every page, up to
-    /// 500 orders). Ignored for AP accounts (the region is inferred from the
-    /// account — do not pass it).
-    pub us_page: Option<i32>,
-    /// US accounts only: page size when paging with us_page (default 50).
-    /// Ignored for AP accounts.
-    pub us_limit: Option<i32>,
+    #[serde(alias = "end_at")]
+    pub end_time: String,
+    #[serde(flatten)]
+    pub page: OrderPageParam,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -388,28 +521,34 @@ pub struct HistoryExecutionsParam {
     /// Filter by symbol (optional)
     pub symbol: Option<String>,
     /// Start time: RFC3339 (e.g. 2026-09-01T00:00:00Z), or a date (yyyy-mm-dd) for the start of that day in UTC (US accounts: in New York time)
-    pub start_at: String,
+    #[serde(alias = "start_at")]
+    pub start_time: String,
     /// End time: RFC3339 (e.g. 2026-09-30T23:59:59Z), or a date (yyyy-mm-dd) for the end of that day in UTC (US accounts: in New York time)
-    pub end_at: String,
+    #[serde(alias = "end_at")]
+    pub end_time: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CashFlowParam {
     /// Start time: RFC3339 (e.g. 2026-09-01T00:00:00Z), or a date (yyyy-mm-dd) for the start of that day in UTC
-    pub start_at: String,
+    #[serde(alias = "start_at")]
+    pub start_time: String,
     /// End time: RFC3339 (e.g. 2026-09-30T23:59:59Z), or a date (yyyy-mm-dd) for the end of that day in UTC
-    pub end_at: String,
+    #[serde(alias = "end_at")]
+    pub end_time: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct EstimateMaxQtyParam {
     /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
     pub symbol: String,
-    /// Buy or Sell (case-insensitive; default: Buy)
+    /// Order side.
     #[serde(default = "default_order_side")]
+    #[schemars(extend("enum" = SIDE_VALUES, "default" = "Buy"))]
     pub side: String,
-    /// Order type, case-insensitive (default: LO): LO (Limit Order) / ELO (Enhanced Limit Order) / MO (Market Order) / AO (At-auction) / ALO (At-auction Limit Order)
+    /// Order type, as submit_order's `order_type`.
     #[serde(default = "default_order_type")]
+    #[schemars(extend("enum" = ORDER_TYPE_VALUES, "default" = "LO"))]
     pub order_type: String,
     /// Limit price for limit-style orders. Omit for market orders.
     pub price: Option<String>,
@@ -582,11 +721,7 @@ pub async fn today_orders(
 ) -> Result<CallToolResult, McpError> {
     let (ctx, _) = TradeContext::new(mctx.create_config());
     if mctx.dc_region().await == longbridge::DcRegion::Us {
-        let side = match p.us_action.as_deref() {
-            Some(s) if s.eq_ignore_ascii_case("buy") => longbridge::trade::OrderSide::Buy,
-            Some(s) if s.eq_ignore_ascii_case("sell") => longbridge::trade::OrderSide::Sell,
-            _ => longbridge::trade::OrderSide::Unknown,
-        };
+        let side = p.page.us_side();
         let (start_at, end_at) = us_market::us_today_orders_window(time::OffsetDateTime::now_utc());
         let opts = GetUSHistoryOrders {
             symbol: p.symbol,
@@ -610,7 +745,7 @@ pub async fn today_orders(
             page: 1,
             limit: US_ORDER_PAGE_SIZE,
         };
-        let mut orders = us_orders(&ctx, opts, p.us_page, p.us_limit).await?;
+        let mut orders = us_orders(&ctx, opts, p.page.us_page(), p.page.us_page_size()).await?;
         // The US endpoint has no order-ID filter; apply it here so order_id
         // narrows the result as it does for AP accounts.
         if let Some(order_id) = p.order_id.as_deref() {
@@ -629,7 +764,7 @@ pub async fn today_orders(
         opts = opts.is_attached();
     }
     let result = ctx.today_orders(opts).await.map_err(Error::longbridge)?;
-    tool_json(&ap_orders_json(&result).map_err(Error::Serialize)?)
+    ap_orders_result(&p.page, ap_orders_json(&result).map_err(Error::Serialize)?)
 }
 
 /// The AP `today_orders`/`history_orders` output. Plain market/limit orders
@@ -822,12 +957,19 @@ pub async fn cancel_order(
     {
         return Ok(r);
     }
-    let mut opts = CancelOrderOptions::new(p.order_id);
+    let mut opts = CancelOrderOptions::new(p.order_id.clone());
     if is_attached {
         opts = opts.is_attached();
     }
     ctx.cancel_order(opts).await.map_err(Error::longbridge)?;
-    Ok(tool_result("order cancelled".to_string()))
+    // Same envelope as the dry run (`dry_run` tells them apart); validates
+    // against `output::OrderActionResult`.
+    tool_json(&serde_json::json!({
+        "dry_run": false,
+        "order_id": p.order_id,
+        "status": "cancelled",
+        "is_attached": is_attached,
+    }))
 }
 
 pub async fn today_executions(
@@ -887,7 +1029,7 @@ pub async fn history_orders(
 ) -> Result<CallToolResult, McpError> {
     let (ctx, _) = TradeContext::new(mctx.create_config());
     let region = mctx.dc_region().await;
-    let (start, end) = history_range(region, &p.start_at, &p.end_at)?;
+    let (start, end) = history_range(region, &p.start_time, &p.end_time)?;
     if region == DcRegion::Us {
         // A bare date is a New York (US-market) day. today_orders' window
         // opens at 20:00 ET on the previous day, so a range ending yesterday
@@ -895,7 +1037,7 @@ pub async fn history_orders(
         // the two dedupe by order_id.
         let opts = GetUSHistoryOrders {
             symbol: p.symbol,
-            side: longbridge::trade::OrderSide::Unknown,
+            side: p.page.us_side(),
             start_at: start.unix_timestamp(),
             end_at: end.unix_timestamp(),
             // See the identical note in today_orders: query_type does not
@@ -907,7 +1049,7 @@ pub async fn history_orders(
             page: 1,
             limit: US_ORDER_PAGE_SIZE,
         };
-        let orders = us_orders(&ctx, opts, p.us_page, p.us_limit).await?;
+        let orders = us_orders(&ctx, opts, p.page.us_page(), p.page.us_page_size()).await?;
         return tool_json(&us_orders_json(&orders));
     }
     let mut opts = longbridge::trade::GetHistoryOrdersOptions::new()
@@ -917,10 +1059,10 @@ pub async fn history_orders(
         opts = opts.symbol(symbol);
     }
     let result = ctx.history_orders(opts).await.map_err(Error::longbridge)?;
-    tool_json(&ap_orders_json(&result).map_err(Error::Serialize)?)
+    ap_orders_result(&p.page, ap_orders_json(&result).map_err(Error::Serialize)?)
 }
 
-/// Parse a history tool's `start_at`/`end_at` for the account's region.
+/// Parse a history tool's `start_time`/`end_time` for the account's region.
 ///
 /// A bare `yyyy-mm-dd` is a New York (US-market) day for US accounts and a
 /// UTC day otherwise; full RFC3339 timestamps are taken as given.
@@ -967,7 +1109,7 @@ pub async fn history_executions(
     p: HistoryExecutionsParam,
 ) -> Result<CallToolResult, McpError> {
     let region = mctx.dc_region().await;
-    let (start, end) = history_range(region, &p.start_at, &p.end_at)?;
+    let (start, end) = history_range(region, &p.start_time, &p.end_time)?;
 
     let (ctx, _) = TradeContext::new(mctx.create_config());
     let executions = match executions_source(region) {
@@ -1323,8 +1465,8 @@ pub async fn cash_flow(
     mctx: &crate::tools::McpContext,
     p: CashFlowParam,
 ) -> Result<CallToolResult, McpError> {
-    let start = parse::parse_rfc3339(&p.start_at)?;
-    let end = parse::parse_rfc3339_end(&p.end_at)?;
+    let start = parse::parse_rfc3339(&p.start_time)?;
+    let end = parse::parse_rfc3339_end(&p.end_time)?;
     let (ctx, _) = TradeContext::new(mctx.create_config());
     if mctx.dc_region().await == DcRegion::Us {
         // The AP cash-flow endpoint is not deployed in the US data center (it
@@ -1694,28 +1836,53 @@ fn with_present(mut scope: dry_run::Scope, fields: &[(&str, &Option<String>)]) -
     scope
 }
 
-/// Order types `submit_order` accepts, as the SDK spells them.
-const ORDER_TYPES: &[&str] = &[
-    "LO", "ELO", "MO", "AO", "ALO", "ODD", "LIT", "MIT", "TSLPAMT", "TSLPPCT", "TSMAMT", "TSMPCT",
+/// Order types `submit_order` accepts, as the SDK spells them, most used
+/// first: the published `enum` of every full `order_type`.
+pub const ORDER_TYPE_VALUES: &[&str] = &[
+    "LO", "MO", "ELO", "AO", "ALO", "ODD", "LIT", "MIT", "TSLPAMT", "TSLPPCT", "TSMAMT", "TSMPCT",
     "SLO",
 ];
 
-/// `outside_rth` values, as the SDK spells them.
-const OUTSIDE_RTH: &[&str] = &["RTH_ONLY", "ANY_TIME", "OVERNIGHT", "OPTION_PRE_MARKET"];
+/// Order sides, as the SDK spells them.
+pub const SIDE_VALUES: &[&str] = &["Buy", "Sell"];
 
-/// The canonical spelling of `value` among `choices`, ignoring case, `_`, `-`
-/// and spaces; an unknown value lists the choices.
+/// Time-in-force values, as the SDK spells them.
+pub const TIME_IN_FORCE_VALUES: &[&str] = &["Day", "GTC", "GTD"];
+
+/// `outside_rth` values, as the SDK spells them.
+pub const OUTSIDE_RTH_VALUES: &[&str] = &["RTH_ONLY", "ANY_TIME", "OVERNIGHT", "OPTION_PRE_MARKET"];
+
+/// Attached take-profit / stop-loss leg types, as the SDK spells them.
+pub const ATTACHED_ORDER_TYPE_VALUES: &[&str] = &["BRACKET", "STOP_LOSS", "PROFIT_TAKER"];
+
+/// Order types a triggered attached leg is submitted as: a limit or a market
+/// order.
+pub const ATTACHED_ACTIVATE_ORDER_TYPE_VALUES: &[&str] = &["LO", "MO"];
+
+/// Multi-leg option strategies, as the SDK spells them.
+pub const MULTI_LEG_STRATEGY_VALUES: &[&str] = &[
+    "VerticalCallSpread",
+    "VerticalPutSpread",
+    "CoveredCall",
+    "CoveredPut",
+    "Straddle",
+    "Strangle",
+    "Collar",
+    "CalendarCallSpread",
+    "CalendarPutSpread",
+];
+
+/// Order types a multi-leg order can be placed as.
+pub const MULTI_LEG_ORDER_TYPE_VALUES: &[&str] = &["LO", "MO"];
+
+/// The canonical spelling of `value` among `choices`, by the same loose
+/// match the argument normalizer uses (`enum_args::loose_key`); an unknown
+/// value lists the choices.
 fn canonical_choice(field: &str, value: &str, choices: &[&str]) -> Result<String, McpError> {
-    let key = |s: &str| {
-        s.chars()
-            .filter(|c| !matches!(c, '_' | '-' | ' '))
-            .collect::<String>()
-            .to_lowercase()
-    };
-    let wanted = key(value);
+    let wanted = loose_key(value);
     choices
         .iter()
-        .find(|c| key(c) == wanted)
+        .find(|c| loose_key(c) == wanted)
         .map(|c| (*c).to_string())
         .ok_or_else(|| {
             McpError::invalid_params(
@@ -1776,11 +1943,11 @@ pub async fn submit_order(
     // Normalize the enum spellings up front ("buy" → "Buy", "lo" → "LO") so
     // the preview, the confirmation scope and the order all use one form.
     let mut p = p;
-    p.order_type = canonical_choice("order_type", &p.order_type, ORDER_TYPES)?;
-    p.side = canonical_choice("side", &p.side, &["Buy", "Sell"])?;
-    p.time_in_force = canonical_choice("time_in_force", &p.time_in_force, &["Day", "GTC", "GTD"])?;
+    p.order_type = canonical_choice("order_type", &p.order_type, ORDER_TYPE_VALUES)?;
+    p.side = canonical_choice("side", &p.side, SIDE_VALUES)?;
+    p.time_in_force = canonical_choice("time_in_force", &p.time_in_force, TIME_IN_FORCE_VALUES)?;
     if let Some(rth) = p.outside_rth.take() {
-        p.outside_rth = Some(canonical_choice("outside_rth", &rth, OUTSIDE_RTH)?);
+        p.outside_rth = Some(canonical_choice("outside_rth", &rth, OUTSIDE_RTH_VALUES)?);
     }
     let order_type = p
         .order_type
@@ -2083,7 +2250,13 @@ pub async fn replace_order(
         return Ok(r);
     }
     ctx.replace_order(opts).await.map_err(Error::longbridge)?;
-    Ok(tool_result("order replaced".to_string()))
+    // Same envelope as the dry run (`dry_run` tells them apart); validates
+    // against `output::OrderActionResult`.
+    tool_json(&serde_json::json!({
+        "dry_run": false,
+        "order_id": p.order_id,
+        "status": "replaced",
+    }))
 }
 
 pub async fn estimate_max_purchase_quantity(
@@ -2527,9 +2700,9 @@ mod tests {
     use time::macros::datetime;
 
     use super::{
-        ExecutionsSource, HistoryExecutionsParam, ORDER_TYPES, ReplaceOrderParam, SubmitOrderParam,
-        UsPages, canonical_choice, collect_us_pages, executions_source, history_range,
-        missing_order_fields, replace_scope, submit_scope,
+        ExecutionsSource, HistoryExecutionsParam, ORDER_TYPE_VALUES, ReplaceOrderParam,
+        SubmitOrderParam, UsPages, canonical_choice, collect_us_pages, executions_source,
+        history_range, missing_order_fields, replace_scope, submit_scope,
     };
 
     use std::collections::HashMap;
@@ -3156,7 +3329,7 @@ mod tests {
             .expect("schema must have properties");
         let mut keys: Vec<&str> = props.keys().map(String::as_str).collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["end_at", "start_at", "symbol"]);
+        assert_eq!(keys, ["end_time", "start_time", "symbol"]);
     }
 
     /// Drive `collect_us_pages` over a fake endpoint holding `total` records,
@@ -3284,6 +3457,60 @@ mod tests {
         );
     }
 
+    /// Every value an order parameter's `enum` publishes is one the server
+    /// takes: the SDK parses it, and `submit_order`'s normalization keeps it.
+    #[test]
+    fn every_advertised_order_value_parses() {
+        use longbridge::trade::{
+            AttachedOrderType, MultiLegStrategy, OrderSide, OrderType, OutsideRTH, TimeInForceType,
+        };
+
+        use super::{
+            ATTACHED_ACTIVATE_ORDER_TYPE_VALUES, ATTACHED_ORDER_TYPE_VALUES,
+            MULTI_LEG_ORDER_TYPE_VALUES, MULTI_LEG_STRATEGY_VALUES, OUTSIDE_RTH_VALUES,
+            SIDE_VALUES, TIME_IN_FORCE_VALUES,
+        };
+
+        fn parses<T>(field: &str, values: &[&str])
+        where
+            T: std::str::FromStr + std::fmt::Display,
+        {
+            for value in values {
+                let parsed = value
+                    .parse::<T>()
+                    .unwrap_or_else(|_| panic!("advertised {field} {value} must parse"));
+                assert_eq!(
+                    parsed.to_string(),
+                    *value,
+                    "{field} {value} must parse to its own variant"
+                );
+            }
+        }
+
+        for (field, values) in [
+            ("order_type", ORDER_TYPE_VALUES),
+            ("side", SIDE_VALUES),
+            ("time_in_force", TIME_IN_FORCE_VALUES),
+            ("outside_rth", OUTSIDE_RTH_VALUES),
+        ] {
+            for value in values {
+                assert_eq!(
+                    canonical_choice(field, value, values).as_deref().ok(),
+                    Some(*value),
+                    "advertised {field} {value} must normalize to itself"
+                );
+            }
+        }
+        parses::<OrderType>("order_type", ORDER_TYPE_VALUES);
+        parses::<OrderType>("activate order type", ATTACHED_ACTIVATE_ORDER_TYPE_VALUES);
+        parses::<OrderType>("multi-leg order type", MULTI_LEG_ORDER_TYPE_VALUES);
+        parses::<OrderSide>("side", SIDE_VALUES);
+        parses::<TimeInForceType>("time_in_force", TIME_IN_FORCE_VALUES);
+        parses::<OutsideRTH>("outside_rth", OUTSIDE_RTH_VALUES);
+        parses::<AttachedOrderType>("attached_order_type", ATTACHED_ORDER_TYPE_VALUES);
+        parses::<MultiLegStrategy>("strategy", MULTI_LEG_STRATEGY_VALUES);
+    }
+
     #[test]
     fn canonical_choice_ignores_case_and_lists_choices() {
         assert_eq!(
@@ -3292,12 +3519,12 @@ mod tests {
             "case must not matter"
         );
         assert_eq!(
-            canonical_choice("order_type", "lo", ORDER_TYPES).expect("lo is an order type"),
+            canonical_choice("order_type", "lo", ORDER_TYPE_VALUES).expect("lo is an order type"),
             "LO",
             "order types are upper-cased"
         );
         assert_eq!(
-            canonical_choice("outside_rth", "any time", super::OUTSIDE_RTH)
+            canonical_choice("outside_rth", "any time", super::OUTSIDE_RTH_VALUES)
                 .expect("any time is valid"),
             "ANY_TIME",
             "separators must not matter"
@@ -3508,8 +3735,8 @@ mod ap_output_tests {
     use serde_json::Value;
 
     use super::{
-        ap_account_balance_json, ap_order_detail_json, ap_orders_json, ap_stock_positions_json,
-        risk_assessment_json,
+        ApPage, HistoryOrdersParam, OrderPageParam, TodayOrdersParam, ap_account_balance_json,
+        ap_order_detail_json, ap_orders_json, ap_stock_positions_json, risk_assessment_json,
     };
     use crate::serialize::to_tool_json;
 
@@ -3622,5 +3849,89 @@ mod ap_output_tests {
                 "pi_end_at must stay the raw server number"
             );
         }
+    }
+
+    #[test]
+    fn order_lists_filter_by_side_and_page_for_ap_accounts() {
+        let orders = serde_json::json!([
+            {"order_id": "1", "side": "Buy"},
+            {"order_id": "2", "side": "Sell"},
+            {"order_id": "3", "side": "Buy"},
+            {"order_id": "4", "side": "Buy"},
+        ]);
+        let param: TodayOrdersParam =
+            serde_json::from_value(serde_json::json!({"side": "buy", "page": 2, "page_size": 2}))
+                .expect("order paging params deserialize");
+        assert_eq!(
+            param.page.apply_to_ap(orders.clone()),
+            (
+                serde_json::json!([{"order_id": "4", "side": "Buy"}]),
+                Some(ApPage {
+                    page: 2,
+                    page_size: 2,
+                    total: 3,
+                    has_more: false
+                })
+            ),
+            "side filters before paging, and a cut list reports its page"
+        );
+        let first: TodayOrdersParam = serde_json::from_value(serde_json::json!({"page_size": 3}))
+            .expect("page_size alone deserializes");
+        let (_, paging) = first.page.apply_to_ap(orders.clone());
+        assert_eq!(
+            paging,
+            Some(ApPage {
+                page: 1,
+                page_size: 3,
+                total: 4,
+                has_more: true
+            }),
+            "page_size alone pages from the first page and says more remain"
+        );
+        let all = OrderPageParam::default();
+        assert_eq!(
+            all.apply_to_ap(orders.clone()),
+            (orders.clone(), None),
+            "no filter keeps every order"
+        );
+    }
+
+    #[test]
+    fn us_only_paging_names_are_ignored_for_ap_accounts() {
+        let orders = serde_json::json!([
+            {"order_id": "1", "side": "Buy"},
+            {"order_id": "2", "side": "Sell"},
+        ]);
+        let older: HistoryOrdersParam = serde_json::from_value(serde_json::json!({
+            "start_time": "2026-01-01", "end_time": "2026-01-02",
+            "us_page": 2, "us_limit": 1, "us_action": "Sell"
+        }))
+        .expect("the US-only names still deserialize");
+        assert_eq!(
+            older.page.apply_to_ap(orders.clone()),
+            (orders, None),
+            "on AP every order comes back, unfiltered, as before"
+        );
+        assert_eq!(
+            (older.page.us_page(), older.page.us_page_size()),
+            (Some(2), Some(1)),
+            "the US path still reads us_page and us_limit"
+        );
+        assert_eq!(
+            older.page.us_side(),
+            longbridge::trade::OrderSide::Sell,
+            "the US path still filters by us_action"
+        );
+        let both: HistoryOrdersParam = serde_json::from_value(serde_json::json!({
+            "start_time": "2026-01-01", "end_time": "2026-01-02",
+            "page": 3, "us_page": 2, "side": "Buy", "us_action": "Sell"
+        }))
+        .expect("current and US-only names together deserialize");
+        assert_eq!(both.page.us_page(), Some(3), "page wins over us_page");
+        assert_eq!(
+            both.page.us_side(),
+            longbridge::trade::OrderSide::Buy,
+            "side wins over us_action"
+        );
     }
 }

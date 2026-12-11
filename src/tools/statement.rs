@@ -12,17 +12,19 @@ use crate::tools::tool_json;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct StatementListParam {
-    /// Statement type: "daily" (default) or "monthly".
+    /// Statement type.
+    #[schemars(extend("enum" = STATEMENT_TYPE_VALUES, "default" = "daily"))]
     pub statement_type: Option<String>,
-    /// Start date (yyyy-mm-dd). Defaults to 30 days ago for "daily" or 12 months ago for "monthly".
+    /// Start date (yyyy-mm-dd). Defaults to 30 days ago for daily statements or 12 months ago for monthly ones.
     pub start_date: Option<String>,
-    /// Number of records to return. Defaults to 30 for "daily" or 12 for "monthly".
+    /// Number of records to return. Defaults to 30 for daily statements or 12 for monthly ones.
     ///
     /// The default depends on `statement_type`, so the schema declares none:
     /// `skip_serializing_if` is what stops schemars deriving `default: null`
     /// from `serde(default)`, which would contradict the integer type.
     #[serde(default, deserialize_with = "tolerant_option_i32")]
     #[schemars(skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 1000))]
     pub limit: Option<i32>,
 }
 
@@ -32,12 +34,21 @@ pub struct StatementExportParam {
     pub file_key: String,
 }
 
+/// The `statement_type` values; `m` is an accepted alias of `monthly`, and
+/// any other value reads as `daily`.
+pub const STATEMENT_TYPE_VALUES: &[&str] = &["daily", "monthly"];
+
+/// Whether `statement_type` asks for monthly statements.
+fn is_monthly(statement_type: &str) -> bool {
+    matches!(statement_type.to_lowercase().as_str(), "monthly" | "m")
+}
+
 pub async fn statement_list(
     mctx: &crate::tools::McpContext,
     p: StatementListParam,
 ) -> Result<CallToolResult, McpError> {
     let st = p.statement_type.as_deref().unwrap_or("daily");
-    let is_monthly = matches!(st.to_lowercase().as_str(), "monthly" | "m");
+    let is_monthly = is_monthly(st);
     let statement_type = if is_monthly {
         StatementType::Monthly
     } else {
@@ -88,4 +99,18 @@ pub async fn statement_export(
         .await
         .map_err(Error::longbridge)?;
     tool_json(&resp)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_advertised_statement_type_maps() {
+        let monthly: Vec<bool> = STATEMENT_TYPE_VALUES
+            .iter()
+            .map(|t| is_monthly(t))
+            .collect();
+        assert_eq!(monthly, [false, true], "daily and monthly must map apart");
+    }
 }

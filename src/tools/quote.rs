@@ -13,6 +13,11 @@ use crate::tools::support::http_client::{
     http_post_tool_reshape, http_post_value,
 };
 use crate::tools::support::parse;
+use crate::tools::support::parse::{
+    CALC_INDEX_VALUES, MARKET_VALUES, PERIOD_VALUES, SECURITY_LIST_CATEGORY_VALUES,
+    SORT_ORDER_VALUES, TRADE_SESSIONS_VALUES, WARRANT_EXPIRY_DATE_VALUES,
+    WARRANT_PRICE_TYPE_VALUES, WARRANT_SORT_BY_VALUES, WARRANT_STATUS_VALUES, WARRANT_TYPE_VALUES,
+};
 use crate::tools::support::tolerant::{
     tolerant_bool, tolerant_i64, tolerant_option_string, tolerant_option_usize,
     tolerant_option_vec_i32, tolerant_option_vec_string, tolerant_usize, tolerant_vec_string,
@@ -24,6 +29,7 @@ use serde_json::Value;
 pub struct SymbolsParam {
     /// Security symbols, e.g. ["700.HK", "AAPL.US"]. Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
     #[serde(deserialize_with = "tolerant_vec_string")]
+    #[schemars(extend("maxItems" = 500))]
     pub symbols: Vec<String>,
 }
 
@@ -34,6 +40,7 @@ pub struct OptionSymbolsParam {
     /// `option_chain_info_by_date` contract (after listing expiry dates with
     /// `option_chain_expiry_date_list`).
     #[serde(deserialize_with = "tolerant_vec_string")]
+    #[schemars(extend("maxItems" = 500))]
     pub symbols: Vec<String>,
 }
 
@@ -47,7 +54,8 @@ pub struct SymbolParam {
 pub struct IntradayParam {
     /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
     pub symbol: String,
-    /// Trade sessions to include: "intraday" (default, regular hours only) or "all" (include pre-market and post-market).
+    /// Trade sessions: `intraday` is regular hours only; `all` adds pre-market and post-market.
+    #[schemars(extend("enum" = TRADE_SESSIONS_VALUES, "default" = "intraday"))]
     pub trade_sessions: Option<String>,
 }
 
@@ -57,6 +65,7 @@ pub struct SymbolCountParam {
     pub symbol: String,
     /// Maximum number of results (max 1000)
     #[serde(deserialize_with = "tolerant_usize")]
+    #[schemars(range(min = 1, max = 1000))]
     pub count: usize,
 }
 
@@ -64,20 +73,23 @@ pub struct SymbolCountParam {
 pub struct CandlesticksParam {
     /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
     pub symbol: String,
-    /// Period: 1m, 5m, 15m, 30m, 60m, day, week, month, year (default: day)
+    /// Candle period. Minute periods are `1m`–`60m` (`60m` is one hour); `120m`–`240m` are 2–4 hours.
     #[serde(default = "default_candlestick_period")]
+    #[schemars(extend("enum" = PERIOD_VALUES, "default" = "day"))]
     pub period: String,
     /// Number of candlesticks (optional, max 1000; default 100)
     #[serde(
         default = "default_candlestick_count",
         deserialize_with = "tolerant_usize"
     )]
+    #[schemars(range(min = 1, max = 1000))]
     pub count: usize,
     /// Whether to forward-adjust for splits/dividends (default: false / no adjust)
     #[serde(default, deserialize_with = "tolerant_bool")]
     pub forward_adjust: bool,
-    /// Trade sessions: "intraday" (regular hours only) or "all" (include pre-market and post-market; default "all")
+    /// Trade sessions: `intraday` is regular hours only; `all` adds pre-market and post-market.
     #[serde(default = "default_trade_sessions")]
+    #[schemars(extend("enum" = TRADE_SESSIONS_VALUES, "default" = "all"))]
     pub trade_sessions: String,
 }
 
@@ -97,8 +109,9 @@ fn default_trade_sessions() -> String {
 pub struct HistoryCandlesticksByOffsetParam {
     /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
     pub symbol: String,
-    /// Period: 1m, 5m, 15m, 30m, 60m, day, week, month, year (default: day)
+    /// Candle period. Minute periods are `1m`–`60m` (`60m` is one hour); `120m`–`240m` are 2–4 hours.
     #[serde(default = "default_candlestick_period")]
+    #[schemars(extend("enum" = PERIOD_VALUES, "default" = "day"))]
     pub period: String,
     /// Whether to forward-adjust for splits/dividends (default: false / no adjust)
     #[serde(default, deserialize_with = "tolerant_bool")]
@@ -113,9 +126,11 @@ pub struct HistoryCandlesticksByOffsetParam {
         default = "default_candlestick_count",
         deserialize_with = "tolerant_usize"
     )]
+    #[schemars(range(min = 1, max = 1000))]
     pub count: usize,
-    /// Trade sessions: "intraday" (regular hours only) or "all" (include pre-market and post-market; default "all")
+    /// Trade sessions: `intraday` is regular hours only; `all` adds pre-market and post-market.
     #[serde(default = "default_trade_sessions")]
+    #[schemars(extend("enum" = TRADE_SESSIONS_VALUES, "default" = "all"))]
     pub trade_sessions: String,
 }
 
@@ -123,35 +138,47 @@ pub struct HistoryCandlesticksByOffsetParam {
 pub struct HistoryCandlesticksByDateParam {
     /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
     pub symbol: String,
-    /// Period: 1m, 5m, 15m, 30m, 60m, day, week, month, year (default: day)
+    /// Candle period. Minute periods are `1m`–`60m` (`60m` is one hour); `120m`–`240m` are 2–4 hours.
     #[serde(default = "default_candlestick_period")]
+    #[schemars(extend("enum" = PERIOD_VALUES, "default" = "day"))]
     pub period: String,
     /// Whether to forward-adjust for splits/dividends (default: false / no adjust)
     #[serde(default, deserialize_with = "tolerant_bool")]
     pub forward_adjust: bool,
     /// Start date (yyyy-mm-dd), optional
-    pub start: Option<String>,
+    // Published as `start` before the parameter dictionary.
+    #[serde(alias = "start")]
+    pub start_date: Option<String>,
     /// End date (yyyy-mm-dd), optional
-    pub end: Option<String>,
-    /// Trade sessions: "intraday" (regular hours only) or "all" (include pre-market and post-market; default "all")
+    // Published as `end` before the parameter dictionary.
+    #[serde(alias = "end")]
+    pub end_date: Option<String>,
+    /// Trade sessions: `intraday` is regular hours only; `all` adds pre-market and post-market.
     #[serde(default = "default_trade_sessions")]
+    #[schemars(extend("enum" = TRADE_SESSIONS_VALUES, "default" = "all"))]
     pub trade_sessions: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct MarketParam {
-    /// Market code: HK, US, CN, SG
+    /// Market code.
+    #[schemars(extend("enum" = MARKET_VALUES))]
     pub market: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct MarketDateRangeParam {
-    /// Market code: HK, US, CN, SG
+    /// Market code.
+    #[schemars(extend("enum" = MARKET_VALUES))]
     pub market: String,
     /// Start date (yyyy-mm-dd)
-    pub start: String,
+    // Published as `start` before the parameter dictionary.
+    #[serde(alias = "start")]
+    pub start_date: String,
     /// End date (yyyy-mm-dd)
-    pub end: String,
+    // Published as `end` before the parameter dictionary.
+    #[serde(alias = "end")]
+    pub end_date: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -171,23 +198,43 @@ pub struct OptionChainByDateParam {
 pub struct WarrantListParam {
     /// Underlying symbol, e.g. "700.HK"
     pub symbol: String,
-    /// Sort field (default Volume): LastDone, ChangeRate, ChangeValue, Volume, Turnover, ExpiryDate, StrikePrice, UpperStrikePrice, LowerStrikePrice, OutstandingQuantity, OutstandingRatio, Premium, ItmOtm, ImpliedVolatility, Delta
+    /// Field to sort by.
+    #[schemars(extend("enum" = WARRANT_SORT_BY_VALUES, "default" = "Volume"))]
     pub sort_by: Option<String>,
-    /// Sort order: Ascending or Descending (default Descending)
+    /// Sort order.
+    #[schemars(extend("enum" = SORT_ORDER_VALUES, "default" = "Descending"))]
     pub sort_order: Option<String>,
-    /// Filter by warrant type (optional): "Call", "Put", "Bull", "Bear", "Inline"
+    /// Filter by warrant type (optional).
+    #[schemars(extend(
+        "items" = {"type": "string", "enum": WARRANT_TYPE_VALUES},
+        "maxItems" = WARRANT_TYPE_VALUES.len()
+    ))]
     #[serde(default, deserialize_with = "tolerant_option_vec_string")]
     pub warrant_type: Option<Vec<String>>,
     /// Filter by issuer ID (optional), use issuer_id from warrant_issuers tool
     #[serde(default, deserialize_with = "tolerant_option_vec_i32")]
+    #[schemars(extend("maxItems" = 100))]
     pub issuer: Option<Vec<i32>>,
-    /// Filter by expiry date range (optional): "LT_3" (<3 months), "Between_3_6" (3-6 months), "Between_6_12" (6-12 months), "GT_12" (>12 months)
+    /// Filter by time to expiry (optional): `LT_3` is under 3 months,
+    /// `Between_3_6` 3–6 months, `Between_6_12` 6–12 months, `GT_12` over 12 months.
+    #[schemars(extend(
+        "items" = {"type": "string", "enum": WARRANT_EXPIRY_DATE_VALUES},
+        "maxItems" = WARRANT_EXPIRY_DATE_VALUES.len()
+    ))]
     #[serde(default, deserialize_with = "tolerant_option_vec_string")]
     pub expiry_date: Option<Vec<String>>,
-    /// Filter by in/out of bounds (optional): "In" (in bounds), "Out" (out of bounds). Only for Inline warrants.
+    /// Filter by whether the price is inside or outside the bounds (optional). Only for Inline warrants.
+    #[schemars(extend(
+        "items" = {"type": "string", "enum": WARRANT_PRICE_TYPE_VALUES},
+        "maxItems" = WARRANT_PRICE_TYPE_VALUES.len()
+    ))]
     #[serde(default, deserialize_with = "tolerant_option_vec_string")]
     pub price_type: Option<Vec<String>>,
-    /// Filter by status (optional): "Suspend" (suspended), "PrepareList" (pending listing), "Normal" (normal trading)
+    /// Filter by trading status (optional): `PrepareList` is pending listing.
+    #[schemars(extend(
+        "items" = {"type": "string", "enum": WARRANT_STATUS_VALUES},
+        "maxItems" = WARRANT_STATUS_VALUES.len()
+    ))]
     #[serde(default, deserialize_with = "tolerant_option_vec_string")]
     pub status: Option<Vec<String>>,
 }
@@ -196,9 +243,15 @@ pub struct WarrantListParam {
 pub struct CalcIndexesParam {
     /// Security symbols, e.g. ["700.HK", "AAPL.US"]. Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
     #[serde(deserialize_with = "tolerant_vec_string")]
+    #[schemars(extend("maxItems" = 500))]
     pub symbols: Vec<String>,
-    /// Calc indexes (optional; defaults to LastDone, ChangeValue, ChangeRate, Volume, PeTtmRatio, PbRatio, DividendRatioTtm, TurnoverRate, TotalMarketValue): LastDone, ChangeValue, ChangeRate, Volume, Turnover, YtdChangeRate, TurnoverRate, TotalMarketValue, CapitalFlow, Amplitude, VolumeRatio, PeTtmRatio, PbRatio, DividendRatioTtm, FiveDayChangeRate, TenDayChangeRate, HalfYearChangeRate, FiveMinutesChangeRate, ExpiryDate, StrikePrice, UpperStrikePrice, LowerStrikePrice, OutstandingQty, OutstandingRatio, Premium, ItmOtm, ImpliedVolatility, WarrantDelta, CallPrice, ToCallPrice, EffectiveLeverage, LeverageRatio, ConversionRatio, BalancePoint, OpenInterest, Delta, Gamma, Theta, Vega, Rho
+    /// Calc indexes to return (optional; omitted or empty returns the default set).
     #[serde(default, deserialize_with = "tolerant_vec_string")]
+    #[schemars(extend(
+        "items" = {"type": "string", "enum": CALC_INDEX_VALUES},
+        "maxItems" = CALC_INDEX_VALUES.len(),
+        "default" = DEFAULT_CALC_INDEXES
+    ))]
     pub indexes: Vec<String>,
 }
 
@@ -208,6 +261,7 @@ pub struct CreateWatchlistGroupParam {
     pub name: String,
     /// Securities to add, e.g. ["700.HK", "AAPL.US"]
     #[serde(default, deserialize_with = "tolerant_option_vec_string")]
+    #[schemars(extend("maxItems" = 500))]
     pub securities: Option<Vec<String>>,
 }
 
@@ -230,22 +284,28 @@ pub struct UpdateWatchlistGroupParam {
     pub name: Option<String>,
     /// Securities list (optional)
     #[serde(default, deserialize_with = "tolerant_option_vec_string")]
+    #[schemars(extend("maxItems" = 500))]
     pub securities: Option<Vec<String>>,
-    /// Update mode for securities: "add", "remove", or "replace" (default: "replace")
+    /// How `securities` changes the group: `add` and `remove` change only the listed
+    /// securities; `replace` makes the group hold exactly them.
+    #[schemars(extend("enum" = WATCHLIST_UPDATE_MODE_VALUES, "default" = "replace"))]
     pub mode: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SecurityListParam {
-    /// Market code: US, HK, CN, SG
+    /// Market code.
+    #[schemars(extend("enum" = MARKET_VALUES))]
     pub market: String,
-    /// Category filter. Currently only "Overnight" is supported; omitting defaults to Overnight.
+    /// Category filter.
+    #[schemars(extend("enum" = SECURITY_LIST_CATEGORY_VALUES, "default" = "Overnight"))]
     pub category: Option<String>,
     /// Page number, 1-based (default: 1)
     #[serde(default, deserialize_with = "tolerant_option_usize")]
     pub page: Option<usize>,
     /// Records per page (default: 50)
     #[serde(default, deserialize_with = "tolerant_option_usize")]
+    #[schemars(range(min = 1, max = 1000))]
     pub count: Option<usize>,
 }
 
@@ -980,12 +1040,12 @@ pub async fn history_candlesticks_by_date(
     let adjust = parse::parse_adjust_type(p.forward_adjust);
     let sessions = parse::parse_trade_sessions(&p.trade_sessions)?;
     let ymd = |d: time::Date| format!("{:04}{:02}{:02}", d.year(), d.month() as u8, d.day());
-    let unbounded = p.start.is_none() && p.end.is_none();
-    let start_s = match p.start {
+    let unbounded = p.start_date.is_none() && p.end_date.is_none();
+    let start_s = match p.start_date {
         Some(ref s) => ymd(parse::parse_date(s)?),
         None => String::new(),
     };
-    let end_s = match p.end {
+    let end_s = match p.end_date {
         Some(ref s) => ymd(parse::parse_date(s)?),
         None => String::new(),
     };
@@ -1075,11 +1135,11 @@ pub async fn trading_days(
     // `trade_day`/`half_trade_day` (singular, YYYYMMDD) → rename to the SDK's
     // `trade_days`/`half_trade_days` and reformat each date to YYYY-MM-DD.
     let market = parse::parse_market(&p.market)?;
-    let start = parse::parse_date(&p.start)?;
-    let end = parse::parse_date(&p.end)?;
+    let start = parse::parse_date(&p.start_date)?;
+    let end = parse::parse_date(&p.end_date)?;
     if end < start {
         return Err(McpError::invalid_params(
-            format!("end ({end}) is before start ({start})"),
+            format!("end_date ({end}) is before start_date ({start})"),
             None,
         ));
     }
@@ -1399,8 +1459,8 @@ pub async fn history_market_temperature(
     p: MarketDateRangeParam,
 ) -> Result<CallToolResult, McpError> {
     let market = parse::parse_market(&p.market)?;
-    let start = parse::parse_date(&p.start)?;
-    let end = parse::parse_date(&p.end)?;
+    let start = parse::parse_date(&p.start_date)?;
+    let end = parse::parse_date(&p.end_date)?;
     let ctx = mctx.get_quote_context().await;
     let result = ctx
         .history_market_temperature(market, start, end)
@@ -1423,17 +1483,23 @@ pub struct WatchlistParam {
     /// Only securities in this group: its id or name (case-insensitive), from `groups`.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub group: Option<String>,
-    /// Only securities of this market: US, HK, CN (.SH / .SZ; SH, SZ and A also mean CN) or SG.
+    /// Only securities of this market. `CN` is the .SH and .SZ symbols.
+    #[schemars(extend("enum" = MARKET_VALUES))]
     pub market: Option<String>,
-    /// "full" (default) or "symbol" (only symbol, name and group_ids per security).
+    /// `symbol` returns only symbol, name and group_ids per security.
+    #[schemars(extend("enum" = WATCHLIST_FIELDS_VALUES, "default" = "full"))]
     pub fields: Option<String>,
     /// Securities to skip (default 0). Use `next_offset` from the previous call.
     #[serde(default, deserialize_with = "tolerant_option_usize")]
     pub offset: Option<usize>,
     /// Securities per call (default and max 150).
     #[serde(default, deserialize_with = "tolerant_option_usize")]
+    #[schemars(range(max = 150))]
     pub limit: Option<usize>,
 }
+
+/// The `fields` values `watchlist` accepts.
+pub const WATCHLIST_FIELDS_VALUES: &[&str] = &["full", "symbol"];
 
 /// Most securities one `watchlist` call returns. About 150 bytes each, so a
 /// full page stays well under the ~36 KB some clients cut tool results at.
@@ -1970,6 +2036,29 @@ pub async fn delete_watchlist_group(
     tool_json(&serde_json::json!({ "id": id, "deleted": true }))
 }
 
+/// The `mode` values [`parse_watchlist_update_mode`] accepts.
+pub const WATCHLIST_UPDATE_MODE_VALUES: &[&str] = &["add", "remove", "replace"];
+
+/// Parse `update_watchlist_group`'s `mode`, case-insensitively. Omitted or
+/// empty means replace.
+fn parse_watchlist_update_mode(mode: Option<&str>) -> Result<SecuritiesUpdateMode, McpError> {
+    // An unrecognized mode must not fall back to replace: "Add" used to
+    // wipe the group down to the securities meant to be added.
+    match mode.map(|m| m.trim().to_lowercase()).as_deref() {
+        Some("add") => Ok(SecuritiesUpdateMode::Add),
+        Some("remove") => Ok(SecuritiesUpdateMode::Remove),
+        // An empty string is how strict-schema clients fill an unused field.
+        None | Some("" | "replace") => Ok(SecuritiesUpdateMode::Replace),
+        Some(_) => Err(McpError::invalid_params(
+            format!(
+                "invalid mode: '{}', expected one of: add, remove, replace",
+                mode.unwrap_or_default()
+            ),
+            None,
+        )),
+    }
+}
+
 pub async fn update_watchlist_group(
     mctx: &crate::tools::McpContext,
     p: UpdateWatchlistGroupParam,
@@ -1981,29 +2070,7 @@ pub async fn update_watchlist_group(
     }
     if let Some(securities) = p.securities {
         req = req.securities(securities);
-        // An unrecognized mode must not fall back to replace: "Add" used to
-        // wipe the group down to the securities meant to be added.
-        let mode = match p
-            .mode
-            .as_deref()
-            .map(|m| m.trim().to_lowercase())
-            .as_deref()
-        {
-            Some("add") => SecuritiesUpdateMode::Add,
-            Some("remove") => SecuritiesUpdateMode::Remove,
-            // An empty string is how strict-schema clients fill an unused field.
-            None | Some("" | "replace") => SecuritiesUpdateMode::Replace,
-            Some(_) => {
-                return Err(McpError::invalid_params(
-                    format!(
-                        "invalid mode: '{}', expected one of: add, remove, replace",
-                        p.mode.as_deref().unwrap_or_default()
-                    ),
-                    None,
-                ));
-            }
-        };
-        req = req.mode(mode);
+        req = req.mode(parse_watchlist_update_mode(p.mode.as_deref())?);
     }
     let ctx = mctx.get_quote_context().await;
     ctx.update_watchlist_group(req).await.map_err(|e| {
@@ -2047,6 +2114,7 @@ pub struct ShortPositionsParam {
     pub symbol: String,
     /// Number of records to return (1-100, default 20)
     #[serde(default, deserialize_with = "tolerant_option_usize")]
+    #[schemars(range(min = 1, max = 100))]
     pub count: Option<usize>,
 }
 
@@ -2062,6 +2130,7 @@ pub struct OptionVolumeDailyParam {
     pub symbol: String,
     /// Number of trading days to return (default 20)
     #[serde(default, deserialize_with = "tolerant_option_usize")]
+    #[schemars(range(min = 1, max = 1000))]
     pub count: Option<usize>,
 }
 
@@ -2083,7 +2152,7 @@ pub async fn short_positions(
         ("page_size", page_size.as_str()),
     ];
     // Route to HK or US endpoint based on symbol suffix
-    let is_hk = p.symbol.to_uppercase().ends_with(".HK");
+    let is_hk = parse::hk_or_us_symbol(&p.symbol)?;
     let path = if is_hk {
         "/v1/quote/short-positions/hk"
     } else {
@@ -2508,7 +2577,7 @@ mod tests {
         assert_eq!(p.period, "day");
         assert_eq!(p.trade_sessions, "all");
         assert!(!p.forward_adjust);
-        assert!(p.start.is_none() && p.end.is_none());
+        assert!(p.start_date.is_none() && p.end_date.is_none());
     }
 
     #[test]
@@ -2531,13 +2600,33 @@ mod tests {
             "period": "week",
             "forward_adjust": "true",
             "trade_sessions": "intraday",
-            "start": "2026-01-01",
+            "start_date": "2026-01-01",
         }))
         .expect("explicit values should deserialize");
         assert_eq!(p.period, "week");
         assert_eq!(p.trade_sessions, "intraday");
         assert!(p.forward_adjust);
-        assert_eq!(p.start.as_deref(), Some("2026-01-01"));
+        assert_eq!(p.start_date.as_deref(), Some("2026-01-01"));
+    }
+
+    #[test]
+    fn date_range_params_accept_their_previous_names() {
+        let p: super::HistoryCandlesticksByDateParam = serde_json::from_value(json!({
+            "symbol": "700.HK",
+            "start": "2026-01-01",
+            "end": "2026-02-01",
+        }))
+        .expect("start/end must still deserialize");
+        assert_eq!(p.start_date.as_deref(), Some("2026-01-01"));
+        assert_eq!(p.end_date.as_deref(), Some("2026-02-01"));
+        let p: super::MarketDateRangeParam = serde_json::from_value(json!({
+            "market": "HK",
+            "start": "2026-01-01",
+            "end": "2026-02-01",
+        }))
+        .expect("start/end must still deserialize");
+        assert_eq!(p.start_date, "2026-01-01");
+        assert_eq!(p.end_date, "2026-02-01");
     }
 
     fn count_out_of_limit_error() -> longbridge::Error {
@@ -2626,7 +2715,48 @@ mod tests {
 mod watchlist_tests {
     use serde_json::{Value, json};
 
-    use super::{WATCHLIST_MAX_LIMIT, WatchlistParam, shape_watchlist};
+    use super::{
+        MARKET_VALUES, WATCHLIST_FIELDS_VALUES, WATCHLIST_MAX_LIMIT, WATCHLIST_UPDATE_MODE_VALUES,
+        WatchlistParam, parse_watchlist_update_mode, shape_watchlist,
+    };
+
+    #[test]
+    fn every_advertised_watchlist_value_is_accepted() {
+        for market in MARKET_VALUES {
+            let p = WatchlistParam {
+                market: Some((*market).to_owned()),
+                ..WatchlistParam::default()
+            };
+            assert!(
+                shape_watchlist(groups(), &p).is_ok(),
+                "advertised market {market} must be accepted"
+            );
+        }
+        for fields in WATCHLIST_FIELDS_VALUES {
+            let p = WatchlistParam {
+                fields: Some((*fields).to_owned()),
+                ..WatchlistParam::default()
+            };
+            assert!(
+                shape_watchlist(groups(), &p).is_ok(),
+                "advertised fields {fields} must be accepted"
+            );
+        }
+        for mode in WATCHLIST_UPDATE_MODE_VALUES {
+            assert!(
+                parse_watchlist_update_mode(Some(mode)).is_ok(),
+                "advertised mode {mode} must parse"
+            );
+        }
+        assert!(
+            parse_watchlist_update_mode(Some("Add")).is_ok(),
+            "mode stays case-insensitive"
+        );
+        assert!(
+            parse_watchlist_update_mode(Some("append")).is_err(),
+            "an unknown mode must not fall back to replace"
+        );
+    }
 
     fn sec(symbol: &str) -> Value {
         json!({"symbol": symbol, "name": format!("Name of {symbol}"), "watched_price": "1.23",

@@ -19,16 +19,31 @@ use rmcp::serde::Deserialize;
 use crate::error::Error;
 use crate::tools::support::http_client::http_get_tool;
 use crate::tools::support::parse;
+use crate::tools::support::parse::MARKET_VALUES;
+
+/// The `sort_order` values [`sort_order_code`] accepts, most used first.
+pub const SORT_ORDER_VALUES: &[&str] = &["desc", "asc"];
+
+/// The upstream sort-order code for `sort_order`: `asc` is 0; anything else,
+/// including an omitted value, sorts descending (1).
+fn sort_order_code(sort_order: Option<&str>) -> u32 {
+    match sort_order.unwrap_or("desc") {
+        "asc" => 0,
+        _ => 1,
+    }
+}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ScreenerRecommendStrategiesParam {
-    /// Market filter: "US" | "HK" | "CN" | "SG" (default: "US")
+    /// Market whose strategies to list.
+    #[schemars(extend("enum" = MARKET_VALUES, "default" = "US"))]
     pub market: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ScreenerUserStrategiesParam {
-    /// Market filter: "US" | "HK" | "CN" | "SG" (default: "US")
+    /// Market whose strategies to list.
+    #[schemars(extend("enum" = MARKET_VALUES, "default" = "US"))]
     pub market: Option<String>,
 }
 
@@ -119,12 +134,30 @@ pub struct ScreenerStrategyParam {
     pub id: String,
 }
 
+/// A screener strategy id, which is numeric. Upstream answers any other id
+/// with a bare "internal server error"; the usual mistake is a strategy-signal
+/// id such as `buffett-value`, which belongs to the `signals` tool.
+fn screener_strategy_id<'a>(name: &str, raw: &'a str) -> Result<&'a str, McpError> {
+    let id = parse::path_segment(name, raw)?;
+    if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) {
+        return Ok(id);
+    }
+    Err(McpError::invalid_params(
+        format!(
+            "{name} must be a numeric screener strategy id from screener_recommend_strategies or \
+             screener_user_strategies (strategys[].id), got {raw:?}. Ids such as \
+             \"buffett-value\" are strategy-signal ids: use them with the signals tool."
+        ),
+        None,
+    ))
+}
+
 pub async fn screener_strategy(
     mctx: &crate::tools::McpContext,
     p: ScreenerStrategyParam,
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
-    let id = parse::path_segment("id", &p.id)?;
+    let id = screener_strategy_id("id", &p.id)?;
     let path = format!("/v1/quote/ai/screener/strategy/{id}");
     let result = http_get_tool(&client, &path, &[]).await?;
     Ok(strip_strategy_keys(result))
@@ -153,6 +186,7 @@ pub struct ScreenerCondition {
 fn conditions_schema(_: &mut rmcp::schemars::SchemaGenerator) -> rmcp::schemars::Schema {
     rmcp::schemars::json_schema!({
         "type": "array",
+        "maxItems": 200,
         "description": "Mode B — filter conditions. Omit when using strategy_id (Mode A).",
         "items": {
             "type": "object",
@@ -272,13 +306,15 @@ fn normalize_tech_values(v: &serde_json::Value) -> Option<serde_json::Value> {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ScreenerSearchParam {
-    /// Market: "US" | "HK" | "CN" | "SG".
-    /// Mode A: overridden by the market embedded in the strategy; pass any value or omit.
-    /// Mode B: required — determines which market to screen.
+    /// Market to screen.
+    /// Mode A: overridden by the market embedded in the strategy; omit it.
+    /// Mode B: the market to screen (default `US`).
+    #[schemars(extend("enum" = MARKET_VALUES))]
     pub market: Option<String>,
 
-    /// Mode A — Strategy ID from screener_recommend_strategies strategys[].id.
-    /// The tool auto-fetches the strategy and builds filters. Omit for Mode B.
+    /// Mode A — numeric strategy id from screener_recommend_strategies or
+    /// screener_user_strategies (strategys[].id). The tool fetches the strategy
+    /// and runs its filters; `conditions` are ignored. Omit for Mode B.
     pub strategy_id: Option<String>,
 
     /// Mode B — Filter conditions, passed directly to the API. Omit for Mode A.
@@ -304,19 +340,24 @@ pub struct ScreenerSearchParam {
     /// Extra indicator keys to include in each result row (display-only, not used as filters).
     /// Same key naming as conditions (filter_ prefix added automatically).
     /// Example: ["marketcap", "prevclose", "epsttm"]
+    #[schemars(extend("maxItems" = 200))]
     pub extra_returns: Option<Vec<String>>,
 
     /// Indicator key to sort results by (e.g. "marketcap", "roe").
     /// Defaults to the first condition key. Must be one of the condition or extra_returns keys.
     pub sort_by_key: Option<String>,
 
-    /// Sort order: "asc" | "desc" (default: "desc")
+    /// Sort order: `desc` largest first, `asc` smallest first.
+    #[schemars(extend("enum" = SORT_ORDER_VALUES, "default" = "desc"))]
     pub sort_order: Option<String>,
 
     /// Page number, 0-based (default: 0)
     pub page: Option<u32>,
     /// Page size (default: 20, max: 100)
-    pub size: Option<u32>,
+    // Published as `size` before the parameter dictionary.
+    #[serde(alias = "size")]
+    #[schemars(range(min = 1, max = 100))]
+    pub page_size: Option<u32>,
 }
 
 pub async fn screener_search(
@@ -328,7 +369,7 @@ pub async fn screener_search(
     let mut suspects: Vec<String> = Vec::new();
     let (market, filters, returns) = if let Some(ref sid) = p.strategy_id {
         // Mode A: fetch strategy and build filters/returns automatically
-        let sid = parse::path_segment("strategy_id", sid)?;
+        let sid = screener_strategy_id("strategy_id", sid)?;
         let strategy_path = format!("/v1/quote/ai/screener/strategy/{sid}");
         let raw: String = client
             .request(Method::GET, &strategy_path)
@@ -485,10 +526,7 @@ pub async fn screener_search(
             .unwrap_or(0) as u32
     });
 
-    let sort_order: u32 = match p.sort_order.as_deref().unwrap_or("desc") {
-        "asc" => 0,
-        _ => 1,
-    };
+    let sort_order = sort_order_code(p.sort_order.as_deref());
 
     let body = serde_json::json!({
         "market": market,
@@ -498,7 +536,7 @@ pub async fn screener_search(
         "sort_order": sort_order,
         "industries": [],
         "page": p.page.unwrap_or(0),
-        "size": p.size.unwrap_or(20),
+        "size": p.page_size.unwrap_or(20),
     });
 
     let resp: String = match client
@@ -704,7 +742,31 @@ fn strip_filter_prefix_from_indicators(
 
 #[cfg(test)]
 mod tests {
-    use super::postprocess_search_results;
+    #[test]
+    fn screener_search_accepts_size_for_page_size() {
+        let p: super::ScreenerSearchParam =
+            serde_json::from_value(serde_json::json!({"market": "US", "size": 5}))
+                .expect("size must still deserialize");
+        assert_eq!(p.page_size, Some(5), "size fills page_size");
+    }
+
+    use super::{
+        SORT_ORDER_VALUES, postprocess_search_results, screener_strategy_id, sort_order_code,
+    };
+
+    #[test]
+    fn every_advertised_sort_order_maps_to_its_code() {
+        let codes: Vec<u32> = SORT_ORDER_VALUES
+            .iter()
+            .map(|order| sort_order_code(Some(order)))
+            .collect();
+        assert_eq!(codes, [1, 0], "desc must map to 1 and asc to 0");
+        assert_eq!(
+            sort_order_code(None),
+            1,
+            "an omitted order sorts descending"
+        );
+    }
 
     #[test]
     fn technical_conditions_get_their_period_and_a_checked_category() {
@@ -822,5 +884,18 @@ mod tests {
     #[test]
     fn postprocess_passes_through_unparsable_payload() {
         assert_eq!(postprocess_search_results("not json".into()), "not json");
+    }
+
+    #[test]
+    fn screener_strategy_ids_must_be_numeric() {
+        assert_eq!(
+            screener_strategy_id("id", "19").expect("numeric id"),
+            "19",
+            "a numeric id passes"
+        );
+        assert!(
+            screener_strategy_id("id", "buffett-value").is_err(),
+            "a signal strategy id is rejected before reaching upstream"
+        );
     }
 }

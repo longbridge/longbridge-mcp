@@ -13,21 +13,38 @@
 //!   RFC3339 `String`s; other epoch-like fields stay as upstream sent them
 //! - decimal figures stay strings, exactly as upstream sends them
 //!
-//! Every field is `Option<T>` (nothing is marked required): upstream omits
-//! empty fields, and `dividend` / `consensus` / `valuation` / `company`
-//! return a different field set for US accounts querying a `.US` symbol, so
-//! both variants must validate against one schema. Fields that only the US
-//! variant carries say so in their doc comment.
+//! Fields are `Option<T>` (not required) unless the tool builds them from an
+//! SDK type that always serializes them: upstream omits empty fields, and
+//! `dividend` / `consensus` / `valuation` / `company` return a different field
+//! set for US accounts querying a `.US` symbol, so both variants must validate
+//! against one schema. Fields that only the US variant carries say so in their
+//! doc comment.
 //!
 //! Each `*Response` struct is referenced from `#[tool(output_schema = ...)]`
-//! on the corresponding tool method in [`crate::tools`]. We only declare a
-//! struct when the root JSON shape is an object (the MCP spec requires the
-//! `outputSchema` root to be `type: "object"`).
+//! on the corresponding tool method in [`crate::tools`]. A tool whose
+//! response is a JSON array declares `Vec<Row>`; the output contract wraps it
+//! under `items`.
 
 use std::collections::BTreeMap;
 
 use rmcp::schemars::JsonSchema;
 use rmcp::serde::Serialize;
+
+/// A value the US-account variants send as a JSON number when upstream's
+/// string parses as one, and leave as the original string otherwise (for
+/// example `""` or `"--"` when there is no data).
+#[derive(Debug, Serialize, JsonSchema)]
+#[serde(untagged)]
+#[expect(
+    dead_code,
+    reason = "describes the output schema only; the tools build their JSON directly"
+)]
+pub enum NumberOrString {
+    /// The parsed number.
+    Number(f64),
+    /// Upstream's string, kept because it is not a number.
+    Text(String),
+}
 
 /// Returned by `institution_rating`.
 ///
@@ -250,8 +267,8 @@ pub struct DividendResponse {
     /// Dividend events, newest first. Generic (non-US) shape only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub list: Option<Vec<DividendItem>>,
-    /// Number of events in `list`, as a string. Generic (non-US) shape
-    /// only.
+    /// Number of events in `list`, as an integer string. Generic (non-US)
+    /// shape only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total: Option<String>,
     /// US-account variant only: trailing-twelve-month summary.
@@ -271,14 +288,16 @@ pub struct DividendResponse {
 /// `recent_dividends` block of `dividend`'s US-account variant.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct UsRecentDividends {
-    /// Trailing-twelve-month dividend per share.
+    /// Trailing-twelve-month dividend per share, decimal string in
+    /// `currency`; empty when the company pays none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dividend_ttm: Option<String>,
-    /// Trailing-twelve-month yield. Percent value, e.g. 0.34 means
-    /// 0.34% (not a 0-1 fraction).
+    /// Trailing-twelve-month yield as a percent number (0.34 means 0.34%,
+    /// not a 0-1 fraction); the original string (e.g. `""`) when upstream
+    /// sends no number.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub dividend_yield_ttm: Option<f64>,
-    /// Number of payouts in the trailing twelve months.
+    pub dividend_yield_ttm: Option<NumberOrString>,
+    /// Number of payouts in the trailing twelve months, as a string.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub payouts: Option<String>,
     /// Dividend currency.
@@ -291,29 +310,56 @@ pub struct UsRecentDividends {
 /// differ per array.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct UsDividendHistoryYear {
-    /// Fiscal year.
+    /// Fiscal year, as a string.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fiscal_year: Option<String>,
-    /// Fiscal year date range.
+    /// Fiscal year date range, as a display string.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fiscal_year_range: Option<String>,
-    /// Dividend per share for the year.
+    /// Dividend per share for the fiscal year, decimal string in
+    /// `currency`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dividend: Option<String>,
-    /// Percent value (e.g. 0.58 means 0.58%), present in
-    /// `dividend_history`.
+    /// Dividend yield for the year as a percent number (0.58 means 0.58%);
+    /// the original string (e.g. `""`) when upstream sends no number.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub dividend_yield: Option<f64>,
-    /// Year-over-year dividend growth.
+    pub dividend_yield: Option<NumberOrString>,
+    /// Year-over-year dividend growth, as upstream sends it (string; may
+    /// be empty).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dividend_growth_rate: Option<String>,
-    /// Dividend payout ratio, present in `payout_ratios`.
+    /// Dividend payout ratio, as upstream sends it (string; may be
+    /// empty). Filled in `payout_ratios`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dividend_payout_ratio: Option<String>,
-    /// Dividend-to-cash-flow ratio, present in `payout_ratios`.
+    /// Dividend-to-cash-flow ratio, as upstream sends it (string; may be
+    /// empty). Filled in `payout_ratios`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dividend_to_cashflow_ratio: Option<String>,
-    /// Dividend currency.
+    /// Total shareholder yield (dividends plus net buybacks), as upstream
+    /// sends it (string; may be empty).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_shareholder_yield: Option<String>,
+    /// Net share buyback amount for the year, as upstream sends it
+    /// (string; may be empty).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub net_buyback: Option<String>,
+    /// Net buyback yield, as upstream sends it (string; may be empty).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub net_buyback_yield: Option<String>,
+    /// Year-over-year growth of net buybacks, as upstream sends it
+    /// (string; may be empty).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub net_buyback_growth_rate: Option<String>,
+    /// Net buyback payout ratio, as upstream sends it (string; may be
+    /// empty).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub net_buyback_payout_ratio: Option<String>,
+    /// Net buyback to cash-flow ratio, as upstream sends it (string; may
+    /// be empty).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub net_buyback_to_cashflow_ratio: Option<String>,
+    /// Currency of the per-share amounts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub currency: Option<String>,
 }
@@ -322,24 +368,30 @@ pub struct UsDividendHistoryYear {
 /// `dividend_payout_history`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct UsDividendPayout {
-    /// Dividend per share.
+    /// Dividend per share, decimal string in `currency`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dividend: Option<String>,
-    /// Dividend type.
+    /// Dividend type, as upstream labels it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dividend_type: Option<String>,
     /// Dividend currency.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub currency: Option<String>,
-    /// Ex-dividend date.
+    /// Ex-dividend date, as upstream formats it (may be empty).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ex_date: Option<String>,
-    /// Payment date.
+    /// Payment date, as upstream formats it (may be empty).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub payment_date: Option<String>,
-    /// Record date.
+    /// Record date, as upstream formats it (may be empty).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub record_date: Option<String>,
+    /// Display title of the payout event (may be empty).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Event start time as unix seconds in a string (may be empty).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_time_unix: Option<String>,
 }
 
 /// One dividend event in `dividend`'s `list`.
@@ -348,19 +400,20 @@ pub struct DividendItem {
     /// Upstream event id.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
-    /// Human-readable distribution summary, e.g. "每股派息 0.25 USD".
+    /// Human-readable distribution summary, e.g. "每股派息 0.25 USD"; the
+    /// amount and currency are only in this text.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub desc: Option<String>,
     /// Upstream counter id of the security, e.g. "ST/US/NVDA".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub counter_id: Option<String>,
-    /// Record date, e.g. "2026.09.10".
+    /// Record date, `yyyy.mm.dd` (e.g. "2026.09.10").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub record_date: Option<String>,
-    /// Ex-dividend date, e.g. "2026.09.10".
+    /// Ex-dividend date, `yyyy.mm.dd` (e.g. "2026.09.10").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ex_date: Option<String>,
-    /// Payment date, e.g. "2026.10.01".
+    /// Payment date, `yyyy.mm.dd` (e.g. "2026.10.01").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub payment_date: Option<String>,
 }
@@ -406,12 +459,10 @@ pub struct ForecastEpsResponse {
 /// One snapshot in `forecast_eps`'s `items`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ForecastEpsItem {
-    /// Snapshot window start (RFC3339; rewritten from a unix-epoch
-    /// field).
+    /// Snapshot window start, RFC3339 UTC (converted from unix seconds).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub forecast_start_date: Option<String>,
-    /// Snapshot window end (RFC3339; rewritten from a unix-epoch
-    /// field).
+    /// Snapshot window end, RFC3339 UTC (converted from unix seconds).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub forecast_end_date: Option<String>,
     /// Mean analyst EPS forecast.
@@ -572,7 +623,7 @@ pub struct ValuationResponse {
     /// Valuation indicator blocks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub metrics: Option<ValuationMetrics>,
-    /// Lookback window in years.
+    /// Lookback window in years (the generic shape always asks for 1).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub range: Option<i64>,
     /// US-account variant only: which indicator `metrics.pe` describes,
@@ -602,38 +653,46 @@ pub struct ValuationMetrics {
 /// The `metrics.pe` block of `valuation`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ValuationMetric {
-    /// Lower bound of the historical fair range.
+    /// Lower bound of the fair-value band, decimal string. Not the
+    /// period's minimum: take extremes from `list`. Generic shape only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub low: Option<String>,
-    /// Historical median.
+    /// Median PE of the lookback window, decimal string. Generic shape
+    /// only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub median: Option<String>,
-    /// Upper bound of the historical fair range.
+    /// Upper bound of the fair-value band, decimal string. Not the
+    /// period's maximum: take extremes from `list`. Generic shape only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub high: Option<String>,
     /// Plain-text summary of where the current value sits (percentile,
     /// industry rank, industry median).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub desc: Option<String>,
-    /// Daily time series over the lookback window.
+    /// Daily PE series over the lookback window, oldest first. Generic
+    /// shape only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub list: Option<Vec<ValuationPoint>>,
-    /// US-account variant only: industry median value.
+    /// US-account variant only: industry median PE, as a number; the
+    /// original string when upstream's value is not numeric.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub industry_median: Option<f64>,
-    /// US-account variant only: current metric value.
+    pub industry_median: Option<NumberOrString>,
+    /// US-account variant only: current PE, as a number (upstream's
+    /// display suffix such as "x" removed); the original string when it
+    /// holds no number.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub metric: Option<f64>,
+    pub metric: Option<NumberOrString>,
 }
 
 /// One sample in a valuation time series (`valuation` /
 /// `valuation_history`).
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ValuationPoint {
-    /// Sample time (RFC3339; rewritten from a unix-epoch field).
+    /// Sample time, RFC3339 with offset in the exchange's local time
+    /// (converted from unix seconds).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timestamp: Option<String>,
-    /// Metric value at this time.
+    /// PE at this time, decimal string.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
 }
@@ -883,7 +942,8 @@ pub struct IndustryValuationItem {
 /// One history point in `industry_valuation`'s nested `history`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct IndustryValuationHistoryPoint {
-    /// Sample date (RFC3339; rewritten from a unix-epoch field).
+    /// Sample date, RFC3339 with offset in the local time of the row's
+    /// exchange (converted from unix seconds).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
     /// Price-to-earnings at this date.
@@ -1011,14 +1071,52 @@ pub struct CompanyResponse {
     /// US-account variant only: badges such as watchlist-popularity
     /// rank.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub top_rank_tags: Option<Vec<serde_json::Value>>,
+    pub top_rank_tags: Option<Vec<CompanyRankTag>>,
     /// US-account variant only: link to the full company profile page.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail_url: Option<String>,
     /// US-account variant only: community stock lists containing this
     /// symbol.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub share_list: Option<Vec<serde_json::Value>>,
+    pub share_list: Option<Vec<CompanySharelist>>,
+}
+
+/// One badge in `company`'s US-variant `top_rank_tags`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CompanyRankTag {
+    /// Tag key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// Display position / ordering.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub location: Option<i64>,
+    /// Tag title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Tag text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Rank type code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rank_type: Option<i64>,
+    /// The highlighted portion of `text`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub highlight_text: Option<String>,
+}
+
+/// One community stock list in `company`'s US-variant `share_list`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct CompanySharelist {
+    /// Sharelist id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Sharelist name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Price change ratio of the list, decimal string as upstream sends
+    /// it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chg: Option<String>,
 }
 
 /// Returned by `executive`. Wraps a `professional_list` with one entry per
@@ -1525,8 +1623,8 @@ pub struct BusinessSegmentsHistoryPeriod {
     pub reg_ids: Option<Vec<String>>,
 }
 
-/// One segment entry in `business_segments_history` (`business[]` /
-/// `regionals[]`).
+/// One segment entry in `business_segments` / `business_segments_history`
+/// (`business[]` / `regionals[]`).
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct SegmentBreakdown {
     /// Segment id.
@@ -1535,14 +1633,14 @@ pub struct SegmentBreakdown {
     /// Segment / region name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// Segment revenue.
+    /// Segment revenue, decimal string in the response's `currency`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
-    /// Share of total revenue, in percent.
+    /// Share of total revenue, decimal string as upstream sends it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub percent: Option<String>,
-    /// Year-over-year change, in percent. Absent when there is no
-    /// prior-year base.
+    /// Year-over-year change, decimal string as upstream sends it (up to
+    /// 6 dp). Absent when there is no prior-year base.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub yoy: Option<String>,
 }
@@ -1562,7 +1660,8 @@ pub struct InstitutionalViewsResponse {
 /// One snapshot in `institutional_views`'s `elist`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct InstitutionalViewsRating {
-    /// Snapshot date (RFC3339; rewritten from a unix-epoch field).
+    /// Snapshot date, RFC3339 with offset in the exchange's local time
+    /// (converted from unix seconds).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
     /// Number of "buy" ratings.
@@ -1591,7 +1690,8 @@ pub struct InstitutionalViewsRating {
 /// One sample in `institutional_views`'s `tlist`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct InstitutionalViewsTarget {
-    /// Sample time, unix epoch seconds as a string.
+    /// Sample date, RFC3339 with offset in the exchange's local time
+    /// (converted from unix seconds).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
     /// Close price at this time.
@@ -1838,46 +1938,103 @@ pub struct ShareholderTopHolder {
 }
 
 /// Returned by `shareholder_detail`. A single holder's holding and trade
-/// history.
-///
-/// Subset of documented fields; upstream may return more.
+/// history in one security.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ShareholderDetailResponse {
     /// Holder name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Holder's title or role, when the holder is a person (may be absent).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Avatar image URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
     /// Holder source: Company / Institution / Person / Insider.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner_source: Option<String>,
+    /// Reporting periods that have a `holding_details` row, as labels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub holding_periods: Option<Vec<String>>,
+    /// Reporting periods that have a `tradings` row, as labels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trading_periods: Option<Vec<String>>,
+    /// The holder's position per reporting period.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub holding_details: Option<Vec<ShareholderHolding>>,
+    /// Accumulated buys and sells per period, with the share price.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub holding_summary: Option<Vec<ShareholderHoldingSummary>>,
     /// Per-period trading records.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tradings: Option<Vec<ShareholderTrading>>,
-    /// Holding summary. Shape unspecified by the description; raw JSON.
+}
+
+/// One period in `shareholder_detail`'s `holding_details`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ShareholderHolding {
+    /// Holder id, as a numeric string.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub holding_summary: Option<serde_json::Value>,
-    /// Holding periods. Shape unspecified by the description; raw JSON.
+    pub object_id: Option<String>,
+    /// Holder name.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub holding_periods: Option<serde_json::Value>,
-    /// Trading periods. Shape unspecified by the description; raw JSON.
+    pub name: Option<String>,
+    /// Holder's title or role (may be absent).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub trading_periods: Option<serde_json::Value>,
+    pub title: Option<String>,
+    /// Reporting period label.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub period: Option<String>,
+    /// Filing date, as upstream formats it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filing_date: Option<String>,
+    /// Shares held, as a string.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shares_held: Option<String>,
+    /// Ownership, as upstream formats it (e.g. "8.04%").
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub percent_shares_held: Option<String>,
+    /// Change in shares held versus the prior filing, as a string.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shares_changed: Option<String>,
+    /// Change in ownership, as upstream formats it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub percent_shares_changed: Option<String>,
+}
+
+/// One period in `shareholder_detail`'s `holding_summary`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ShareholderHoldingSummary {
+    /// Period label.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub period: Option<String>,
+    /// Shares bought in the period, as a string.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accum_buy: Option<String>,
+    /// Shares sold in the period, as a string.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accum_sell: Option<String>,
+    /// Share price for the period, as a string.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stock_price: Option<String>,
+    /// Share-price change over the period, as upstream formats it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub percent_stock_price_changed: Option<String>,
 }
 
 /// One per-period trading record in `shareholder_detail`'s `tradings`.
-///
-/// Subset of documented fields; upstream may return more.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ShareholderTrading {
-    /// Reporting period.
+    /// Reporting period label.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub period: Option<String>,
-    /// Accumulated buys.
+    /// Shares bought in the period, as a string.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accum_buy: Option<String>,
-    /// Accumulated sells.
+    /// Shares sold in the period, as a string.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accum_sell: Option<String>,
-    /// Net buys.
+    /// Net shares bought (buys minus sells), as a string.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub net_buy: Option<String>,
     /// Individual trades. Empty for institutional (13F) holders; populated
@@ -1887,38 +2044,48 @@ pub struct ShareholderTrading {
 }
 
 /// One trade in `shareholder_detail`'s `trading_details`.
-///
-/// Subset of documented fields; upstream may return more.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ShareholderTradingDetail {
-    /// Trade date.
+    /// Holder id, as a numeric string.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub object_id: Option<String>,
+    /// Holder name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Holder's title or role.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Trade date, as upstream formats it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trading_date: Option<String>,
-    /// Trade type (buy / sell).
+    /// Trade type, as upstream labels it (buy / sell).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trading_type: Option<String>,
-    /// Number of shares traded.
+    /// Number of shares traded, as a string.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trading_shares: Option<String>,
-    /// Trade price.
+    /// Trade price, as a string.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trading_price: Option<String>,
-    /// Security type.
+    /// Shares held after the trade, as a string.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shares_held: Option<String>,
+    /// Security type, as upstream labels it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub security_type: Option<String>,
-    /// Filing date.
+    /// Filing date, as upstream formats it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub filing_date: Option<String>,
 }
 
 /// Returned by `valuation_comparison`. Wraps a `list` of compared stocks.
 ///
-/// Subset of documented fields; upstream may return more.
+/// Built from the SDK's typed response, which always serializes every field
+/// below (a figure upstream lacks is an empty string).
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ValuationComparisonResponse {
-    /// Compared stocks (primary + peers).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub list: Option<Vec<ValuationComparisonItem>>,
+    /// Compared stocks: the requested symbol and its peers.
+    pub list: Vec<ValuationComparisonItem>,
     /// Requested peers whose own request failed (a temporary error); the
     /// others are still compared. Absent when none.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1934,52 +2101,205 @@ pub struct ValuationComparisonResponse {
 }
 
 /// One stock in `valuation_comparison`'s `list`.
-///
-/// Subset of documented fields; upstream may return more.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ValuationComparisonItem {
     /// Security symbol, e.g. `"AAPL.US"`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub symbol: Option<String>,
+    pub symbol: String,
     /// Display name.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    /// Market value.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub market_value: Option<String>,
-    /// Latest close price.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub price_close: Option<String>,
-    /// Price-to-earnings.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pe: Option<String>,
-    /// Price-to-book.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pb: Option<String>,
-    /// Price-to-sales.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ps: Option<String>,
-    /// Per-date valuation history. Left out for more than 5 peers unless
+    pub name: String,
+    /// Currency of `market_value`, `price_close` and the per-share
+    /// figures: the `currency` the call requested.
+    pub currency: String,
+    /// Market capitalization, decimal string in `currency`.
+    pub market_value: String,
+    /// Latest close price, decimal string in `currency`.
+    pub price_close: String,
+    /// Price-to-earnings ratio, decimal string (up to 6 dp).
+    pub pe: String,
+    /// Price-to-book ratio, decimal string (up to 6 dp).
+    pub pb: String,
+    /// Price-to-sales ratio, decimal string (up to 6 dp).
+    pub ps: String,
+    /// Return on equity, decimal string as upstream sends it.
+    pub roe: String,
+    /// Earnings per share, decimal string.
+    pub eps: String,
+    /// Book value per share, decimal string.
+    pub bps: String,
+    /// Dividend per share, decimal string.
+    pub dps: String,
+    /// Dividend yield, decimal string as upstream sends it.
+    pub div_yld: String,
+    /// Total assets, decimal string.
+    pub assets: String,
+    /// PE / PB / PS history. Left out for more than 5 peers unless
     /// `history` is true, which then keeps the latest 20 points.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub history: Option<Vec<ValuationComparisonHistoryPoint>>,
 }
 
 /// One history point in `valuation_comparison`'s nested `history`.
-///
-/// Subset of documented fields; upstream may return more.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ValuationComparisonHistoryPoint {
-    /// Sample date (RFC3339; rewritten from a unix-epoch field).
+    /// Sample date, RFC3339 with offset in the local time of the row's
+    /// exchange.
+    pub date: String,
+    /// Price-to-earnings ratio at this date, decimal string.
+    pub pe: String,
+    /// Price-to-book ratio at this date, decimal string.
+    pub pb: String,
+    /// Price-to-sales ratio at this date, decimal string.
+    pub ps: String,
+}
+
+/// Returned by `business_segments`. The latest reported period's revenue
+/// split by business line and, when upstream has it, by region.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct BusinessSegmentsResponse {
+    /// Total revenue of the period, decimal string in `currency`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<String>,
+    /// Currency of `total` and each segment `value`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+    /// Period label, e.g. "2026 Q3".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub report_txt: Option<String>,
+    /// Period date, as upstream formats it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
-    /// Price-to-earnings at this date.
+    /// Fiscal period start, as upstream formats it.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub pe: Option<String>,
-    /// Price-to-book at this date.
+    pub fp_start: Option<String>,
+    /// Fiscal period end, as upstream formats it.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub pb: Option<String>,
-    /// Price-to-sales at this date.
+    pub fp_end: Option<String>,
+    /// Report release date, as upstream formats it.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub ps: Option<String>,
+    pub rpt_date: Option<String>,
+    /// Year-over-year change of `total`, decimal string as upstream sends
+    /// it. Absent when there is no prior-year base.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub yoy: Option<String>,
+    /// Revenue by business line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub business: Option<Vec<SegmentBreakdown>>,
+    /// Revenue by region (absent or empty when upstream has no regional
+    /// split).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub regionals: Option<Vec<SegmentBreakdown>>,
+}
+
+/// Returned by `valuation_rank`. Daily industry rank of the security's PE,
+/// PB, PS and dividend yield.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ValuationRankResponse {
+    /// Bar period of the series, as upstream labels it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kline_type: Option<String>,
+    /// Number of securities ranked: each `rank` is out of this.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_num: Option<i64>,
+    /// PE rank per day, oldest first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pe: Option<Vec<ValuationRankPoint>>,
+    /// PB rank per day, oldest first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pb: Option<Vec<ValuationRankPoint>>,
+    /// PS rank per day, oldest first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ps: Option<Vec<ValuationRankPoint>>,
+    /// Dividend-yield rank per day, oldest first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dvd: Option<Vec<ValuationRankPoint>>,
+}
+
+/// One day in a `valuation_rank` series.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ValuationRankPoint {
+    /// Trading day, RFC3339 with offset in the exchange's local time
+    /// (converted from unix seconds).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timestamp: Option<String>,
+    /// Rank within the industry, out of `max_num`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rank: Option<i64>,
+}
+
+/// Returned by `industry_rank`. Industries ranked by the requested
+/// indicator.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct IndustryRankResponse {
+    /// With `single_level`, the ranked industry rows themselves. With
+    /// `multi_level`, top-level sector groups, each holding its ranked
+    /// child rows in `lists`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub items: Option<Vec<IndustryRankRow>>,
+}
+
+/// One ranked industry, or a `multi_level` sector group, in
+/// `industry_rank`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct IndustryRankRow {
+    /// Industry symbol, e.g. "IN00258.US"; pass it to `industry_peers`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<String>,
+    /// Industry name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Today's change of the industry, decimal string as upstream sends
+    /// it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chg: Option<String>,
+    /// Display name of the indicator column (e.g. market cap); present
+    /// only for value-column indicators.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value_name: Option<String>,
+    /// The industry's indicator value, display string; present only for
+    /// value-column indicators.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value_data: Option<String>,
+    /// Previous close of the industry index, decimal string; present only
+    /// when upstream fills it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prev_close: Option<String>,
+    /// Leading stock's symbol.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leading_ticker: Option<String>,
+    /// Leading stock's name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leading_name: Option<String>,
+    /// Leading stock's change, decimal string as upstream sends it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leading_chg: Option<String>,
+    /// Leading stock's last price, decimal string.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leading_last_done: Option<String>,
+    /// Integer count upstream attaches to the row (its meaning is not
+    /// documented upstream).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minutes_count: Option<i64>,
+    /// `multi_level` sector groups only: the ranked industries within this
+    /// sector, same row shape.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lists: Option<Vec<IndustryRankRow>>,
+}
+
+/// One row of `filings`' top-level array.
+///
+/// Built from the SDK's typed filing, which always serializes every field.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct FilingItem {
+    /// Filing id.
+    pub id: String,
+    /// Filing title.
+    pub title: String,
+    /// Filing description (empty when upstream has none).
+    pub description: String,
+    /// File name of the filing document.
+    pub file_name: String,
+    /// Download URLs of the filing document.
+    pub file_urls: Vec<String>,
+    /// Publication time, RFC3339 UTC.
+    pub publish_at: String,
 }

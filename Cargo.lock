@@ -1750,6 +1750,7 @@ dependencies = [
  "longbridge",
  "longbridge-proto",
  "prometheus",
+ "regex",
  "reqwest",
  "rlimit",
  "rmcp",

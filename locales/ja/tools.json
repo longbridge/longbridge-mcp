@@ -1,10 +1,10 @@
 {
   "$schema": "../tools.schema.json",
-  "server_instructions": "Longbridge OpenAPI MCP —— マーケットデータ、取引、分析。`execute` パラメータを持つツールはすべて 2 段階確認です。まず `execute` を付けずに呼び出してプレビューと `confirmation_code` を取得し、プレビューをユーザーに提示します。ユーザーが確認した後に限り、`execute` にその確認コードを指定して再度呼び出してください。クライアントが確認フォームでユーザーに直接確認する場合、`execute` は無視されます。呼び出しに失敗した場合、ツールは `error_code` と `recoverable` を含む JSON エンベロープを返します：`reauth`（再認証してから再試行）、`backoff`（待機してから再試行）、`fix_params`（パラメータを修正してから再試行）、`none`（再試行せず、ユーザーに伝える）。\n\nすべてのツールはオプションのパラメータ `_jq` を受け付けます。これは jq CLI 構文によるフィルター式で、レスポンスに適用されます。出力が 1 つの場合はそのまま、複数の場合は JSON 配列として返されます。レスポンスの構造はツールごとに異なり（トップレベルが配列のものもあればオブジェクトのものもあり、大半は `data` ラッパーを持ちません）、多くのツールの説明に返却内容が記載されています。不明な場合は、完全なレスポンスを取得する前に keys（オブジェクト）または .[0] | keys（配列）で低コストに構造を確認してください。省略すると完全な JSON レスポンスが返されます。",
+  "server_instructions": "Longbridge OpenAPI MCP —— マーケットデータ、取引、分析。`execute` パラメータを持つツールはすべて 2 段階確認です。まず `execute` を付けずに呼び出してプレビューと `confirmation_code` を取得し、プレビューをユーザーに提示します。ユーザーが確認した後に限り、`execute` にその確認コードを指定して再度呼び出してください。クライアントが確認フォームでユーザーに直接確認する場合、`execute` は無視されます。呼び出しに失敗した場合、ツールは JSON エンベロープを返します。`error_code` はエラーコード、`error_reason` は原因（`no_data`、`scope_missing`、`history_quota_exhausted` など）、`recoverable` は次に取るべき対応です：`reauth`（再認証してから再試行）、`backoff`（待機してから再試行）、`fix_params`（パラメータを修正してから再試行）、`none`（再試行せず、ユーザーに伝える）。`retryable` は同じ呼び出しをそのまま繰り返して成功しうるかだけを示します。`retryable: false` でも `fix_params` ならパラメータを修正して再度呼び出してください。\n\nすべてのツールはオプションのパラメータ `_jq` を受け付けます。これは jq CLI 構文によるフィルター式で、レスポンスに適用されます。出力が 1 つの場合はそのまま、複数の場合は JSON 配列として返されます。レスポンスの構造はツールごとに異なり（トップレベルが配列のものもあればオブジェクトのものもあり、大半は `data` ラッパーを持ちません）、多くのツールの説明に返却内容が記載されています。フィルターはテキストコンテンツに含まれるレスポンスそのものに適用され、`structuredContent` の `items` / `jq_result` ラッパーには適用されません。不明な場合は、完全なレスポンスを取得する前に keys（オブジェクト）または .[0] | keys（配列）で低コストに構造を確認してください。省略すると完全な JSON レスポンスが返されます。",
   "tools": {
     "create_watchlist_group": {
       "title": "ウォッチリストグループを作成",
-      "description": "ウォッチリストグループを新規作成し、{id, name} を返します。任意で securities（例：[\"AAPL.US\"]）を渡すと銘柄をあらかじめ登録できます",
+      "description": "ユーザー自身のウォッチリストにグループを作成し、任意で銘柄（CODE.MARKET 形式）も追加します。既存グループの名前変更や入れ替えは update_watchlist_group、他のユーザーも見られるコミュニティリストは sharelist_create を使います。グループ名は重複できるため、先に watchlist で確認してください。新しいグループの {id} を返します。ドライランなしで即時実行されます。",
       "properties": {
         "name": "グループ名",
         "securities": "追加する銘柄コード。例：`[\"700.HK\", \"AAPL.US\"]`"
@@ -12,7 +12,7 @@
     },
     "delete_watchlist_group": {
       "title": "ウォッチリストグループを削除",
-      "description": "グループ id を指定してウォッチリストグループを削除します。purge=true の場合、このグループに含まれる銘柄を他のグループからも同時に削除します",
+      "description": "watchlist の数値グループ id でウォッチリストのグループを削除します。purge=true ではそのグループの銘柄を他のすべてのグループからも外し、purge=false では他のグループに残します。一部の銘柄だけ外すなら update_watchlist_group で mode=remove を使います。{id, deleted: true} を返します。ドライランなしで即時実行されます。",
       "properties": {
         "id": "ウォッチリストグループ id",
         "purge": "これらの銘柄を他のグループからも同時に削除するかどうか"
@@ -30,7 +30,7 @@
     },
     "update_watchlist_group": {
       "title": "ウォッチリストグループを更新",
-      "description": "ウォッチリストグループを更新します：名前の変更（name）または構成銘柄の変更（securities + mode: add/remove/replace）",
+      "description": "watchlist のグループ id を指定して、グループ名の変更や銘柄の変更を行います。mode は securities を渡したときだけ有効です：add と remove は指定銘柄だけを変更し、replace（既定）はグループを指定銘柄だけにして残りを外します。名前だけ変える場合は securities を省略します。グループ自体の削除は delete_watchlist_group。{id, updated: true} を返します。ドライランなしで即時実行されます。",
       "properties": {
         "id": "ウォッチリストグループ id",
         "name": "新しいグループ名（任意）",
@@ -40,7 +40,7 @@
     },
     "watchlist": {
       "title": "ウォッチリスト",
-      "description": "ウォッチリストを取得します。{groups[]{id, name, all}, securities[]{symbol, name, watched_price, watched_at, is_pinned, group_ids[]}, total, offset, returned, has_more, next_offset} を返します。各銘柄は 1 回だけ含まれ、group_ids は所属グループの groups[].id です（all: true の全銘柄グループは除く。[] は他のグループに属さないことを示す）。group=<id または名前>（同名グループがあれば id。\"all\" は全銘柄グループ）で 1 グループ、market=US|HK|CN|SG で 1 市場、fields=\"symbol\" でコード・名前・group_ids のみ。1 回最大 150 銘柄：has_more が true なら同じ条件で offset=next_offset を指定して続きを取得してください。total はフィルタ後の銘柄数です。",
+      "description": "ユーザーのウォッチリストを一覧表示します。各銘柄は 1 回だけ、所属グループ付きで出ます。内容の確認や、update_watchlist_group・delete_watchlist_group に渡すグループ id の確認に使います。コミュニティリストは sharelist_list。{groups[]{id, name, all}, securities[]{symbol, name, watched_price, watched_at, is_pinned, group_ids[]}, total, has_more, next_offset} を返します。group_ids には全銘柄を含む all グループ（all: true）は含まれません。1 回最大 150 銘柄：has_more が true の間は offset=next_offset と同じ条件で再度呼び出してください。",
       "properties": {
         "group": "このグループの銘柄のみ：groups にある id または名前（大文字小文字を区別しない）。",
         "market": "この市場の銘柄のみ：US、HK、CN（.SH / .SZ）または SG。",
@@ -51,17 +51,17 @@
     },
     "account_balance": {
       "title": "口座残高",
-      "description": "口座の現金残高と資産概要を照会し、トップレベル配列 {currency, total_cash, net_assets, buy_power, max_finance_amount, remaining_finance_amount, risk_level, margin_call, init_margin, maintenance_margin, cash_infos[]{currency, available_cash, withdraw_cash, frozen_cash, settling_cash}} を返します。米国株口座も同じ配列を返しますが、口座通貨の 1 件のみです：currency、total_cash、net_assets、buy_power、maintenance_margin と cash_infos[]（settling_cash の代わりに settled_cash）を含み、max_finance_amount、remaining_finance_amount、risk_level、margin_call、init_margin はありません。米国株の買付余力と証拠金の明細は us{buy_limit_info, margin_status, cash_list[]} の下にあります。frozen_transaction_fees[]{currency, frozen_transaction_fee}（拘束現金のうち通貨別に拘束された取引手数料）も返します。",
+      "description": "口座の現金と資産の概要を通貨ごとに取得します：総現金、純資産、買付余力、証拠金・融資関連の数値、および利用可能・出金可能・凍結中・受渡待ちの現金。現金や買付余力の質問に使います。保有銘柄は stock_positions、1 注文で買える最大数量は estimate_max_purchase_quantity を使ってください。currency で 1 通貨に絞れます。通貨ごとに 1 要素のトップレベル配列を返します。米国口座では米国専用の形式になり、口座通貨の 1 要素のみで融資・リスク項目はなく、買付余力と証拠金の詳細は us の下にあります。",
       "properties": {
         "currency": "通貨コードで絞り込み（例：`\"USD\"`、`\"HKD\"`）。省略するとすべての通貨を返します"
       }
     },
     "cash_flow": {
       "title": "入出金明細",
-      "description": "入出金明細（入出金、配当金受取など）を照会し、トップレベル配列 {transaction_flow_name, direction（In/Out）, business_type, balance（発生金額）, currency, business_time, symbol, description} を返します。上流の direction と business_type は信頼できない（常に Out / 0）ため、方向は balance の正負で判断してください。米国株口座も同じ配列を返しますが、business_type はありません（biz_code、biz_code_name を参照）。balance は符号付き金額（暗号資産の移管など資金移動がない場合は 0）で、direction はその符号から取り、0 の場合は数量の符号から取ります（両方とも 0 の場合は Unknown）。さらに quantity、quantity_description、ref_no、equity_type を含みます。最大 2000 件で、ちょうど 2000 件の場合はさらにデータがあるため期間を狭めてください。時刻の降順",
+      "description": "start_time から end_time までの口座の入出金履歴（入金、出金、配当、その他の資金移動）を新しい順に一覧表示します。入金・出金申請の進捗は deposits または withdrawals、約定明細は history_executions を使います。yyyy-mm-dd のみの指定は UTC の1日です。トップレベル配列 {transaction_flow_name, direction, balance, currency, business_time, symbol, description} を返します。方向は direction ではなく balance の符号で判断してください。US 口座では US 専用の形式になり、同じ配列に quantity と ref_no が加わり、最大 2000 件です（ちょうど 2000 件なら期間を狭めてください）。",
       "properties": {
-        "start_at": "開始時刻：RFC3339（例：2026-09-01T00:00:00Z）、または日付（yyyy-mm-dd、当日 UTC 0 時を表す）",
-        "end_at": "終了時刻：RFC3339（例：2026-09-30T23:59:59Z）、または日付（yyyy-mm-dd、当日 UTC の終わりを表す）"
+        "start_time": "開始時刻：RFC3339（例：2026-09-01T00:00:00Z）、または日付（yyyy-mm-dd、当日 UTC 0 時を表す）",
+        "end_time": "終了時刻：RFC3339（例：2026-09-30T23:59:59Z）、または日付（yyyy-mm-dd、当日 UTC の終わりを表す）"
       }
     },
     "fund_positions": {
@@ -77,23 +77,23 @@
     },
     "risk_assessment": {
       "title": "リスク評価",
-      "description": "ログイン中の会員のリスク評価（適合性）プロファイル、すなわち最新のリスク評価アンケートの結果と関連する投資家資格を取得します。パラメータなし。{risk, pi, approvals, re_authentication, pi_end_at, deadlines, risk_assessment_at, score, strategy_risk_levels[]} を返します：risk は最新アンケートのリスクレベル（例：\"A5\"）、score はそのスコア、risk_assessment_at はその実施日（yyyy-mm-dd）です。pi はプロフェッショナル投資家（PI）ステータスコード、pi_end_at はその終了時刻（サーバーの返却値そのまま、未設定時は 0）です。approvals は資格項目ごとの状態（例：car、cka、risk_audit -> \"pass\"、is_corporate_client -> \"false\"）、deadlines は項目ごとの期限（サーバーの返却値そのまま）、re_authentication は再認証フラグ（未設定時は空）、strategy_risk_levels は会員の戦略リスクレベルです。これらの値はそのまま提示してください。サーバーはこれらの値の定義を一切公開していません。そのため、レベルの高低を推測したり、risk・pi・approvals・strategy_risk_levels から商品の適合性や購入資格を判断したりしないでください。approvals の値は真偽値ではなく文字列（\"pass\"、\"false\" など）であり、pi_end_at と deadlines はサーバーの生値で単位は未定義です"
+      "description": "ログイン中の会員のリスク評価（適合性）プロファイルを取得します：アンケートのリスクレベル・スコア・日付、プロ投資家ステータス、資格審査項目、期限、戦略リスクレベル。パラメータはありません。値は返されたとおりに伝えてください：サーバーはこれらの値の語彙や順序を定義していないため、商品の利用資格や適合性を判断してはいけません。approvals の値は文字列（pass、false）です。pi_end_at と deadlines は単位が非公開の生の値です（0 は未設定）。"
     },
     "profit_analysis": {
       "title": "損益分析",
-      "description": "ポートフォリオの損益分析サマリーを取得します。start/end（yyyy-mm-dd）はペアで渡す必要があり、片方のみの場合は空の結果を返します",
+      "description": "ポートフォリオの損益分析サマリーを取得します。start_date/end_date（yyyy-mm-dd）はペアで渡す必要があり、片方のみの場合は空の結果を返します",
       "properties": {
-        "start": "開始日（`yyyy-mm-dd`）。`end` とペアで渡す必要があり、片方のみの場合は空の結果を返します",
-        "end": "終了日（`yyyy-mm-dd`）。`start` とペアで渡す必要があり、片方のみの場合は空の結果を返します"
+        "start_date": "開始日（`yyyy-mm-dd`）。`end_date` とペアで渡す必要があり、片方のみの場合は空の結果を返します",
+        "end_date": "終了日（`yyyy-mm-dd`）。`start_date` とペアで渡す必要があり、片方のみの場合は空の結果を返します"
       }
     },
     "profit_analysis_detail": {
       "title": "損益分析明細",
-      "description": "指定銘柄の詳細な損益分析を取得します。start/end（yyyy-mm-dd）はペアで渡す必要があり、片方のみの場合は空の結果を返します",
+      "description": "指定銘柄の詳細な損益分析を取得します。start_date/end_date（yyyy-mm-dd）はペアで渡す必要があり、片方のみの場合は空の結果を返します",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します",
-        "start": "開始日（`yyyy-mm-dd`）。`end` とペアで渡す必要があり、片方のみの場合は空の結果を返します",
-        "end": "終了日（`yyyy-mm-dd`）。`start` とペアで渡す必要があり、片方のみの場合は空の結果を返します"
+        "start_date": "開始日（`yyyy-mm-dd`）。`end_date` とペアで渡す必要があり、片方のみの場合は空の結果を返します",
+        "end_date": "終了日（`yyyy-mm-dd`）。`start_date` とペアで渡す必要があり、片方のみの場合は空の結果を返します"
       }
     },
     "profit_analysis_realized": {
@@ -106,7 +106,7 @@
     },
     "statement_export": {
       "title": "取引報告書のエクスポート",
-      "description": "取引報告書データファイル（statement_list から取得）の署名付きダウンロード URL を取得し、{url} を返します。この URL にアクセスすると取引報告書の JSON を取得できます",
+      "description": "口座取引報告書ファイル 1 件の短時間有効な署名付きダウンロード URL を取得します。file_key は日次・月次の報告書を一覧する statement_list から取得するため、先にそちらを呼んでください。{url} を返します。取引報告書の JSON を得るには速やかにその URL を取得してください。",
       "properties": {
         "file_key": "`statement_list` から取得したファイル key。例：`\"/statement_data/data/.../20975338.json\"`"
       }
@@ -122,11 +122,11 @@
     },
     "stock_positions": {
       "title": "保有株式",
-      "description": "全チャネルの現在の株式ポジションを取得します。list[].stock_info[]{symbol, symbol_name, quantity, available_quantity, init_quantity, currency, cost_price, market} を返します。quantity は現在の保有数、available_quantity は今売却できる数量で、quantity − available_quantity が凍結・処理中の数量（未約定の売り注文など）です。init_quantity は当日開始時点の保有数。時価は含まないため、quantity に quote の last_done を掛けて求めます。米国アカウントでは同じ list[].stock_info[]（available_quantity なし、last_done、market_price、prev_close、today_pl、position_side を追加）が返り、現金・オプション・暗号資産（symbol 例：BTCUSD.BKKT）・購買力は us{cash_list, option_list, crypto_list, cash_buy_power, …} にあります"
+      "description": "全チャネルの現在の株式保有を取得します：銘柄、数量、売却可能数量、当日開始時数量、取得単価、通貨。口座の保有内容を調べるときに使います。現金は account_balance、投資信託は fund_positions にあります。時価は含まれないため、quantity に quote の last_done を掛けてください。quantity から available_quantity を引いた分は凍結中または注文中です（例：未約定の売り注文）。パラメータはありません。米国口座では米国専用の形式になり、available_quantity がない代わりに最新価格と当日損益が付き、現金・オプション・暗号資産・買付余力は us の下にあります。"
     },
     "dca_history": {
       "title": "積立実行履歴",
-      "description": "plan_id を指定して積立プランの引き落とし実行履歴を照会し、executions[]{date, quantity, amount, price, status, order_id} を返します",
+      "description": "plan_id で 1 つの積立プランの実行記録を一覧します：時刻、銘柄、order_id、状態、約定数量・価格・金額、拒否理由。プラン自体は dca_list、集計は dca_stats にあります。page は 1 から数え、limit の既定値は 20 です。{records[], has_more} を返します。AP 口座のみ。",
       "properties": {
         "plan_id": "積立プラン ID",
         "page": "ページ番号（デフォルト 1）",
@@ -162,27 +162,28 @@
     },
     "history_executions": {
       "title": "過去の約定",
-      "description": "指定期間内のすべての約定履歴を取得します。自動でページ送りして完全な結果を返します（1 ページ 1000 件の上限で切り捨てられません）。トップレベル配列 {order_id, trade_id, symbol, side, quantity, price, trade_done_at} を返します。trade_id は安定した重複排除キーです。side を特定できない場合は \"Unknown\" になります（米国株口座：所属する注文の方向を解決できなかった場合で、order_detail(order_id) を呼び出して取得できます）。start_at/end_at は RFC3339 形式、または日付のみ（yyyy-mm-dd）を渡すと UTC の当日として解釈されます（米国株口座はニューヨーク時間 EST/EDT で、history_orders と同じ）。アジア太平洋口座は約定時刻（trade_done_at）で絞り込みます。米国株口座は v1 の過去約定を読み取り、約定時刻では絞り込まないため、期間の境界で日付がずれる可能性があります：期間の前後をそれぞれ 1 日広げてから trade_done_at で自分で絞り込んでください。side は口座のその期間内の注文および注文詳細から補完されます",
+      "description": "start_time から end_time までのすべての約定を、全ページをまとめて一覧表示します。当日の約定は today_executions、注文は history_orders を使います。yyyy-mm-dd のみの指定は UTC の1日、US 口座ではニューヨークの1日です。トップレベル配列 {order_id, trade_id, symbol, side, quantity, price, trade_done_at} を返します。trade_id は重複除去のキーで、売買方向を特定できない場合 side は Unknown です。AP 口座は約定時刻で絞り込みます。US 口座は期間の端で日をまたいで遅れることがあるため、前後1日ずつ広げて trade_done_at で絞り込んでください。",
       "properties": {
         "symbol": "銘柄で絞り込み（任意）",
-        "start_at": "開始時刻：RFC3339（例：2026-09-01T00:00:00Z）、または日付（yyyy-mm-dd、当日 UTC 0 時を表す。米国株口座はニューヨーク時間）",
-        "end_at": "終了時刻：RFC3339（例：2026-09-30T23:59:59Z）、または日付（yyyy-mm-dd、当日 UTC の終わりを表す。米国株口座はニューヨーク時間）"
+        "start_time": "開始時刻：RFC3339（例：2026-09-01T00:00:00Z）、または日付（yyyy-mm-dd、当日 UTC 0 時を表す。米国株口座はニューヨーク時間）",
+        "end_time": "終了時刻：RFC3339（例：2026-09-30T23:59:59Z）、または日付（yyyy-mm-dd、当日 UTC の終わりを表す。米国株口座はニューヨーク時間）"
       }
     },
     "history_orders": {
       "title": "過去の注文",
-      "description": "指定期間内の過去の注文（AP 口座は当日分を含まない）を照会し、orders[]{order_id, symbol, side, status, quantity, price, submitted_at} を返します。米国株口座は today_orders の米国株版と同じ配列とフィールドを返します。start_at/end_at に日付のみ（yyyy-mm-dd）を渡すと UTC ではなくニューヨーク時間（EST/EDT）で解釈されます。期間はそのまま照会され、当日を含む場合は当日の注文も含みます。デフォルトでは期間内のすべての注文（最大 500 件）を返し、us_page/us_limit を渡すとそのページのみを返します。today_orders の米国株版の対象期間は前日のニューヨーク時間 20:00 から始まるため、前日 20:00 ET 以降の注文は前日までの期間と today_orders の両方に表示されます。結合する際は order_id で重複を除いてください",
+      "description": "start_time から end_time までに発注された口座の注文を、当日を除いて一覧表示します。当日の注文は today_orders、1件の注文の約定と手数料は order_detail、約定明細は history_executions を使います。yyyy-mm-dd のみの指定は UTC の1日です。トップレベル配列 {order_id, symbol, side, status, quantity, price, submitted_at} を返します。既定は全注文（US 口座は最大 500 件）、page/page_size で1ページを指定できます（_meta.page に総数）。US 口座では US 専用の形式になり、日付はニューヨークの1日、期間に当日が含まれれば当日も返し、前日 20:00 ET 以降の注文は today_orders にも現れます（order_id で重複を除いてください）。",
       "properties": {
         "symbol": "銘柄で絞り込み（任意）",
-        "start_at": "開始時刻：RFC3339（例：2026-09-01T00:00:00Z）、または日付（yyyy-mm-dd、当日 UTC 0 時を表す。米国株口座はニューヨーク時間）",
-        "end_at": "終了時刻：RFC3339（例：2026-09-30T23:59:59Z）、または日付（yyyy-mm-dd、当日 UTC の終わりを表す。米国株口座はニューヨーク時間）",
-        "us_page": "米国株口座のみ：このページのみを返します（デフォルトは全ページ、最大 500 件）。アジア太平洋口座では無視されます（リージョンは口座から自動判別されるため指定不要）",
-        "us_limit": "米国株口座のみ：us_page でページングする際の 1 ページあたりの件数（デフォルト 50）。アジア太平洋口座では無視されます"
+        "start_time": "開始時刻：RFC3339（例：2026-09-01T00:00:00Z）、または日付（yyyy-mm-dd、当日 UTC 0 時を表す。米国株口座はニューヨーク時間）",
+        "end_time": "終了時刻：RFC3339（例：2026-09-30T23:59:59Z）、または日付（yyyy-mm-dd、当日 UTC の終わりを表す。米国株口座はニューヨーク時間）",
+        "side": "この売買方向の注文のみ返します。省略すると両方を返します",
+        "page": "このページのみ返します。1 から数えます（既定：すべての注文）",
+        "page_size": "ページ分割時の 1 ページあたりの注文数（既定 50）"
       }
     },
     "order_detail": {
       "title": "注文詳細",
-      "description": "単一の注文の詳細を照会し、{order_id, symbol, status, side, order_type, quantity, price, executed_quantity, executed_price, submitted_at, time_in_force, msg, attached_orders[]} を返します。attached_orders[] はこの注文に付随する利確/損切りの付随注文とそれぞれの注文番号です。付随注文自身の注文番号で照会するには is_attached=true を設定します。この場合、その付随注文自体が返され、charge_detail は null になります。米国株口座は同じトップレベルフィールドと history[] を返しますが、time_in_force、tag、expire_date、outside_rth および手数料/控除のフィールドはありません（米国株の元のコードは us_time_in_force、us_tag を参照。さらに done_at、gtd、security_type、us_attached_orders、us_charge_detail を含みます）。is_attached は無効です",
+      "description": "order_id で 1 件の注文の完全な詳細を取得します：状態、数量、価格、約定、手数料、状態履歴、利確/損切りの付随注文。order_id が分かっているときに使い、注文を探すには today_orders か history_orders を使ってください。付随注文を自身の ID で読むには、その ID と is_attached=true を渡します（charge_detail は null で返ります）。オブジェクトを 1 つ返します。米国口座では米国専用の形式になります：order_id は英数字のみ、is_attached は無視、time_in_force と手数料項目はなく、手数料は us_charge_detail の下にあります。",
       "properties": {
         "order_id": "注文番号：親注文の番号、または（is_attached=true と併用して）利確/損切り付随注文の番号",
         "is_attached": "true に設定すると order_id が利確/損切り付随注文の番号であることを示し、その付随注文自体を返します（charge_detail は null）。親注文を照会する場合は省略するか false を渡します。米国株口座では無効です"
@@ -198,19 +199,19 @@
     },
     "today_orders": {
       "title": "当日の注文",
-      "description": "当日の注文を取得し、注文のトップレベル配列 {order_id, symbol, stock_name, side, order_type, status, quantity, executed_quantity, price, currency, time_in_force, submitted_at, updated_at, msg, …, attached_orders[]} を返します。attached_orders[] はこの注文に付随する利確/損切りの付随注文です。symbol で銘柄を絞り込むか、order_id で単一の注文を照会できます。付随注文自身の注文番号で照会するには、その番号を order_id として渡し、同時に is_attached=true を設定します。返される注文はその付随注文自体です。is_attached は order_id と併用しない場合は無効です。米国株口座は同じ配列とフィールド名を返しますが、time_in_force、tag、expire_date、outside_rth はありません（米国株の元のコードは us_time_in_force、us_tag を参照。さらに gtd、security_type、operate_direction を含みます）。is_attached は無効で、us_action（Buy/Sell）で絞り込めます。デフォルトでは当日のすべての注文（最大 500 件）を返し、us_page/us_limit を渡すとそのページのみを返します。「当日」とは前暦日のニューヨーク時間（EST/EDT）20:00（夜間取引 20:00–04:00 ET の開始）から当日のニューヨーク時間 23:59:59 までを指します。そのため夜間取引の注文はニューヨーク時間の午前 0 時を過ぎても表示され、当日の一覧に前夜の夜間取引の注文が含まれることがあります。前日のニューヨーク時間 20:00 以降の注文はその日の history_orders にも表示されるため、両者を結合する際は order_id で重複を除いてください",
+      "description": "本日の注文を、状態・約定状況・利確/損切りの付随注文とともに一覧します。未約定注文の確認や、結果が未確認の書き込みを再送する前の状態確認に使います。過去の注文は history_orders、約定明細は today_executions を使ってください。symbol、side、order_id で絞り込めます（is_attached=true のとき order_id は付随注文を指します）。page/page_size で 1 ページを指定しない限り、全注文（米国口座は最大 500 件）をトップレベル配列で返します。取り切れない場合は _meta.page に示します。米国口座では米国専用の形式になり、「本日」はニューヨーク時間の前日 20:00 から始まるため、夜間取引の注文は前日の history_orders にも現れます（order_id で重複排除）。is_attached は無視されます。",
       "properties": {
         "symbol": "銘柄で絞り込み。例：`\"700.HK\"`。省略すると当日のすべての注文を返します",
         "order_id": "注文番号で絞り込み：親注文の番号、または（is_attached=true と併用して）利確/損切り付随注文の番号。米国株口座では親注文の番号のみ一致します",
         "is_attached": "order_id と同時に渡した場合のみ有効：その order_id が利確/損切り付随注文の番号であることを示し、結果はその付随注文自体になります。単独では無効で、米国株口座でも無効です",
-        "us_action": "米国株口座のみ：方向で絞り込み、`\"Buy\"` または `\"Sell\"`。空欄はすべてを表します。アジア太平洋口座では無視されます（リージョンは口座から自動判別されるため指定不要）",
-        "us_page": "米国株口座のみ：このページのみを返します（デフォルトは全ページ、最大 500 件）。アジア太平洋口座では無視されます（リージョンは口座から自動判別されるため指定不要）",
-        "us_limit": "米国株口座のみ：us_page でページングする際の 1 ページあたりの件数（デフォルト 50）。アジア太平洋口座では無視されます"
+        "side": "この売買方向の注文のみ返します。省略すると両方を返します",
+        "page": "このページのみ返します。1 から数えます（既定：すべての注文）",
+        "page_size": "ページ分割時の 1 ページあたりの注文数（既定 50）"
       }
     },
     "cancel_order": {
       "title": "注文の取消",
-      "description": "order_id を指定して未約定の注文を取り消します。成功すると \"order cancelled\" を返し、約定済みまたは取消済みの場合はエラーになります。【2 段階確認が必須】今回のドライランで返された confirmation_code を渡さない場合、本ツールは ドライランとなり、注文内容の検証とエコーバックのみを行い、取引所には送信しません。まず execute なしで一度呼び出し、返されたプレビューをすべてユーザーに提示してください。ユーザーがこの注文を明確に確認した後に限り、再度呼び出して確認コードを execute に渡すことができます。確認コードは注文そのもの（コード、売買区分、数量、価格）から導出され、まったく同一のこの 1 件のリクエストにのみ有効です。確認コードを独断で入力してはならず、ユーザーが最初に依頼したのと同じターンで入力してもいけません。試行では今回取り消す注文もエコーバックされるため、ユーザーは対象の注文かどうかを確認できます。is_attached=true に設定すると、付随注文自身の order_id で利確/損切り付随注文を個別に取り消せます。親注文を取り消すと、その付随注文も一緒に取り消されます。クライアントがユーザーに直接確認できる場合は、代わりに確認フォームが表示され、execute は無視されます",
+      "description": "未約定の注文を order_id（today_orders で確認）で取り消します。約定済みまたは取消済みの場合はエラーです。is_attached=true で利確/損切りの付随注文 1 件を自身の ID で取り消せます。親注文を取り消すと付随注文も取り消されます。プレビューには対象注文が表示され、ユーザーが確認できます。実行後は status \"cancelled\" を返します。execute に本ツール自身のドライランが返した confirmation_code を渡さない限り DRY RUN（試行）です。プレビューをユーザーに示し、ユーザーがこの同一リクエストを明示的に確認した後にのみ、そのコードを付けて再度呼び出してください。自らの判断でコードを渡したり、ユーザーが最初に依頼したターンで渡したりしてはいけません。ユーザーに直接確認できるクライアントでは確認フォームが表示され、execute は無視されます。",
       "properties": {
         "order_id": "注文番号",
         "is_attached": "true に設定すると、利確/損切り付随注文自身の order_id でその付随注文を取り消し、親注文はそのまま残ります。省略または false の場合は親注文を取り消します（その付随注文も一緒に取り消されます）",
@@ -219,7 +220,7 @@
     },
     "dca_create": {
       "title": "積立プランを作成",
-      "description": "積立（DCA）プランを作成します。frequency: Daily/Weekly/Monthly。週次は day_of_week（Mon–Fri）、月次は day_of_month（1-28）に対応します。【2段階確認必須】今回のドライランで返された confirmation_code を渡さない場合、本ツールはドライランとなり、リクエスト内容の検証とエコーバックのみを行い、実際には実行しません。まず execute を付けずに一度呼び出し、返されたプレビューをすべてユーザーに提示してください。ユーザーが明示的に確認した後に限り、再度呼び出してその確認コードを execute に渡すことができます。確認コードはリクエストそのものから導出され、まったく同一のこの1件のリクエストにのみ有効です。確認コードを独断で入力することは絶対にしないでください。クライアントがユーザーに直接確認できる場合は、代わりに確認フォームが表示され、execute は無視されます",
+      "description": "1 銘柄を一定額ずつ定期的に買う積立（DCA）プランを作成します。作成後は自動で買付が続きます。先に dca_check で銘柄の対応を確認してください。day_of_week は Weekly、day_of_month（1-28）は Monthly 用で、allow_margin の既定値は false です。AP 口座のみ。新しい plan_id を返します。execute に本ツール自身のドライランが返した confirmation_code を渡さない限り DRY RUN（試行）です。プレビューをユーザーに示し、ユーザーがこの同一リクエストを明示的に確認した後にのみ、そのコードを付けて再度呼び出してください。自らの判断でコードを渡したり、ユーザーが最初に依頼したターンで渡したりしてはいけません。ユーザーに直接確認できるクライアントでは確認フォームが表示され、execute は無視されます。",
       "properties": {
         "symbol": "銘柄コード。例：`\"AAPL.US\"`",
         "amount": "1 回あたりの投資金額。例：`\"100\"`",
@@ -232,7 +233,7 @@
     },
     "dca_pause": {
       "title": "積立プランを一時停止",
-      "description": "plan_id を指定して積立プランを一時停止します。再開するまでプランの実行は停止します。上流 API のレスポンスを返します。再開には dca_resume を使用してください。【2段階確認必須】今回のドライランで返された confirmation_code を渡さない場合、本ツールはドライランとなり、リクエスト内容の検証とエコーバックのみを行い、実際には実行しません。まず execute を付けずに一度呼び出し、返されたプレビューをすべてユーザーに提示してください。ユーザーが明示的に確認した後に限り、再度呼び出してその確認コードを execute に渡すことができます。確認コードはリクエストそのものから導出され、まったく同一のこの1件のリクエストにのみ有効です。確認コードを独断で入力することは絶対にしないでください。クライアントがユーザーに直接確認できる場合は、代わりに確認フォームが表示され、execute は無視されます",
+      "description": "plan_id で積立プランを一時停止します。dca_resume するまで買付は行われません。完全に終了するには dca_stop を使ってください。AP 口座のみ。実行後は {dry_run: false, plan_id, status: \"Suspended\"} を返します。execute に本ツール自身のドライランが返した confirmation_code を渡さない限り DRY RUN（試行）です。プレビューをユーザーに示し、ユーザーがこの同一リクエストを明示的に確認した後にのみ、そのコードを付けて再度呼び出してください。自らの判断でコードを渡したり、ユーザーが最初に依頼したターンで渡したりしてはいけません。ユーザーに直接確認できるクライアントでは確認フォームが表示され、execute は無視されます。",
       "properties": {
         "plan_id": "積立プラン ID",
         "execute": "今回のドライランで返された confirmation_code。省略（デフォルト）するとドライランとなり、リクエストの検証とエコーバックのみを行い、同時に3桁の確認コードを返します。実際には実行されません。必ず最初にこのパラメータなしで一度呼び出し、プレビューをユーザーに提示し、ユーザーが明示的に確認した後に限り再度呼び出してそのコードを入力してください。確認コードはリクエストそのものから導出され、まったく同一のこの1件のリクエストにのみ有効です——いずれかのフィールドを変更すると無効になります。独断で入力しないでください。"
@@ -240,7 +241,7 @@
     },
     "dca_resume": {
       "title": "積立プランを再開",
-      "description": "plan_id を指定して一時停止中の積立プランを再開し、元の周期で自動実行を続けます。【2段階確認必須】今回のドライランで返された confirmation_code を渡さない場合、本ツールはドライランとなり、リクエスト内容の検証とエコーバックのみを行い、実際には実行しません。まず execute を付けずに一度呼び出し、返されたプレビューをすべてユーザーに提示してください。ユーザーが明示的に確認した後に限り、再度呼び出してその確認コードを execute に渡すことができます。確認コードはリクエストそのものから導出され、まったく同一のこの1件のリクエストにのみ有効です。確認コードを独断で入力することは絶対にしないでください。クライアントがユーザーに直接確認できる場合は、代わりに確認フォームが表示され、execute は無視されます",
+      "description": "一時停止中の積立プランを plan_id で再開します。再開後は設定どおりの周期で自動的に買付します。AP 口座のみ。実行後は {dry_run: false, plan_id, status: \"Active\"} を返します。execute に本ツール自身のドライランが返した confirmation_code を渡さない限り DRY RUN（試行）です。プレビューをユーザーに示し、ユーザーがこの同一リクエストを明示的に確認した後にのみ、そのコードを付けて再度呼び出してください。自らの判断でコードを渡したり、ユーザーが最初に依頼したターンで渡したりしてはいけません。ユーザーに直接確認できるクライアントでは確認フォームが表示され、execute は無視されます。",
       "properties": {
         "plan_id": "積立プラン ID",
         "execute": "今回のドライランで返された confirmation_code。省略（デフォルト）するとドライランとなり、リクエストの検証とエコーバックのみを行い、同時に3桁の確認コードを返します。実際には実行されません。必ず最初にこのパラメータなしで一度呼び出し、プレビューをユーザーに提示し、ユーザーが明示的に確認した後に限り再度呼び出してそのコードを入力してください。確認コードはリクエストそのものから導出され、まったく同一のこの1件のリクエストにのみ有効です——いずれかのフィールドを変更すると無効になります。独断で入力しないでください。"
@@ -248,7 +249,7 @@
     },
     "dca_stop": {
       "title": "積立プランを終了",
-      "description": "plan_id を指定して積立プランを完全に終了します。この操作は取り消せません。一時的に停止する場合は dca_pause を使用してください。【2段階確認必須】今回のドライランで返された confirmation_code を渡さない場合、本ツールはドライランとなり、リクエスト内容の検証とエコーバックのみを行い、実際には実行しません。まず execute を付けずに一度呼び出し、返されたプレビューをすべてユーザーに提示してください。ユーザーが明示的に確認した後に限り、再度呼び出してその確認コードを execute に渡すことができます。確認コードはリクエストそのものから導出され、まったく同一のこの1件のリクエストにのみ有効です。確認コードを独断で入力することは絶対にしないでください。クライアントがユーザーに直接確認できる場合は、代わりに確認フォームが表示され、execute は無視されます",
+      "description": "plan_id で積立プランを完全に終了します。元に戻せません。一時的に止めるには dca_pause を使ってください。AP 口座のみ。実行後は {dry_run: false, plan_id, status: \"Finished\"} を返します。execute に本ツール自身のドライランが返した confirmation_code を渡さない限り DRY RUN（試行）です。プレビューをユーザーに示し、ユーザーがこの同一リクエストを明示的に確認した後にのみ、そのコードを付けて再度呼び出してください。自らの判断でコードを渡したり、ユーザーが最初に依頼したターンで渡したりしてはいけません。ユーザーに直接確認できるクライアントでは確認フォームが表示され、execute は無視されます。",
       "properties": {
         "plan_id": "積立プラン ID",
         "execute": "今回のドライランで返された confirmation_code。省略（デフォルト）するとドライランとなり、リクエストの検証とエコーバックのみを行い、同時に3桁の確認コードを返します。実際には実行されません。必ず最初にこのパラメータなしで一度呼び出し、プレビューをユーザーに提示し、ユーザーが明示的に確認した後に限り再度呼び出してそのコードを入力してください。確認コードはリクエストそのものから導出され、まったく同一のこの1件のリクエストにのみ有効です——いずれかのフィールドを変更すると無効になります。独断で入力しないでください。"
@@ -256,7 +257,7 @@
     },
     "dca_update": {
       "title": "積立プランを更新",
-      "description": "plan_id を指定して積立プランを更新します。amount、frequency（Daily/Weekly/Monthly）、day_of_week（Mon-Fri）または day_of_month（1-28）を変更できます。【2段階確認必須】今回のドライランで返された confirmation_code を渡さない場合、本ツールはドライランとなり、リクエスト内容の検証とエコーバックのみを行い、実際には実行しません。まず execute を付けずに一度呼び出し、返されたプレビューをすべてユーザーに提示してください。ユーザーが明示的に確認した後に限り、再度呼び出してその確認コードを execute に渡すことができます。確認コードはリクエストそのものから導出され、まったく同一のこの1件のリクエストにのみ有効です。確認コードを独断で入力することは絶対にしないでください。クライアントがユーザーに直接確認できる場合は、代わりに確認フォームが表示され、execute は無視されます",
+      "description": "plan_id（dca_list で取得）で積立プランを変更します：金額、頻度、day_of_week（Weekly）、day_of_month（1-28、Monthly）、融資の利用。指定しない項目は変わりません。一時停止・再開・終了は dca_pause、dca_resume、dca_stop を使ってください。AP 口座のみ。execute に本ツール自身のドライランが返した confirmation_code を渡さない限り DRY RUN（試行）です。プレビューをユーザーに示し、ユーザーがこの同一リクエストを明示的に確認した後にのみ、そのコードを付けて再度呼び出してください。自らの判断でコードを渡したり、ユーザーが最初に依頼したターンで渡したりしてはいけません。ユーザーに直接確認できるクライアントでは確認フォームが表示され、execute は無視されます。",
       "properties": {
         "plan_id": "更新する積立プラン ID",
         "amount": "新しい 1 回あたりの投資金額",
@@ -269,7 +270,7 @@
     },
     "replace_order": {
       "title": "注文の訂正",
-      "description": "未約定の注文の数量、価格、トリガー価格またはトレーリングストップのパラメータを訂正します。成功すると \"order replaced\" を返します。【2 段階確認が必須】今回のドライランで返された confirmation_code を渡さない場合、本ツールは ドライランとなり、注文内容の検証とエコーバックのみを行い、取引所には送信しません。まず execute なしで一度呼び出し、返されたプレビューをすべてユーザーに提示してください。ユーザーがこの注文を明確に確認した後に限り、再度呼び出して確認コードを execute に渡すことができます。確認コードは注文そのもの（コード、売買区分、数量、価格）から導出され、まったく同一のこの 1 件のリクエストにのみ有効です。確認コードを独断で入力してはならず、ユーザーが最初に依頼したのと同じターンで入力してもいけません。試行では現在の注文と今回の訂正予定の内容が同時にエコーバックされます。利確/損切り付随注文もここで訂正します：attached_order_type と新しい attached_profit_taker_price / attached_stop_loss_price を組み合わせて追加または価格変更ができ、attached_profit_taker_id / attached_stop_loss_id で訂正対象の既存の付随注文を指定します。attached_cancel_all=true にすると親注文を残したまますべての付随注文を取り消します。クライアントがユーザーに直接確認できる場合は、代わりに確認フォームが表示され、execute は無視されます",
+      "description": "未約定注文の数量、価格、トリガー価格、トレーリング設定、または利確/損切りの付随注文を変更します（attached_order_type と価格で追加または価格変更、attached_profit_taker_id / attached_stop_loss_id で既存の付随注文を指定、attached_cancel_all=true ですべて削除）。プレビューには現在の注文と変更内容が並べて表示されます。実行後は status \"replaced\" を返します。execute に本ツール自身のドライランが返した confirmation_code を渡さない限り DRY RUN（試行）です。プレビューをユーザーに示し、ユーザーがこの同一リクエストを明示的に確認した後にのみ、そのコードを付けて再度呼び出してください。自らの判断でコードを渡したり、ユーザーが最初に依頼したターンで渡したりしてはいけません。ユーザーに直接確認できるクライアントでは確認フォームが表示され、execute は無視されます。",
       "properties": {
         "order_id": "注文番号",
         "quantity": "新しい注文数量",
@@ -298,7 +299,7 @@
     },
     "submit_order": {
       "title": "注文の発注",
-      "description": "売買注文を発注します。order_type：LO（指値）/ ELO（香港株拡張指値）/ MO（成行）/ AO（香港株オークション）/ ALO（香港株オークション指値）/ ODD（香港株端株）/ LIT（逆指値・指値）/ MIT（逆指値・成行）/ TSLPAMT（金額指定トレーリングストップ）/ TSLPPCT（パーセンテージ指定トレーリングストップ）/ SLO（香港株特別指値）。side：Buy/Sell。time_in_force：Day/GTC/GTD。【2 段階確認が必須】今回のドライランで返された confirmation_code を渡さない場合、本ツールは ドライランとなり、注文内容の検証とエコーバックのみを行い、取引所には送信しません。まず execute なしで一度呼び出し、返されたプレビューをすべてユーザーに提示してください。ユーザーがこの注文を明確に確認した後に限り、再度呼び出して確認コードを execute に渡すことができます。確認コードは注文そのもの（コード、売買区分、数量、価格）から導出され、まったく同一のこの 1 件のリクエストにのみ有効です。確認コードを独断で入力してはならず、ユーザーが最初に依頼したのと同じターンで入力してもいけません。この注文は実際の資金を動かします。試行は、ユーザーがコード、売買区分、数量または価格の誤りに気付ける唯一の機会です。利確/損切り付随注文を付ける場合：attached_order_type（PROFIT_TAKER / STOP_LOSS / BRACKET）を設定し、attached_profit_taker_price および/または attached_stop_loss_price を入力します。付随注文は試行のプレビューでエコーバックされ、確認コードの算出にも含まれます。クライアントがユーザーに直接確認できる場合は、代わりに確認フォームが表示され、execute は無視されます",
+      "description": "買いまたは売りの注文を出します。利確/損切りの付随注文も付けられます（attached_order_type と付随注文の価格。プレビューと確認コードに含まれます）。オプションの組み合わせは submit_multileg_order を使ってください。必要な価格項目は order_type によります。タイムアウト後は再送前に today_orders で確認してください。{dry_run, order_id} を返します。execute に本ツール自身のドライランが返した confirmation_code を渡さない限り DRY RUN（試行）です。プレビューをユーザーに示し、ユーザーがこの同一リクエストを明示的に確認した後にのみ、そのコードを付けて再度呼び出してください。自らの判断でコードを渡したり、ユーザーが最初に依頼したターンで渡したりしてはいけません。ユーザーに直接確認できるクライアントでは確認フォームが表示され、execute は無視されます。",
       "properties": {
         "symbol": "銘柄コード",
         "order_type": "注文種別（香港株はすべて対応、米国株は `LO` / `MO` / `LIT` / `MIT` / `TSLPAMT` / `TSLPPCT` のみ対応）：<br>- `LO`（指値注文）：`submitted_price` が必要<br>- `ELO`（拡張指値注文、香港株）：`submitted_price` が必要<br>- `MO`（成行注文）：価格不要<br>- `AO`（オークション注文、香港株）：オークション価格で約定、価格不要<br>- `ALO`（オークション指値注文、香港株）：`submitted_price` が必要<br>- `ODD`（端株注文、香港株）：`submitted_price` が必要、単元未満の数量に使用<br>- `LIT`（逆指値・指値）：`submitted_price` と `trigger_price` が必要、相場がトリガー価格に達すると有効化<br>- `MIT`（逆指値・成行）：`trigger_price` のみ必要、到達後に成行で約定<br>- `TSLPAMT`（金額指定トレーリングストップ指値）：`trailing_amount` と `limit_offset` が必要<br>- `TSLPPCT`（パーセンテージ指定トレーリングストップ指値）：`trailing_percent`（0-1）と `limit_offset` が必要<br>- `SLO`（特別指値注文、香港株）：`submitted_price` が必要、発注後は訂正不可",
@@ -328,7 +329,7 @@
     },
     "submit_multileg_order": {
       "title": "オプション組み合わせ注文の発注",
-      "description": "マルチレッグのオプション組み合わせ注文を発注します。各レッグは 1 つの戦略注文としてまとめて約定または発注されます。strategy：CoveredCall（カバードコール）/ CoveredPut（カバードプット）/ VerticalCallSpread（コール・バーティカル・スプレッド）/ VerticalPutSpread（プット・バーティカル・スプレッド）/ Collar（カラー）/ Straddle（ストラドル）/ Strangle（ストラングル）/ CalendarCallSpread（コール・カレンダー・スプレッド）/ CalendarPutSpread（プット・カレンダー・スプレッド）。side：Buy/Sell（戦略全体の方向）。order_type：LO（submitted_price が必要、組み合わせの正味価格）または MO。legs[]：{symbol, ratio_quantity}、戦略の順序で並べ、オプションコードのみ受け付けます。ratio_quantity は常に正の数です。各レッグの売買区分は strategy と side の組み合わせで決まります。【2段階確認必須】今回のドライランで返された confirmation_code を渡さない場合、本ツールはドライランとなり、リクエスト内容の検証とエコーバックのみを行い、実際には実行しません。まず execute を付けずに一度呼び出し、返されたプレビューをすべてユーザーに提示してください。ユーザーが明示的に確認した後に限り、再度呼び出してその確認コードを execute に渡すことができます。確認コードはリクエストそのものから導出され、まったく同一のこの1件のリクエストにのみ有効です。確認コードを独断で入力することは絶対にしないでください。クライアントがユーザーに直接確認できる場合は、代わりに確認フォームが表示され、execute は無視されます",
+      "description": "オプションのマルチレッグ戦略（スプレッド、ストラドル、ストラングル、カラー、カバードコール/プット）を 1 つの注文として出し、各レッグは一緒に約定または待機します。side は戦略全体の方向です。legs[] は戦略の順にオプション銘柄を並べ、ratio_quantity は正の数です。LO では submitted_price（組み合わせのネット価格）が必要です。execute に本ツール自身のドライランが返した confirmation_code を渡さない限り DRY RUN（試行）です。プレビューをユーザーに示し、ユーザーがこの同一リクエストを明示的に確認した後にのみ、そのコードを付けて再度呼び出してください。自らの判断でコードを渡したり、ユーザーが最初に依頼したターンで渡したりしてはいけません。ユーザーに直接確認できるクライアントでは確認フォームが表示され、execute は無視されます。",
       "properties": {
         "strategy": "組み合わせ戦略。必要なレッグ数と各レッグの方向を決定します：`CoveredCall`（カバードコール）/ `CoveredPut`（カバードプット）/ `VerticalCallSpread`（コール・バーティカル・スプレッド）/ `VerticalPutSpread`（プット・バーティカル・スプレッド）/ `Collar`（カラー）/ `Straddle`（ストラドル）/ `Strangle`（ストラングル）/ `CalendarCallSpread`（コール・カレンダー・スプレッド）/ `CalendarPutSpread`（プット・カレンダー・スプレッド）。2 種類のカレンダー・スプレッドは同一の権利行使価格で、限月が異なります",
         "side": "売買区分：`Buy`（買い）または `Sell`（売り）。戦略全体の方向を指します",
@@ -359,7 +360,7 @@
     },
     "alert_add": {
       "title": "価格アラートを追加",
-      "description": "価格アラートを追加し、作成されたアラートオブジェクトを返します。condition：price_rise/price_fall（絶対価格）または percent_rise/percent_fall（騰落率）；frequency：once/daily/every。【2段階確認必須】今回のドライランで返された confirmation_code を渡さない場合、本ツールはドライランとなり、リクエスト内容の検証とエコーバックのみを行い、実際には実行しません。まず execute を付けずに一度呼び出し、返されたプレビューをすべてユーザーに提示してください。ユーザーが明示的に確認した後に限り、再度呼び出してその確認コードを execute に渡すことができます。確認コードはリクエストそのものから導出され、まったく同一のこの1件のリクエストにのみ有効です。確認コードを独断で入力することは絶対にしないでください。クライアントがユーザーに直接確認できる場合は、代わりに確認フォームが表示され、execute は無視されます",
+      "description": "1 銘柄に価格アラートを作成します。price_rise/price_fall は直近価格と price を、percent_rise/percent_fall は当日の騰落率（%）を比較します。既存アラートの停止・再開は alert_disable/alert_enable を使います。実行後はアラートを status \"added\" で返します（alert_id はサービスが返した場合のみ。なければ alert_list で確認）。execute に同一リクエストのドライランが返した confirmation_code を渡さない限り DRY RUN（ドライラン）で、何も実行しません：まず execute なしで呼び出してプレビューをユーザーに示し、ユーザーが明示的に確認した後でのみ execute 付きで再度呼び出してください。自分の判断で渡したり、ユーザーが最初に依頼したターンで渡したりしてはいけません。クライアントがユーザーに直接確認できる場合は確認フォームが表示され、execute は無視されます。",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します",
         "condition": "アラート条件：`price_rise`、`price_fall`、`percent_rise`、`percent_fall`",
@@ -370,7 +371,7 @@
     },
     "alert_delete": {
       "title": "価格アラートを削除",
-      "description": "alert_id（alert_list から得られる数字の文字列）を指定して価格アラートを削除します。【2段階確認必須】今回のドライランで返された confirmation_code を渡さない場合、本ツールはドライランとなり、リクエスト内容の検証とエコーバックのみを行い、実際には実行しません。まず execute を付けずに一度呼び出し、返されたプレビューをすべてユーザーに提示してください。ユーザーが明示的に確認した後に限り、再度呼び出してその確認コードを execute に渡すことができます。確認コードはリクエストそのものから導出され、まったく同一のこの1件のリクエストにのみ有効です。確認コードを独断で入力することは絶対にしないでください。クライアントがユーザーに直接確認できる場合は、代わりに確認フォームが表示され、execute は無視されます",
+      "description": "alert_id（alert_list の数値の indicators[].id）で価格アラートを 1 件削除します。停止だけなら alert_disable を使います。実行後は {dry_run: false, alert_id, status: \"deleted\"} を返します。execute に同一リクエストのドライランが返した confirmation_code を渡さない限り DRY RUN（ドライラン）で、何も実行しません：まず execute なしで呼び出してプレビューをユーザーに示し、ユーザーが明示的に確認した後でのみ execute 付きで再度呼び出してください。自分の判断で渡したり、ユーザーが最初に依頼したターンで渡したりしてはいけません。クライアントがユーザーに直接確認できる場合は確認フォームが表示され、execute は無視されます。",
       "properties": {
         "alert_id": "アラート指標 id",
         "execute": "今回のドライランで返された confirmation_code。省略（デフォルト）するとドライランとなり、リクエストの検証とエコーバックのみを行い、同時に3桁の確認コードを返します。実際には実行されません。必ず最初にこのパラメータなしで一度呼び出し、プレビューをユーザーに提示し、ユーザーが明示的に確認した後に限り再度呼び出してそのコードを入力してください。確認コードはリクエストそのものから導出され、まったく同一のこの1件のリクエストにのみ有効です——いずれかのフィールドを変更すると無効になります。独断で入力しないでください。"
@@ -378,7 +379,7 @@
     },
     "alert_disable": {
       "title": "価格アラートを無効化",
-      "description": "alert_id を指定して価格アラートを無効化し、{alert_id, enabled: false} を返します。【2段階確認必須】今回のドライランで返された confirmation_code を渡さない場合、本ツールはドライランとなり、リクエスト内容の検証とエコーバックのみを行い、実際には実行しません。まず execute を付けずに一度呼び出し、返されたプレビューをすべてユーザーに提示してください。ユーザーが明示的に確認した後に限り、再度呼び出してその確認コードを execute に渡すことができます。確認コードはリクエストそのものから導出され、まったく同一のこの1件のリクエストにのみ有効です。確認コードを独断で入力することは絶対にしないでください。クライアントがユーザーに直接確認できる場合は、代わりに確認フォームが表示され、execute は無視されます",
+      "description": "価格アラートを alert_id（alert_list の indicators[].id）で削除せずに停止します。再開は alert_enable。{dry_run: false, alert_id, enabled: false} を返します。execute に同一リクエストのドライランが返した confirmation_code を渡さない限り DRY RUN（ドライラン）で、何も実行しません：まず execute なしで呼び出してプレビューをユーザーに示し、ユーザーが明示的に確認した後でのみ execute 付きで再度呼び出してください。自分の判断で渡したり、ユーザーが最初に依頼したターンで渡したりしてはいけません。クライアントがユーザーに直接確認できる場合は確認フォームが表示され、execute は無視されます。",
       "properties": {
         "alert_id": "アラート指標 id",
         "execute": "今回のドライランで返された confirmation_code。省略（デフォルト）するとドライランとなり、リクエストの検証とエコーバックのみを行い、同時に3桁の確認コードを返します。実際には実行されません。必ず最初にこのパラメータなしで一度呼び出し、プレビューをユーザーに提示し、ユーザーが明示的に確認した後に限り再度呼び出してそのコードを入力してください。確認コードはリクエストそのものから導出され、まったく同一のこの1件のリクエストにのみ有効です——いずれかのフィールドを変更すると無効になります。独断で入力しないでください。"
@@ -386,7 +387,7 @@
     },
     "alert_enable": {
       "title": "価格アラートを有効化",
-      "description": "alert_id を指定して価格アラートを有効化し、{alert_id, enabled: true} を返します。【2段階確認必須】今回のドライランで返された confirmation_code を渡さない場合、本ツールはドライランとなり、リクエスト内容の検証とエコーバックのみを行い、実際には実行しません。まず execute を付けずに一度呼び出し、返されたプレビューをすべてユーザーに提示してください。ユーザーが明示的に確認した後に限り、再度呼び出してその確認コードを execute に渡すことができます。確認コードはリクエストそのものから導出され、まったく同一のこの1件のリクエストにのみ有効です。確認コードを独断で入力することは絶対にしないでください。クライアントがユーザーに直接確認できる場合は、代わりに確認フォームが表示され、execute は無視されます",
+      "description": "停止中の価格アラートを alert_id（alert_list の indicators[].id）で再開します。条件としきい値はそのままです。新規作成は alert_add。{dry_run: false, alert_id, enabled: true} を返します。execute に同一リクエストのドライランが返した confirmation_code を渡さない限り DRY RUN（ドライラン）で、何も実行しません：まず execute なしで呼び出してプレビューをユーザーに示し、ユーザーが明示的に確認した後でのみ execute 付きで再度呼び出してください。自分の判断で渡したり、ユーザーが最初に依頼したターンで渡したりしてはいけません。クライアントがユーザーに直接確認できる場合は確認フォームが表示され、execute は無視されます。",
       "properties": {
         "alert_id": "アラート指標 id",
         "execute": "今回のドライランで返された confirmation_code。省略（デフォルト）するとドライランとなり、リクエストの検証とエコーバックのみを行い、同時に3桁の確認コードを返します。実際には実行されません。必ず最初にこのパラメータなしで一度呼び出し、プレビューをユーザーに提示し、ユーザーが明示的に確認した後に限り再度呼び出してそのコードを入力してください。確認コードはリクエストそのものから導出され、まったく同一のこの1件のリクエストにのみ有効です——いずれかのフィールドを変更すると無効になります。独断で入力しないでください。"
@@ -394,7 +395,7 @@
     },
     "alert_list": {
       "title": "価格アラート一覧",
-      "description": "設定済みのすべての価格アラートを取得し、{lists[]{symbol, name, market, price, chg, indicators[]{id, indicator_id, text（アラート条件のテキスト。例：「価格が 250 まで上昇」）, value_map{price}, frequency, enabled, state}}} を返します"
+      "description": "アカウントのすべての価格アラートを銘柄ごとに一覧表示します。alert_delete、alert_enable、alert_disable が受け取る alert_id（indicators[].id）を調べるのに使います。{lists[]{symbol, name, market, price, chg, indicators[]{id, indicator_id, text, value_map, frequency, enabled, state}}} を返します。text は条件の読みやすい表記（英語とは限りません）、value_map はしきい値（価格アラートは price、騰落率アラートは chg）です。読み取り専用。"
     },
     "anomaly": {
       "title": "市場の急変動",
@@ -438,7 +439,7 @@
     },
     "calc_indexes": {
       "title": "指標計算",
-      "description": "銘柄の相場・財務指標（PER、PBR、配当利回り、現在値、売買回転率など）を一括計算します。symbols と indexes のリストを渡すと、各銘柄の指標値を返します。銘柄ごとに 1 行で、要求した指標のみを含みます。値のない指標は null を返します（000300.SH や HSI.HK などの市場指数には PeTtmRatio/PbRatio/DividendRatioTtm がないため、構成銘柄を照会してください）。グリークス指標（Delta、Gamma、Theta、Vega、Rho）を要求した場合、返り値は正規化されています：theta は 1 日あたりの値（1 日分の時間的価値の減少）、vega はインプライド・ボラティリティが 1% 変動したときの価格変化、rho は無リスク金利が 1% 変動したときの価格変化です。",
+      "description": "複数銘柄の最新の相場・バリュエーション指標を一度に計算します：騰落、出来高、回転率、時価総額、PER（TTM）、PBR、配当利回り、複数日の騰落率、ワラントとオプションの条件、レバレッジ、インプライド・ボラティリティ、グリークス。最新値で銘柄を比較するときに使います。PER の推移や適正レンジは valuation、価格スナップショットは quote を使います。indexes を省略すると既定のセットを返します。1 銘柄 1 行で、要求した指標のみを含みます。null はその値がないことを示します（例：市場指数の PER）。グリークスは正規化済み：theta は 1 日あたり、vega と rho は 1% 変化あたりです。",
       "properties": {
         "symbols": "銘柄コード。例：`[\"700.HK\", \"AAPL.US\"]`",
         "indexes": "計算する指標：`LastDone`、`ChangeValue`、`ChangeRate`、`Volume`、`Turnover`、`YtdChangeRate`、`TurnoverRate`、`TotalMarketValue`、`CapitalFlow`、`Amplitude`、`VolumeRatio`、`PeTtmRatio`、`PbRatio`、`DividendRatioTtm`、`FiveDayChangeRate`、`TenDayChangeRate`、`HalfYearChangeRate`、`FiveMinutesChangeRate`、`ExpiryDate`、`StrikePrice`、`UpperStrikePrice`、`LowerStrikePrice`、`OutstandingQty`、`OutstandingRatio`、`Premium`、`ItmOtm`、`ImpliedVolatility`、`WarrantDelta`、`CallPrice`、`ToCallPrice`、`EffectiveLeverage`、`LeverageRatio`、`ConversionRatio`、`BalancePoint`、`OpenInterest`、`Delta`、`Gamma`、`Theta`、`Vega`、`Rho`"
@@ -446,7 +447,7 @@
     },
     "candlesticks": {
       "title": "ローソク足データ",
-      "description": "ローソク足データ（OHLCV）を取得します。period：1m/5m/15m/30m/60m/day/week/month/year；trade_sessions：intraday（デフォルト、通常取引時間のみ）または all（プレマーケット・アフターマーケットを含む）。アカウントの権限上限が要求した count を下回る場合、エラーにはならず権限の範囲内で可能な限り多くのデータを返します。正確な件数が必要な場合は、返された配列の長さを確認してください。各ローソク足には adjust も含まれます：`none`（未調整）または `forward`（株式分割・配当で前方調整）で、forward_adjust に対応します。",
+      "description": "1 銘柄の最新の OHLCV ローソク足を、最新の足まで取得します。直近 N 本に使います。暦の期間で取るなら history_candlesticks_by_date、ある時刻の前後の足なら history_candlesticks_by_offset を使います。トップレベル配列で、各足は {timestamp（足の開始時刻、取引所の現地時間）, open, high, low, close, volume, turnover, trade_session, adjust}。権限の上限が count より小さい場合は本数が少なくなります。3 つのローソク足ツールは口座の過去ローソク足の銘柄枠を共有し、枠を使い切ると新しい銘柄の照会は失敗します。相場または過去ローソク足の権限がない場合は error_code 付きのプレースホルダーを返します。",
       "properties": {
         "symbol": "銘柄コード",
         "period": "ローソク足の周期：`1m`、`5m`、`15m`、`30m`、`60m`、`day`、`week`、`month`、`year`",
@@ -457,14 +458,14 @@
     },
     "capital_distribution": {
       "title": "資金分布",
-      "description": "資金分布（大口・中口・小口注文の流入・流出）を取得し、{timestamp, capital_in{large, medium, small}, capital_out{large, medium, small}, data_available} を返します。data_available が false の場合、その銘柄（指数など）には資金フローデータがないことを示し、その他のフィールドは返されますがすべて意味のないゼロ値です",
+      "description": "資金分布（大口・中口・小口注文の流入・流出）を取得し、{timestamp, capital_in{large, medium, small}, capital_out{large, medium, small}, data_available} を返します（直近の取引日のみ、履歴なし）。data_available が false の場合、その銘柄（指数など）には資金フローデータがないことを示し、その他のフィールドは返されますがすべて意味のないゼロ値です。各数値は現在約 10000 倍小さく返されます（上流の不具合で修正中）。大口・中口・小口の比率の比較にのみ使い、金額として扱わないでください",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
       }
     },
     "capital_flow": {
       "title": "資金フロー",
-      "description": "銘柄の当日の資金流入の時系列を取得し、トップレベル配列 {timestamp, inflow} を返します",
+      "description": "銘柄の直近の取引日の分単位の資金純流入を取得します。それより前の日の履歴はありません（過去の日は candlesticks の出来高と売買代金を使います）。トップレベル配列 {timestamp, inflow} を返します。inflow は現在約 10000 倍小さく返されます（上流の不具合で修正中）。時点間の比較にのみ使い、金額としてユーザーに伝えないでください。時刻は取引所の現地時間（HK/CN/SG +08:00、US America/New_York）です",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
       }
@@ -485,7 +486,7 @@
     },
     "constituent": {
       "title": "指数構成銘柄 / ETF 資産配分",
-      "description": "指数の構成銘柄または ETF の資産配分を取得します。指数（例：HSI.HK、.DJI.US）では {total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, balance, amount, total_shares, circulating_shares, tags[]}} を返します。ETF（例：QQQ.US、2800.HK）では asset_type ごとにグループ化された資産配分 info[] を返します：1=Holdings（上位構成銘柄。code、symbol、holding_detail を含む）、2=Regional（国・地域別配分）、3=AssetClass（株式・債券・現金などの資産クラス）、4=Industry（業種別配分）。各グループは report_date と lists[]{name, position_ratio, name_locales_map} を含み、Holdings グループはさらに code、symbol および holding_detail{industry_name, index_name, holding_type_name} を含みます",
+      "description": "指数の構成銘柄、または ETF の資産配分を一覧表示します。指数（例：HSI.HK、.DJI.US）：{total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, total_shares, ...}}。ETF（例：QQQ.US、2800.HK）：info[] を asset_type 別（1 保有銘柄、2 地域、3 資産クラス、4 業種）にまとめ、各グループは {report_date, lists[]{name, position_ratio}}、保有銘柄グループには symbol も付きます。ETF として先に照会します。ある銘柄を保有するファンドは fund_holder を使います。",
       "properties": {
         "symbol": "指数または ETF のコード。例：`\"HSI.HK\"`、`\"QQQ.US\"`"
       }
@@ -542,10 +543,10 @@
       "description": "欧州中央銀行（ECB）が公表する外国為替参考レート（Frankfurter 経由）：営業日ごとに 1 つのレートで、リアルタイムではなく取引もできず、売値・買値はありません。デフォルトでは最新レートを返し、過去の特定日や日次系列も照会できます。{base, date, rates{通貨コード: レート}, source} を返します。系列の場合 rates は yyyy-mm-dd ごとにグループ化されます。レートは base 1 単位あたりの当該通貨の数量で（base が USD の場合 HKD 7.8472）、exchange_rate とは方向が逆です。クロスレートを求める場合は割り算せず、直接 base を設定してください。レートを引用する際は date を明記してください：これは公表日であり、今日より前の場合があります",
       "properties": {
         "base": "基準通貨。ISO 4217 コード（デフォルト `\"USD\"`）。レートは基準通貨 1 単位あたりの各建値通貨の数量です",
-        "currencies": "建値通貨。ISO 4217 コード。例：`[\"HKD\", \"CNY\"]`（\"700.HK\" のような銘柄コードではありません）。指定しない場合は対応する全 30 通貨を返します。`start` を指定する場合は必須で、最大 5 つです。CNH、TWD および暗号資産は含みません",
-        "date": "過去の日付（`yyyy-mm-dd`、1999-01-04 以降）。当日に公表されたレートを返し、非営業日の場合はそれ以前の直近営業日のレートを返します。`start`/`end` と同時には使用できません",
-        "start": "系列の開始日（`yyyy-mm-dd`）。`start` から `end` までの営業日ごとに 1 件返します",
-        "end": "系列の終了日（`yyyy-mm-dd`、デフォルトは最新）。`start` を指定した場合のみ有効で、期間は 366 日以内です"
+        "currencies": "建値通貨。ISO 4217 コード。例：`[\"HKD\", \"CNY\"]`（\"700.HK\" のような銘柄コードではありません）。指定しない場合は対応する全 30 通貨を返します。`start_date` を指定する場合は必須で、最大 5 つです。CNH、TWD および暗号資産は含みません",
+        "date": "過去の日付（`yyyy-mm-dd`、1999-01-04 以降）。当日に公表されたレートを返し、非営業日の場合はそれ以前の直近営業日のレートを返します。`start_date`/`end_date` と同時には使用できません",
+        "start_date": "系列の開始日（`yyyy-mm-dd`）。`start_date` から `end_date` までの営業日ごとに 1 件返します",
+        "end_date": "系列の終了日（`yyyy-mm-dd`、デフォルトは最新）。`start_date` を指定した場合のみ有効で、期間は 366 日以内です"
       }
     },
     "executive": {
@@ -564,30 +565,30 @@
     },
     "finance_calendar": {
       "title": "経済カレンダー",
-      "description": "カテゴリ別に経済カレンダーを取得します：report（決算）/ dividend（配当）/ split（株式分割）/ ipo / macrodata（CPI、非農業部門雇用者数、金利）/ closed（休場日）。start、end（YYYY-MM-DD）はいずれも任意で、デフォルトは今日から 7 日間です。1 回の呼び出しは最大 31 日間で（超える場合は最初の 31 日間のみを partial: true 付きで返します）、それより長い期間は分割して取得してください。特定の市場のみが対象の場合は必ず market（例：US）を指定してください：市場で絞り込まない 1 週間分の全市場決算データは数百 KB に達し、切り詰められます。{list: [{date, infos: [{symbol, counter_name, market, content, type, date, datetime, date_type, data_kv: [{type, value, value_raw}], star（macrodata）, currency, …}]}]} を 1 日 1 件で返します",
+      "description": "1 つのカテゴリの予定イベントを日ごとに一覧します：決算（report）、CPI・雇用統計・政策金利などのマクロ指標（macrodata）、配当、株式分割・併合、IPO、休場（closed）。個別銘柄自身のイベントには corp_action を使ってください。start_date の既定は今日（UTC）、end_date の既定は start_date の 7 日後。1 回で最大 31 日（それより長いと最初の 31 日を partial: true 付きで返します）。1 市場だけが対象なら market を指定してください：絞り込まない決算データは切り詰められます。返り値は {list[]{date, count, infos[]}}。infos が count より少ない日は不完全です。date は UTC+8 の日付です（米東部時間の正午以降の米国イベントは翌日に入ります）。現地の日付は infos[].datetime で判断してください。report、macrodata、closed の時刻は市場の現地時間、その他は UTC です。",
       "properties": {
         "market": "任意の市場フィルター：HK、US、CN、SG、JP、UK、DE、AU。省略するとすべての市場を含みます",
-        "start": "開始日（`yyyy-mm-dd`、当日を含む）。任意で、デフォルトは今日（UTC）です",
-        "end": "終了日（`yyyy-mm-dd`、当日を含む）。任意で、デフォルトは `start` の 7 日後です。1 回の呼び出しは最大 31 日間です",
+        "start_date": "開始日（`yyyy-mm-dd`、当日を含む）。任意で、デフォルトは今日（UTC）です",
+        "end_date": "終了日（`yyyy-mm-dd`、当日を含む）。任意で、デフォルトは `start_date` の 7 日後です。1 回の呼び出しは最大 31 日間です",
         "category": "イベントカテゴリ：`report`（決算。財務諸表を含む）/ `dividend`（配当発表）/ `split`（株式分割および株式併合）/ `ipo`（上場予定の IPO）/ `macrodata`（マクロ経済指標の発表。CPI、非農業部門雇用者数、金利決定など）/ `closed`（市場の休場日）"
       }
     },
     "financial_report": {
       "title": "財務諸表",
-      "description": "財務報告（損益計算書、貸借対照表、キャッシュフロー計算書）を取得します。kind：IS/BS/CF/ALL；report_type：af（年次報告）、saf（半期報告）、q1/q2/q3、qf（四半期全体）。四半期の値（q1/q2/q3、qf）は単一四半期の数値で、年初来累計ではありません。saf は半期、af は通期で、TTM はありません。各勘定科目はデフォルトで直近 8 期分を返し、それ以上は periods で指定します。{report, list: {i_s|b_s|c_f: {indicators: [{title, currency, has_yoy, accounts: [{name, field, percent, tip, industry_ranking, values: [{year, period, fp_end, value, yoy, ratio}]}]}]}}} を返します。米国株アカウントで kind を指定せずに `.US` 銘柄を照会すると、米国株専用の概要エンドポイント（is_list/bs_list/cf_list）にルーティングされます。kind を明示的に指定した場合は常に汎用エンドポイントを使用します",
+      "description": "財務諸表の科目を時系列で取得します。各科目の報告期ごとの値に前年比（パーセント値）、構成比、業種内順位が付きます。kind で IS、BS、CF、または 3 つすべて（既定）を選びます。科目の推移を追う、または諸表をまたいで見るときに使います。financial_statement は 1 つの諸表を報告期ごとに、financial_report_latest は最新期の主要数値を返します。四半期の値は単独四半期で、TTM はありません。periods（既定 8）で各系列の期数を制限します。返り値は {report, list{i_s|b_s|c_f{indicators[]{accounts[]{name, values[]}}}}}。米国口座が kind を指定せずに `.US` 銘柄を照会すると米国向けの形（is_list/bs_list/cf_list）になります。",
       "properties": {
         "symbol": "銘柄コード。例：`\"AAPL.US\"`",
         "kind": "諸表の種類（大文字・小文字を区別しない）：`IS`（損益計算書）、`BS`（貸借対照表）、`CF`（キャッシュフロー計算書）、`ALL`（デフォルト、すべて）。それ以外の値はエラーになります",
-        "report_type": "報告期間：`af`（年次）、`saf`（半期）、`q1` / `q2` / `q3`（各年の該当四半期）、`qf`（すべての四半期）。四半期の値は単一四半期で、年初来累計ではありません",
+        "report_period": "報告期間：`af`（年次）、`saf`（半期）、`q1` / `q2` / `q3`（各年の該当四半期）、`qf`（すべての四半期）。四半期の値は単一四半期で、年初来累計ではありません",
         "periods": "各勘定科目で返す期数。新しい順。デフォルト 8。上流は最大約 46 期ですが、1 回ではすべて収まりません"
       }
     },
     "financial_report_key_metrics": {
       "title": "主要財務指標（米国株）",
-      "description": "米国株銘柄の主要財務指標（fin-keyfactor）を取得します。report：af（年次、デフォルト）、saf、qf、q1/q2/q3。{currency, report, empty_fields, list: [{ff_year, ff_period, fp_end, report_txt, rpt_date, fields: [{field, name, value, yoy, …}]}]} を返します。米国株アカウント限定です。アジア太平洋アカウントで呼び出すと DcRegionRestricted エラーが返されます",
+      "description": "米国株銘柄の主要財務指標（fin-keyfactor）を取得します。report_period：af（年次、デフォルト）、saf、qf、q1/q2/q3。{currency, report, empty_fields, list: [{ff_year, ff_period, fp_end, report_txt, rpt_date, fields: [{field, name, value, yoy, …}]}]} を返します。米国株アカウント限定です。アジア太平洋アカウントで呼び出すと DcRegionRestricted エラーが返されます",
       "properties": {
         "symbol": "銘柄コード。例：`\"AAPL.US\"`",
-        "report": "報告期間：`af`（年次、デフォルト）、`saf`（半期）、`qf`（四半期全体）、`q1`/`q2`/`q3`"
+        "report_period": "報告期間：`af`（年次、デフォルト）、`saf`（半期）、`qf`（四半期全体）、`q1`/`q2`/`q3`"
       }
     },
     "forecast_eps": {
@@ -625,7 +626,7 @@
     },
     "grid_list_by_ids": {
       "title": "ID でグリッド注文を照会",
-      "description": "注文 ID でグリッド注文を一括取得し、grid_orders[] の概要を返します。",
+      "description": "指定したグリッド注文を注文 ID で取得し、概要を返します：銘柄、状態、グリッド状態、基準価格と上下限価格、売買済み数量、実現損益、決済通貨。ID が分かっているときに使います。一覧や絞り込みは grid_list、1 件のルールと子注文は grid_detail を使ってください。{grid_orders[]} を返します。",
       "properties": {
         "order_ids": "グリッド注文番号の配列（例：[\"123\",\"456\"]）"
       }
@@ -650,25 +651,25 @@
     },
     "grid_submit": {
       "title": "グリッド注文の発注",
-      "description": "グリッド取引注文を発注します。symbol、settlement_currency およびグリッドルールの指定が必要です：基準価格／上限価格／下限価格、trigger_price_type（1=値幅、2=パーセンテージ）と対応する値幅／パーセンテージの上下幅、trigger_quantity、上下限数量、time_in_force（0=当日、1=GTC、6=GTD）、grid_order_type_up/down（GMO/GLO/GTG）、境界イベント（1=無視、2=最新価格で決済）。価格／数量は文字列です。【2段階確認必須】今回のドライランで返された confirmation_code を渡さない場合、本ツールは ドライランとなり、リクエスト内容の検証とエコーバックのみを行い、取引所には送信しません。まず execute を付けずに一度呼び出し、返されたプレビューをすべてユーザーに提示してください。ユーザーが明示的に確認した後に限り、再度呼び出してその確認コードを execute に渡すことができます。確認コードは注文そのもの（コード、売買区分、数量、価格）から導出され、まったく同一のこの1件のリクエストにのみ有効です。確認コードを独断で入力することは絶対にしないでください。グリッドは一度有効になると自動的に取引を継続します。クライアントがユーザーに直接確認できる場合は、代わりに確認フォームが表示され、execute は無視されます",
+      "description": "1 銘柄でグリッド戦略を開始します。稼働後は自動で売買を続けます。先に grid_symbol_info で銘柄の制約を確認してください。settlement_currency と完全なルール（価格、trigger_price_type と対応する値幅または率のステップ、数量、注文種別、境界イベント）が必要で、数値は 10 進数の文字列です。execute に本ツール自身のドライランが返した confirmation_code を渡さない限り DRY RUN（試行）です。プレビューをユーザーに示し、ユーザーがこの同一リクエストを明示的に確認した後にのみ、そのコードを付けて再度呼び出してください。自らの判断でコードを渡したり、ユーザーが最初に依頼したターンで渡したりしてはいけません。ユーザーに直接確認できるクライアントでは確認フォームが表示され、execute は無視されます。",
       "properties": {
         "symbol": "銘柄コード（例：\"700.HK\"）",
         "settlement_currency": "決済通貨（例：\"HKD\"）",
         "submitted_base_price": "基準価格（グリッドのアンカー価格、小数文字列）",
         "upper_limit_price": "上限価格（小数文字列）",
         "lower_limit_price": "下限価格（小数文字列）",
-        "trigger_price_type": "トリガー方式：1=値幅、2=パーセンテージ",
+        "trigger_price_type": "トリガー方式：spread=値幅、percent=パーセンテージ",
         "trigger_spread_up": "上方向トリガー値幅（絶対値、type=1 と併用、小数文字列）",
         "trigger_spread_down": "下方向トリガー値幅（絶対値、type=1 と併用、小数文字列）",
         "trigger_percent_up": "上方向トリガーパーセンテージ（type=2 と併用、小数文字列）",
         "trigger_percent_down": "下方向トリガーパーセンテージ（type=2 と併用、小数文字列）",
         "multiple_trigger": "同一グリッドで複数回のトリガーを許可するか",
-        "time_in_force": "有効期限：0=当日、1=GTC、6=GTD",
+        "time_in_force": "有効期限：Day=当日、GTC=取消まで有効、GTD=expire_time まで",
         "upper_limit_quantity": "上限到達時に処理する数量（小数文字列）",
         "lower_limit_quantity": "下限到達時に処理する数量（小数文字列）",
         "expire_time": "有効期限日時（unix 秒、GTD と併用）",
-        "upper_limit_event": "上限到達時のアクション：1=無視（稼働継続）、2=最新価格で決済",
-        "lower_limit_event": "下限到達時のアクション：1=無視（稼働継続）、2=最新価格で決済",
+        "upper_limit_event": "上限到達時の動作：ignore=無視（継続）、close_at_last=最新価格で決済",
+        "lower_limit_event": "下限到達時の動作：ignore=無視（継続）、close_at_last=最新価格で決済",
         "trigger_sell_depth": "売り側の板の深さ（-5..5、0=grid_order_type_up を使用）",
         "trigger_buy_depth": "買い側の板の深さ（-5..5、0=grid_order_type_down を使用）",
         "trigger_quantity": "1回のトリガーあたりの数量（小数文字列）",
@@ -681,24 +682,24 @@
     },
     "grid_replace": {
       "title": "グリッド注文の訂正",
-      "description": "order_id を指定してグリッド注文のルールを訂正します。ルールフィールドは grid_submit と同じです。【2段階確認必須】今回のドライランで返された confirmation_code を渡さない場合、本ツールは ドライランとなり、リクエスト内容の検証とエコーバックのみを行い、取引所には送信しません。まず execute を付けずに一度呼び出し、返されたプレビューをすべてユーザーに提示してください。ユーザーが明示的に確認した後に限り、再度呼び出してその確認コードを execute に渡すことができます。確認コードは注文そのもの（コード、売買区分、数量、価格）から導出され、まったく同一のこの1件のリクエストにのみ有効です。確認コードを独断で入力することは絶対にしないでください。ドライランでは現在のルールを置き換える新しいルールがエコーバックされます。クライアントがユーザーに直接確認できる場合は、代わりに確認フォームが表示され、execute は無視されます",
+      "description": "order_id でグリッド注文のルールを置き換えます。項目は grid_submit と同じで、ルール全体が上書きされます。プレビューには新しいルールが表示されます。実行後は {dry_run: false, order_id, status: \"replaced\"} を返します。execute に本ツール自身のドライランが返した confirmation_code を渡さない限り DRY RUN（試行）です。プレビューをユーザーに示し、ユーザーがこの同一リクエストを明示的に確認した後にのみ、そのコードを付けて再度呼び出してください。自らの判断でコードを渡したり、ユーザーが最初に依頼したターンで渡したりしてはいけません。ユーザーに直接確認できるクライアントでは確認フォームが表示され、execute は無視されます。",
       "properties": {
         "order_id": "グリッド注文番号",
         "submitted_base_price": "基準価格（グリッドのアンカー価格、小数文字列）",
         "upper_limit_price": "上限価格（小数文字列）",
         "lower_limit_price": "下限価格（小数文字列）",
-        "trigger_price_type": "トリガー方式：1=値幅、2=パーセンテージ",
+        "trigger_price_type": "トリガー方式：spread=値幅、percent=パーセンテージ",
         "trigger_spread_up": "上方向トリガー値幅（絶対値、type=1 と併用、小数文字列）",
         "trigger_spread_down": "下方向トリガー値幅（絶対値、type=1 と併用、小数文字列）",
         "trigger_percent_up": "上方向トリガーパーセンテージ（type=2 と併用、小数文字列）",
         "trigger_percent_down": "下方向トリガーパーセンテージ（type=2 と併用、小数文字列）",
         "multiple_trigger": "同一グリッドで複数回のトリガーを許可するか",
-        "time_in_force": "有効期限：0=当日、1=GTC、6=GTD",
+        "time_in_force": "有効期限：Day=当日、GTC=取消まで有効、GTD=expire_time まで",
         "upper_limit_quantity": "上限到達時に処理する数量（小数文字列）",
         "lower_limit_quantity": "下限到達時に処理する数量（小数文字列）",
         "expire_time": "有効期限日時（unix 秒、GTD と併用）",
-        "upper_limit_event": "上限到達時のアクション：1=無視（稼働継続）、2=最新価格で決済",
-        "lower_limit_event": "下限到達時のアクション：1=無視（稼働継続）、2=最新価格で決済",
+        "upper_limit_event": "上限到達時の動作：ignore=無視（継続）、close_at_last=最新価格で決済",
+        "lower_limit_event": "下限到達時の動作：ignore=無視（継続）、close_at_last=最新価格で決済",
         "trigger_sell_depth": "売り側の板の深さ（-5..5、0=grid_order_type_up を使用）",
         "trigger_buy_depth": "買い側の板の深さ（-5..5、0=grid_order_type_down を使用）",
         "trigger_quantity": "1回のトリガーあたりの数量（小数文字列）",
@@ -711,7 +712,7 @@
     },
     "grid_cancel": {
       "title": "グリッド注文の取消",
-      "description": "order_id を指定してグリッド注文を取消（終了）します。【2段階確認必須】今回のドライランで返された confirmation_code を渡さない場合、本ツールは ドライランとなり、リクエスト内容の検証とエコーバックのみを行い、取引所には送信しません。まず execute を付けずに一度呼び出し、返されたプレビューをすべてユーザーに提示してください。ユーザーが明示的に確認した後に限り、再度呼び出してその確認コードを execute に渡すことができます。確認コードは注文そのもの（コード、売買区分、数量、価格）から導出され、まったく同一のこの1件のリクエストにのみ有効です。確認コードを独断で入力することは絶対にしないでください。クライアントがユーザーに直接確認できる場合は、代わりに確認フォームが表示され、execute は無視されます",
+      "description": "order_id を指定してグリッド注文を取消（終了）します。実行後は {dry_run: false, order_id, status: \"cancelled\"} を返します。【2段階確認必須】今回のドライランで返された confirmation_code を渡さない場合、本ツールは ドライランとなり、リクエスト内容の検証とエコーバックのみを行い、取引所には送信しません。まず execute を付けずに一度呼び出し、返されたプレビューをすべてユーザーに提示してください。ユーザーが明示的に確認した後に限り、再度呼び出してその確認コードを execute に渡すことができます。確認コードは注文そのもの（コード、売買区分、数量、価格）から導出され、まったく同一のこの1件のリクエストにのみ有効です。確認コードを独断で入力することは絶対にしないでください。クライアントがユーザーに直接確認できる場合は、代わりに確認フォームが表示され、execute は無視されます",
       "properties": {
         "order_id": "グリッド注文番号",
         "execute": "今回のドライランで返された confirmation_code。省略（デフォルト）すると ドライラン となり、リクエストの検証とエコーバックのみを行い、同時に3桁の確認コードを返します。取引所には送信されません。必ず最初にこのパラメータなしで一度呼び出し、プレビューをユーザーに提示し、ユーザーが明示的に確認した後に限り再度呼び出してそのコードを入力してください。確認コードは注文そのもの（コード、売買区分、数量、価格）から導出され、まったく同一のこの1件のリクエストにのみ有効です——いずれかのフィールドを変更すると無効になります。独断で入力しないでください。"
@@ -719,7 +720,7 @@
     },
     "grid_suspend": {
       "title": "グリッド注文の一時停止",
-      "description": "order_id を指定して稼働中のグリッド注文を一時停止します。grid_restart で再開できます。【2段階確認必須】今回のドライランで返された confirmation_code を渡さない場合、本ツールは ドライランとなり、リクエスト内容の検証とエコーバックのみを行い、取引所には送信しません。まず execute を付けずに一度呼び出し、返されたプレビューをすべてユーザーに提示してください。ユーザーが明示的に確認した後に限り、再度呼び出してその確認コードを execute に渡すことができます。確認コードは注文そのもの（コード、売買区分、数量、価格）から導出され、まったく同一のこの1件のリクエストにのみ有効です。確認コードを独断で入力することは絶対にしないでください。クライアントがユーザーに直接確認できる場合は、代わりに確認フォームが表示され、execute は無視されます",
+      "description": "稼働中のグリッド注文を order_id で一時停止します。grid_restart するまで発注しません。終了するには grid_cancel を使ってください。実行後は {dry_run: false, order_id, status: \"suspended\"} を返します。execute に本ツール自身のドライランが返した confirmation_code を渡さない限り DRY RUN（試行）です。プレビューをユーザーに示し、ユーザーがこの同一リクエストを明示的に確認した後にのみ、そのコードを付けて再度呼び出してください。自らの判断でコードを渡したり、ユーザーが最初に依頼したターンで渡したりしてはいけません。ユーザーに直接確認できるクライアントでは確認フォームが表示され、execute は無視されます。",
       "properties": {
         "order_id": "グリッド注文番号",
         "execute": "今回のドライランで返された confirmation_code。省略（デフォルト）すると ドライラン となり、リクエストの検証とエコーバックのみを行い、同時に3桁の確認コードを返します。取引所には送信されません。必ず最初にこのパラメータなしで一度呼び出し、プレビューをユーザーに提示し、ユーザーが明示的に確認した後に限り再度呼び出してそのコードを入力してください。確認コードは注文そのもの（コード、売買区分、数量、価格）から導出され、まったく同一のこの1件のリクエストにのみ有効です——いずれかのフィールドを変更すると無効になります。独断で入力しないでください。"
@@ -727,7 +728,7 @@
     },
     "grid_restart": {
       "title": "グリッド注文の再開",
-      "description": "order_id を指定して一時停止中のグリッド注文を再開します。【2段階確認必須】今回のドライランで返された confirmation_code を渡さない場合、本ツールは ドライランとなり、リクエスト内容の検証とエコーバックのみを行い、取引所には送信しません。まず execute を付けずに一度呼び出し、返されたプレビューをすべてユーザーに提示してください。ユーザーが明示的に確認した後に限り、再度呼び出してその確認コードを execute に渡すことができます。確認コードは注文そのもの（コード、売買区分、数量、価格）から導出され、まったく同一のこの1件のリクエストにのみ有効です。確認コードを独断で入力することは絶対にしないでください。再開後、グリッドは再び自動的に注文を継続します。クライアントがユーザーに直接確認できる場合は、代わりに確認フォームが表示され、execute は無視されます",
+      "description": "一時停止中のグリッド注文を order_id で再開します。再開後は自動で再び発注します。一時停止するには grid_suspend を使ってください。実行後は {dry_run: false, order_id, status: \"restarted\"} を返します。execute に本ツール自身のドライランが返した confirmation_code を渡さない限り DRY RUN（試行）です。プレビューをユーザーに示し、ユーザーがこの同一リクエストを明示的に確認した後にのみ、そのコードを付けて再度呼び出してください。自らの判断でコードを渡したり、ユーザーが最初に依頼したターンで渡したりしてはいけません。ユーザーに直接確認できるクライアントでは確認フォームが表示され、execute は無視されます。",
       "properties": {
         "order_id": "グリッド注文番号",
         "execute": "今回のドライランで返された confirmation_code。省略（デフォルト）すると ドライラン となり、リクエストの検証とエコーバックのみを行い、同時に3桁の確認コードを返します。取引所には送信されません。必ず最初にこのパラメータなしで一度呼び出し、プレビューをユーザーに提示し、ユーザーが明示的に確認した後に限り再度呼び出してそのコードを入力してください。確認コードは注文そのもの（コード、売買区分、数量、価格）から導出され、まったく同一のこの1件のリクエストにのみ有効です——いずれかのフィールドを変更すると無効になります。独断で入力しないでください。"
@@ -739,19 +740,19 @@
     },
     "history_candlesticks_by_date": {
       "title": "過去のローソク足（日付指定）",
-      "description": "日付範囲を指定して過去のローソク足データを取得します。symbol のみ必須です（start/end を指定しない場合は直近 100 本のローソク足を返します —— 特定の期間が必要な場合は start/end を指定してください）。period のデフォルトは day（1m/5m/15m/30m/60m/day/week/month/year）、forward_adjust のデフォルトは false、trade_sessions のデフォルトは all です。トップレベル配列 {timestamp, open, high, low, close, volume, turnover, trade_session, adjust} を返します。各ローソク足には adjust も含まれます：`none`（未調整）または `forward`（株式分割・配当で前方調整）で、forward_adjust に対応します。",
+      "description": "1 銘柄の開始日から終了日までの OHLCV ローソク足を取得します。質問が暦の期間（年、四半期、月）を指すときに使います。直近 N 本なら candlesticks、ある時刻の前後の足なら history_candlesticks_by_offset を使います。start_date と end_date を省略すると直近 100 本を返します。candlesticks と同じ足の配列を返し、timestamp は足の開始時刻（取引所の現地時間）です。candlesticks と口座の過去ローソク足の銘柄枠を共有し、枠を使い切ると新しい銘柄の照会は失敗します。相場または過去ローソク足の権限がない場合は error_code 付きのプレースホルダーを返します。",
       "properties": {
         "symbol": "銘柄コード（例：`\"700.HK\"`）。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します",
         "period": "ローソク足の期間：`1m`、`5m`、`15m`、`30m`、`60m`、`day`、`week`、`month`、`year`（デフォルト `day`）",
         "forward_adjust": "株式分割／配当に対して前方調整を行うか（デフォルト `false`、調整なし）",
-        "start": "開始日（`yyyy-mm-dd`）、任意",
-        "end": "終了日（`yyyy-mm-dd`）、任意",
+        "start_date": "開始日（`yyyy-mm-dd`）、任意",
+        "end_date": "終了日（`yyyy-mm-dd`）、任意",
         "trade_sessions": "取引セッション：`intraday`（通常取引時間のみ）または `all`（プレ・アフターマーケットを含む、デフォルト）"
       }
     },
     "history_candlesticks_by_offset": {
       "title": "過去のローソク足（オフセット指定）",
-      "description": "基準時刻を起点にオフセット量で過去のローソク足（OHLCV）データを取得します。symbol のみ必須で、period のデフォルトは day、count のデフォルトは 100、forward_adjust と forward のデフォルトは false、trade_sessions のデフォルトは all です。口座の権限上限がリクエストした count を下回る場合、エラーにはならず、権限の範囲内で可能な限り多くのデータを返します——正確な件数が必要な場合は、返された配列の長さを確認してください。各ローソク足には adjust も含まれます：`none`（未調整）または `forward`（株式分割・配当で前方調整）で、forward_adjust に対応します。",
+      "description": "1 銘柄の基準時刻より前（既定）または後（forward=true）の OHLCV ローソク足を最大 count 本取得します。既知の足から前後にページ送りするときや、出来事の前後の値動きを見るときに使います。最新の足なら candlesticks、日付の期間なら history_candlesticks_by_date を使います。time を省略すると最新の足から始めます。candlesticks と同じ足の配列を返し、権限の上限が count より小さい場合は本数が少なくなります。candlesticks と口座の過去ローソク足の銘柄枠を共有し、枠を使い切ると新しい銘柄の照会は失敗します。相場または過去ローソク足の権限がない場合は error_code 付きのプレースホルダーを返します。",
       "properties": {
         "symbol": "銘柄コード",
         "period": "ローソク足の期間：`1m`、`5m`、`15m`、`30m`、`60m`、`day`、`week`、`month`、`year`（デフォルト `day`）",
@@ -767,13 +768,13 @@
       "description": "指定市場の日付範囲内における市場温度の時系列履歴を取得します（1回の呼び出しで最大 3 年）。{type, list[]{temperature, valuation, sentiment, timestamp}} を返します",
       "properties": {
         "market": "市場コード：HK、US、CN、SG",
-        "start": "開始日（`yyyy-mm-dd`）",
-        "end": "終了日（`yyyy-mm-dd`）"
+        "start_date": "開始日（`yyyy-mm-dd`）",
+        "end_date": "終了日（`yyyy-mm-dd`）"
       }
     },
     "industry_valuation": {
       "title": "業種バリュエーション",
-      "description": "同業種の比較対象企業とのバリュエーション比較を取得します。list[]{symbol, name, market, currency, price_close, market_value, pe, pb, ps, div_yld（配当利回り、%）, roe, roa, net_margin, eps, bps, dps, div_payout_ratio, net_income, …, history[]{date, pe, pb, ps}} を返します",
+      "description": "同業種の比較対象企業とのバリュエーション比較を取得します。list[]{symbol, name, market, currency, price_close, market_value, pe, pb, ps, div_yld（配当利回り）, roe, roa, net_margin, eps, bps, dps, div_payout_ratio, net_income, …, history[]{date, pe, pb, ps}} を返します。div_yld、roe、roa、div_payout_ratio はパーセント値です",
       "properties": {
         "symbol": "銘柄コード（例：`\"700.HK\"`）。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
       }
@@ -809,7 +810,7 @@
     },
     "market_status": {
       "title": "市場ステータス",
-      "description": "全市場の現在の取引ステータスを取得します。market_time[]{market, trade_status（Trading/Closed/Mid-Day Break/Pre-Market/Post-Market/Overnight など）, timestamp} を返します"
+      "description": "全市場の現在の取引ステータスを取得します。market_time[]{market, trade_status（Trading/Closed/Mid-Day Break/Pre-Market/Post-Market/Overnight など）, timestamp} を返します。これは現在の状態です。休日や今後の取引日は trading_days を使います"
     },
     "macrodata_indicators": {
       "title": "マクロ指標一覧",
@@ -841,7 +842,7 @@
     },
     "news": {
       "title": "ニュース",
-      "description": "銘柄の最新ニュースを新しい順に取得します（デフォルト 20 件、それ以上は count で指定）。トップレベル配列（ラッパーオブジェクトなし）{id, title, description, url, published_at, comments_count, likes_count, shares_count} を返します。引用フィールド（上流から提供される場合に返却）：content_via（0 = オリジナルまたは版権取得済みコンテンツ、0 以外 = 第三者からの転載）、source、source_url（原文の URL）、source_logo。",
+      "description": "1 銘柄の最新ニュース記事を新しい順に一覧します。銘柄ではなくキーワードで記事を探すには news_search、1 記事の本文を読むには news_detail を使います。トップレベル配列 {id, title, description（要約）, url, published_at（RFC3339）, comments_count, likes_count, shares_count} を返し、上流が提供する場合は content_via（0 = オリジナルまたは版権取得済み、0 以外 = 第三者の転載）、source、source_url、source_logo も含みます。count のデフォルトは 20。上流が提供するのは最大約 50 件で、ページングはありません。",
       "properties": {
         "symbol": "銘柄コード（例：`\"700.HK\"`）。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します",
         "count": "返す記事の件数（新しい順）。デフォルト 20（1件あたり約 700 バイト）、上流は約 50 件を返します"
@@ -849,14 +850,14 @@
     },
     "news_detail": {
       "title": "ニュース詳細",
-      "description": "id を指定して単一ニュース記事の全文を取得します（id は news / news_search から取得）。{id, title, description, body (Markdown), url, author{member_id, name}, images[], comments_count, likes_count, shares_count, published_at, tickers[]} を返します。引用フィールド（上流から提供される場合に返却）：content_via（0 = オリジナルまたは版権取得済みコンテンツ、0 以外 = 第三者からの転載）、source、source_url（原文の URL）、source_logo。",
+      "description": "news または news_search が返した id で、ニュース記事 1 件の全文を読みます。一覧の要約では足りないときに使います。{id, title, description, body（Markdown）, url, author{member_id, name}, images[], tickers[], published_at, comments_count, likes_count, shares_count} を返し、上流が提供する場合は content_via（0 = オリジナルまたは版権取得済み、0 以外 = 第三者の転載）、source、source_url、source_logo も含みます。一覧に載った後に削除・統合された記事は not found エラーになります。その id は再試行せず、news または news_search を呼び直して別の記事を選んでください。",
       "properties": {
         "id": "ニュース記事 ID（数値）、例：\"7123456789012345678\"。news または news_search から取得できます"
       }
     },
     "now": {
       "title": "現在時刻",
-      "description": "現在の UTC 時刻を取得し、RFC3339 文字列（例：\"2025-01-15T08:30:00Z\"）を返します。日付関連の照会を行う前に現在の日付／時刻を確認するために使用します。返り値はオブジェクトではなく、純粋な JSON 文字列です"
+      "description": "現在の UTC 時刻を、RFC3339 タイムスタンプの文字列そのもの（例：\"2025-01-15T08:30:00Z\"）として返します。構造化コンテンツでは {now} です。日付関連の照会を行う前に現在の日付／時刻を確認するために使用します。"
     },
     "operating": {
       "title": "経営実績",
@@ -884,14 +885,14 @@
     },
     "option_quote": {
       "title": "オプション気配値",
-      "description": "オプションの相場情報を取得します（最大 500 件）。symbols はオプション契約コード（例：\"AAPL230317P160000.US\"）でなければならず、通常の株式コードは使用できません——まず option_chain_info_by_date が返す各契約の symbol フィールドを用いて有効なオプションコードを取得してください。各銘柄について last_done（最新価格）, prev_close, open, high, low, volume（出来高）, turnover（売買代金）, implied_volatility（インプライド・ボラティリティ）, delta/gamma/theta/vega/rho（Greeks）, open_interest（建玉）を返します。Greeks は正規化済みです：theta は1日あたりの値（1日分の時間価値の減少）、vega はインプライド・ボラティリティが 1% 変動したときの価格変化、rho は無リスク金利が 1% 変動したときの価格変化です。",
+      "description": "最大 500 件のオプション契約の相場とグリークスを取得します。symbols は option_chain_info_by_date から得た契約コード（例：AAPL230317P160000.US）で、原資産の銘柄コードは不可です。原資産の相場は quote、当日のコール/プット合計は option_volume。契約ごとに last_done、prev_close、open、high、low、volume、turnover、implied_volatility、open_interest、権利行使価格と満期、delta、gamma、theta（1 日あたり）、vega と rho（1% 変化あたり）を返し、時刻は取引所の現地時間です。オプション相場の権限がない場合は再試行不要の通知を返します。",
       "properties": {
         "symbols": "オプション契約コード（例：`[\"AAPL230317P160000.US\"]`）。通常の株式コードではありません——まず option_chain_expiry_date_list で満期日を一覧表示し、次に option_chain_info_by_date でその満期日の各契約の symbol フィールドを取得してください"
       }
     },
     "option_volume": {
       "title": "オプション出来高",
-      "description": "米国株のリアルタイムのオプションのコール／プット出来高統計を取得します。{c, p} を返します：当日のコール（c）とプット（p）の契約総出来高で、いずれも文字列です",
+      "description": "米国の原資産 1 銘柄について、当日のオプション契約の合計出来高をコール（c）とプット（p）に分けて文字列で返します。当日のプット/コール比較に使います。建玉やプット/コール比率を含む日次の推移は option_volume_daily、個別契約は option_quote。米国株のみ（例：AAPL.US）。{c, p} を返します。",
       "properties": {
         "symbol": "原資産コード（米国株のみ）、例：`\"AAPL.US\"`"
       }
@@ -910,7 +911,7 @@
     },
     "quote": {
       "title": "気配値スナップショット",
-      "description": "最新の気配値を取得します。トップレベル配列を返し、銘柄ごとに 1 件：symbol、last_done（現在値）、prev_close（前日終値）、open、high、low、volume（出来高）、turnover（売買代金）、trade_status、timestamp。該当する時間帯にデータがある場合は pre_market / post_market / overnight オブジェクト {last_done, prev_close, high, low, volume, turnover, timestamp} も含まれます。騰落フィールドは含まれないため、last_done と prev_close から各自で計算してください",
+      "description": "証券のリアルタイム相場スナップショットを取得します：現在値、前日終値、始値、高値、安値、出来高、売買代金、取引状態。プレマーケット、アフターマーケット、夜間取引にデータがあればそれも含みます。現在の価格に使います。騰落率、PER、時価総額は calc_indexes、オプションは option_quote、ワラントは warrant_quote、ローソク足は candlesticks を使います。トップレベル配列で 1 銘柄 1 件、騰落の項目はありません（last_done と prev_close から計算）。タイムスタンプは取引所の現地時間です。その市場の相場権限がない場合は価格ではなく error_code 付きのプレースホルダーを返します。",
       "properties": {
         "symbols": "銘柄コード。例：`[\"700.HK\", \"AAPL.US\"]`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
       }
@@ -924,7 +925,7 @@
     },
     "sharelist_add": {
       "title": "シェア銘柄リストに追加",
-      "description": "コミュニティのシェア銘柄リストに証券を追加します。symbols は銘柄コードのリスト（例：[\"AAPL.US\"]）、id は銘柄リスト ID です。成功すると更新後の銘柄リストを返します。",
+      "description": "リスト id（sharelist_list または sharelist_create から）を指定して、コミュニティ銘柄リストに銘柄を追加します。symbols は AAPL.US のような CODE.MARKET 形式です。ユーザーの非公開ウォッチリストには update_watchlist_group で mode=add を使います。実行後は {id, symbols, status: \"added\"} を返します。ドライランなしで即時実行されます。",
       "properties": {
         "id": "シェア銘柄リスト ID",
         "symbols": "銘柄コード。例：`[\"AAPL.US\", \"700.HK\"]`"
@@ -932,7 +933,7 @@
     },
     "sharelist_create": {
       "title": "シェア銘柄リストを作成",
-      "description": "コミュニティのシェア銘柄リストを新規作成し、作成した銘柄リストオブジェクト（id、name、description を含む）を返します",
+      "description": "ユーザーが所有するコミュニティ銘柄リスト（sharelist）を作成します。他のユーザーが閲覧・購読できます。description の既定値は name です。銘柄はその後 sharelist_add で追加し、非公開のグループには create_watchlist_group を使います。新しいリスト {id, name, description} を返します。ドライランなしで即時実行されます。",
       "properties": {
         "name": "銘柄リスト名（`description` を指定しない場合、名前が説明としても使用されます）",
         "description": "銘柄リストの説明。省略時はデフォルトで `name` と同じになります"
@@ -940,7 +941,7 @@
     },
     "sharelist_delete": {
       "title": "シェア銘柄リストを削除",
-      "description": "id を指定して自作のコミュニティシェア銘柄リストを削除します（購読中の他人の銘柄リストは削除できません）",
+      "description": "コミュニティ銘柄リストを id で削除します。削除できるのはユーザーが作成したリストだけで、購読しているだけのリストは削除できません（sharelist_list で区別できます）。一部の銘柄だけ外すなら sharelist_remove。実行後は {id, status: \"deleted\"} を返します。ドライランなしで即時実行されます。",
       "properties": {
         "id": "シェア銘柄リスト ID"
       }
@@ -968,7 +969,7 @@
     },
     "sharelist_remove": {
       "title": "シェア銘柄リストから削除",
-      "description": "コミュニティシェア銘柄リストから指定した証券を削除します。symbols は削除する銘柄コードのリスト、id は銘柄リスト ID です。成功すると更新後の銘柄リストを返します。",
+      "description": "リスト id（sharelist_list から）を指定して、コミュニティ銘柄リストから銘柄を外します。外れるのは指定銘柄だけでリスト自体は残ります（リストの削除は sharelist_delete）。ユーザーの非公開ウォッチリストには update_watchlist_group で mode=remove を使います。実行後は {id, symbols, status: \"removed\"} を返します。ドライランなしで即時実行されます。",
       "properties": {
         "id": "シェア銘柄リスト ID",
         "symbols": "銘柄コード。例：`[\"AAPL.US\", \"700.HK\"]`"
@@ -976,7 +977,7 @@
     },
     "sharelist_sort": {
       "title": "シェア銘柄リストの並べ替え",
-      "description": "コミュニティシェア銘柄リスト内の証券の並び順を変更します（目的の順序で symbols を渡します）",
+      "description": "リスト id を指定して、コミュニティ銘柄リストの銘柄を並べ替えます。新しい表示順で symbols を渡します（現在の銘柄は sharelist_detail で確認できます）。変わるのは順序だけで、銘柄の増減は sharelist_add と sharelist_remove を使います。実行後は {id, symbols, status: \"sorted\"} を返します。ドライランなしで即時実行されます。",
       "properties": {
         "id": "シェア銘柄リスト ID",
         "symbols": "銘柄コード。例：`[\"AAPL.US\", \"700.HK\"]`"
@@ -984,7 +985,7 @@
     },
     "short_positions": {
       "title": "空売りポジション",
-      "description": "香港株または米国株の空売りポジション履歴（未決済のショートポジション）を取得します。市場は symbol の接尾辞から自動判定されます。count: 1–100（デフォルト20）。共通で data[]{timestamp(RFC3339), short_shares(ショートポジション株数), rate(小数の比率 例：0.009=0.9%), close} を返します。米国株のみ：avg_daily_vol(平均日次出来高), days_to_cover(買い戻し日数)。香港株のみ：balance(香港ドル建て空売り残高)。米国株のデータソース：FINRA 隔週レポート。香港株のデータソース：HKEX 日次。",
+      "description": "香港株または米国株 1 銘柄の空売り残高（未決済の空売りポジション）の履歴を取得します。日次の空売り出来高には short_trades を使います。.HK 銘柄は HKEX の日次データ、.US 銘柄は FINRA のデータ（月 2 回）を読みます。その他の市場は拒否されます。data[]{timestamp（記録日、取引所の現地時間）, short_shares, rate（小数の比率、0.009 = 0.9%）, close} を返し、米国株の行には avg_daily_vol と days_to_cover、香港株の行には balance（空売り金額、HKD）が加わります。最新の count 件（デフォルト 20、最大 100）を返し、それより古いデータへのページングはありません。",
       "properties": {
         "symbol": "銘柄コード。例：AAPL.US（米国株）または 700.HK（香港株）。市場は接尾辞から自動判定されます",
         "count": "返すレコード数。1–100、デフォルト 20"
@@ -992,7 +993,7 @@
     },
     "static_info": {
       "title": "証券基本情報",
-      "description": "証券の基本情報を取得します。トップレベル配列を返し、銘柄ごとに 1 件：symbol、name_cn、name_en、name_hk、exchange（例：NASD）、currency、lot_size、total_shares、circulating_shares、hk_shares、eps、eps_ttm、bps、dividend_yield、stock_derivatives、board。米国株口座のみ：`.BKKT` 暗号資産コード（例：BTCUSD.BKKT）は米国株専用の暗号資産概要 API にルーティングされます。`.HAS`/`.OSL` 暗号資産コードは影響を受けません",
+      "description": "証券の基本情報を取得します：簡体字・繁体字・英語の名称、取引所、通貨、売買単位、発行済株式数と流通株式数、EPS、EPS TTM、BPS、1株当たり配当（項目 dividend_yield、利回りではない）、デリバティブの種類、市場区分。売買単位、株式数、上場取引所を調べるときに使います。リアルタイム価格は quote、バリュエーション指標は calc_indexes、会社概要は company を使います。トップレベル配列で 1 銘柄 1 件です。米国口座で .BKKT の暗号資産を照会すると暗号資産の概要から取得し、構造が異なります。",
       "properties": {
         "symbols": "銘柄コード。例：`[\"700.HK\", \"AAPL.US\"]`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
       }
@@ -1006,7 +1007,7 @@
     },
     "topic_create": {
       "title": "ディスカッションを投稿",
-      "description": "コミュニティにディスカッションを投稿します。topic_type=\"post\"（デフォルト）はプレーンテキスト、\"article\" は空でない title が必要で、本文は Markdown に対応します",
+      "description": "ユーザー名義で新しいコミュニティのディスカッショントピックを公開します。他のユーザーに表示されます。topic_type が post（既定）なら body はプレーンテキストでタイトルは任意、article ならタイトル必須で body は Markdown 可。symbols で関連銘柄を最大 10 件タグ付けできます。既存トピックへの返信は topic_create_reply。新しいトピックの {id} を返し、topic_detail に使えます。ドライランなしで即時公開されます。",
       "properties": {
         "title": "ディスカッションのタイトル。`topic_type=\"article\"` の場合は必須、`\"post\"` の場合は任意",
         "body": "ディスカッション本文。`post` はプレーンテキストのみ、`article` は Markdown に対応",
@@ -1016,7 +1017,7 @@
     },
     "topic_create_reply": {
       "title": "ディスカッションに返信",
-      "description": "ディスカッションに返信を投稿します。reply_to_id を指定するとスレッド内返信、省略するとトップレベルの返信になります",
+      "description": "topic_id を指定してコミュニティトピックに返信を投稿します。他のユーザーに表示されます。body はプレーンテキストです。reply_to_id を渡すと別の返信の下にネストし（id は topic_replies から）、省略するとトップレベルの返信になります。新しいトピックは topic_create。作成した返信 {id, topic_id, body, reply_to_id, author, likes_count, comments_count, created_at} を返します。ドライランなしで即時投稿されます。",
       "properties": {
         "topic_id": "返信先のディスカッション ID",
         "body": "返信本文（プレーンテキストのみ）",
@@ -1032,11 +1033,11 @@
     },
     "topic_replies": {
       "title": "ディスカッションの返信",
-      "description": "ディスカッショントピックの返信をページ単位で取得します（page はデフォルト 1、size はデフォルト 20、範囲 1-50）。トップレベル配列 {id, topic_id, body, reply_to_id, author: {member_id, name}, images, likes_count, comments_count, created_at} を返します",
+      "description": "ディスカッショントピックの返信をページ単位で取得します（page はデフォルト 1、page_size はデフォルト 20、範囲 1-50）。トップレベル配列 {id, topic_id, body, reply_to_id, author: {member_id, name}, images, likes_count, comments_count, created_at} を返します",
       "properties": {
         "topic_id": "ディスカッション ID",
         "page": "ページ番号（1 から開始、デフォルト 1）",
-        "size": "1 ページあたりの件数（1-50、デフォルト 20）"
+        "page_size": "1 ページあたりの件数（1-50、デフォルト 20）"
       }
     },
     "trade_stats": {
@@ -1056,34 +1057,34 @@
     },
     "trading_days": {
       "title": "取引日一覧",
-      "description": "指定市場の期間内の取引日を取得します。market：HK/US/CN/SG。400 日以内の期間は 1 回の呼び出しで返されます。それより長い期間は分割してください。{trade_days: [date], half_trade_days: [date]} を返します",
+      "description": "1 つの市場について、2 つの日付の間の取引日と半日取引日を一覧します。ある日が取引日かの確認、休日の確認、取引日数の計算に使います。取引時間は trading_session、市場が今開いているかは market_status、各市場の休場予定は finance_calendar（closed）を使ってください。start_date と end_date は yyyy-mm-dd、1 回で最大 400 日で、それを超える範囲は拒否されるため連続した範囲に分けてください。返り値は {trade_days: [date], half_trade_days: [date]}、日付は yyyy-mm-dd。",
       "properties": {
         "market": "市場コード：HK、US、CN、SG",
-        "start": "開始日（`yyyy-mm-dd`）",
-        "end": "終了日（`yyyy-mm-dd`）"
+        "start_date": "開始日（`yyyy-mm-dd`）",
+        "end_date": "終了日（`yyyy-mm-dd`）"
       }
     },
     "trading_session": {
       "title": "取引時間帯",
-      "description": "全市場の取引時間帯スケジュールを取得します。トップレベル配列 {market, trade_sessions[]{begin_time, end_time, trade_session}} を返します"
+      "description": "各市場の 1 日の取引時間帯を取得します：通常取引に加え、提供されている市場ではプレ・アフター・夜間取引も含みます。通常の営業日の開場・閉場時刻を知るのに使い、現在開場中かは market_status、休場日や半日取引は trading_days を使います。トップレベル配列 {market, trade_sessions[]{begin_time, end_time, trade_session}} を返し、時刻は各市場の現地時間の HH:MM:SS です。パラメータなし。"
     },
     "valuation": {
       "title": "バリュエーション",
-      "description": "PE バリュエーションの概要（適正レンジ、中央値および PE 系列）を取得します。{range（年数）, metrics: {pe: {low, median, high, desc, list: [{timestamp, value}]}}} を返します。low/high は適正レンジの下限/上限であり、期間中の最小値/最大値ではありません（系列が low を下回る、または high を上回ることがあります）。極値は list から算出してください。米国株口座で `.US` 銘柄を照会すると、米国株専用のバリアント（ai_summary に加え、サブフィールドの異なる metrics.pe オブジェクト）が返されます。リージョンは口座から自動判別されます",
+      "description": "株式の PE が過去 1 年のどこにあるかを取得します。1 年分の日次 PE 系列、その中央値と適正レンジ、パーセンタイルと業種内順位を含む要約を返します。PE の過去推移を見るときに使います。現在の PE には calc_indexes の PeTtmRatio（TTM、最新価格ベース）を、同業比較には industry_valuation を使ってください。この系列は TTM か静的かが明示されておらず、最後の値が PeTtmRatio と異なることがあるため、混在させないでください。返り値は {range, metrics.pe{low, median, high, desc, list[]}}。low/high はレンジの境界で、系列の最小・最大ではありません。米国口座が `.US` 銘柄を照会すると現在の PE のスナップショットになり、系列はありません。",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
       }
     },
     "valuation_history": {
       "title": "バリュエーション履歴",
-      "description": "長期のパーセンタイル分析用に PE バリュエーション履歴を取得します。overview{indicator, metrics.pe{metric, desc, industry_median}, range, date, ccy_symbol}、history{range, metrics.pe{low, median, high, desc, list[]{timestamp, value}}}（low/high は適正レンジの下限/上限で、期間中の最小値/最大値ではありません。極値は list から算出）、peers.pe{industry_median, list[]{symbol, name, value}}、および stocks（counter id をキーとする業界銘柄。例：\"ST/US/AMD\"、各項目 {name, market_cap}）を返します。PE のみで、PB/PS や配当利回りの系列は含まれません",
+      "description": "銘柄の PE バリュエーションを長期的な観点で取得します：現在の PE と要約、range 年の期間の適正レンジと系列、同業他社。複数年でのパーセンタイルや同業比較に使います。1 年分の日次 PE 系列は valuation、現在の PE TTM は calc_indexes。overview{indicator, metrics.pe, range, date}、history{range, metrics.pe{low, median, high, list[]}}、peers.pe{industry_median, list[]}、stocks を返します。low/high はレンジの境界で、系列の最小・最大ではありません。PE のみで、PB、PS、配当利回りは含みません。",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
       }
     },
     "warrant_issuers": {
       "title": "ワラント発行体",
-      "description": "香港株のワラント/CBBC（牛熊証）の発行体情報を取得します。トップレベル配列 {issuer_id, name_en, name_cn} を返し、issuer_id は warrant_list の発行体フィルターに使用できます"
+      "description": "香港ワラントの発行体を issuer_id と英語・中国語名で一覧表示します。発行体名を warrant_list の issuer フィルタに渡す issuer_id に変換するのに使います。価格は含みません（ワラントの価格は warrant_list または warrant_quote）。トップレベル配列 {issuer_id, name_en, name_cn} を返します。香港ワラントのみ、パラメータなし。"
     },
     "warrant_list": {
       "title": "ワラント一覧",
@@ -1108,19 +1109,20 @@
     },
     "quant_run": {
       "title": "クオンツ指標スクリプトの実行",
-      "description": "サーバー側で過去のローソク足データに対してクオンツ指標スクリプトを実行し、計算された指標/描画値を JSON 形式で返します。期間：1m/5m/15m/30m/1h/day/week/month/year（デフォルト day）。input は JSON 配列で、順序はスクリプト内の input.*() 呼び出しと一致させる必要があります",
+      "description": "サーバー側で過去の K 線に指標スクリプトを実行し、計算された指標・プロット値を JSON で返します。スクリプトは既定で Navi（Longbridge の指標言語：`indicator(\"RSI\"); plot(ta.rsi(close, 14), \"RSI\");`）です。TradingView の PineScript を送る場合は language を pine にします。任意の input は JSON 配列で、スクリプト内の input.*() 呼び出しの順に対応します（例：\"[14,2.0]\"）。",
       "properties": {
         "symbol": "銘柄コード。`<CODE>.<MARKET>` 形式。例：`TSLA.US`、`700.HK`",
         "period": "ローソク足の期間：`1m`、`5m`、`15m`、`30m`、`1h`、`day`、`week`、`month`、`year`（デフォルト `day`）",
-        "start": "ローソク足期間の開始日（YYYY-MM-DD）",
-        "end": "ローソク足期間の終了日（YYYY-MM-DD）",
-        "script": "指標スクリプトのソースコード",
-        "input": "スクリプトの入力パラメータ（JSON 配列文字列）。順序はスクリプト内の `input.*()` 呼び出しと一致させる必要があります。例：`\"[14,2.0]\"`"
+        "start_date": "ローソク足期間の開始日（YYYY-MM-DD）",
+        "end_date": "ローソク足期間の終了日（YYYY-MM-DD）",
+        "script": "指標スクリプトのソース。言語は language で指定します。Navi の例：`indicator(\"RSI\"); let length = input.int(14, \"Length\", minval: 1); plot(ta.rsi(close, length), \"RSI\");`（文は `;` で終わり、変数は `let`、名前付き引数は `name: value`）",
+        "input": "スクリプトの入力パラメータ（JSON 配列文字列）。順序はスクリプト内の `input.*()` 呼び出しと一致させる必要があります。例：`\"[14,2.0]\"`",
+        "language": "スクリプト言語：navi（Longbridge の指標言語、navi-lang.org 参照）または pine（TradingView PineScript）"
       }
     },
     "news_search": {
       "title": "ニュース検索",
-      "description": "キーワードでニュース記事を検索し、関連度順に配列 [{id, title, description（要約）, source（配信元メディアの表示名、Accept-Language に応じてローカライズ）, published_at（RFC3339 時刻形式）, url, content_via, source_url, source_logo}] を返します。content_via が 0 の場合はオリジナルまたは版権取得済みコンテンツ、0 以外の場合は第三者からの転載で、原文は source_url を参照してください",
+      "description": "キーワードで全銘柄を対象にニュース記事を検索します。既知の 1 銘柄の最新記事には news、記事本文を読むには news_detail を使います。トップレベル配列 {id, title, description（要約）, source（媒体名、言語に応じてローカライズ）, published_at（RFC3339）, url, content_via, source_url, source_logo} を、新しい順ではなく関連度の高い順に返します。content_via は 0 ならオリジナルまたは版権取得済み、0 以外なら第三者の転載で、原文は source_url にあります。limit のデフォルトは 20。上流が返すのは最大 40 件で、ページングはありません。",
       "properties": {
         "keyword": "検索キーワード",
         "limit": "最大返却件数（デフォルト 20、上流は最大 40 件まで返します）"
@@ -1128,7 +1130,7 @@
     },
     "topic_search": {
       "title": "コミュニティトピック検索",
-      "description": "キーワードでコミュニティの投稿/トピックを検索し、id、投稿者、時刻および要約を返します",
+      "description": "キーワードでコミュニティのディスカッショントピックや投稿を検索します。テーマや企業についてのユーザーの議論を探すのに使います。1 銘柄のトピック一覧は topic、ニュース記事は news_search、投稿全文は topic_detail。トップレベル配列 {id, title, excerpt（先頭 80 文字）, creator_name, time（RFC3339 UTC）, comments_count, likes_count, url} を返します。limit の既定は 20、上流は最大 30 件を返します。",
       "properties": {
         "keyword": "検索キーワード",
         "limit": "最大返却件数（デフォルト 20、上流は最大 30 件まで返します）"
@@ -1136,28 +1138,28 @@
     },
     "financial_statement": {
       "title": "財務諸表",
-      "description": "証券の財務諸表（損益計算書、貸借対照表、またはキャッシュフロー計算書）を取得します。kind（必須）：IS/BS/CF。1 回の呼び出しで 1 つの諸表のみ取得でき、複数必要な場合はそれぞれ呼び出してください。report：af（年次、デフォルト）、saf（半期）、qf（四半期すべて）、q1/q2/q3。四半期の値（q1/q2/q3、qf）は単一四半期の数値で、年初来累計ではありません。saf は半期、af は通期で、TTM はありません。periods：返す報告期間の数（最新が先頭、デフォルト 8）。{report, currency, empty_fields, list[]} を返します。list[] は各報告期間（最新が先頭）で、各期間に fields[]{name, field, level, value, yoy} 明細科目が含まれます（yoy は前年同期比、小数）。データがない場合は空になることがあります。米国株口座で `.US` 銘柄を照会すると米国株専用の財務諸表 API にルーティングされます（report の語彙と返却構造は同じ）。その他の証券/口座の組み合わせは汎用 API を使用します",
+      "description": "財務諸表 1 種類（損益計算書、貸借対照表、キャッシュフロー計算書のいずれか）の全科目を報告期ごとに新しい順で取得します。1 つの諸表を詳しく見るときに使います。financial_report は科目を諸表横断の時系列で、financial_report_latest は最新期の主要数値のみを返します。kind は必須で、1 回の呼び出しで 1 種類（まとめて取得する値はありません）。四半期の値は単独四半期で、TTM はありません。report_period に列挙外の値を渡すと拒否され、使える値が示されます。返り値は {report, currency, list[]{fields[]{name, field, value, yoy}}}。指数や ETF など企業レコードのない銘柄はデータなしの結果になるので、再試行しないでください。",
       "properties": {
         "symbol": "銘柄コード。例：`\"AAPL.US\"`",
         "kind": "財務諸表の種類（必須、1 回に 1 つ）：`IS`（損益計算書）、`BS`（貸借対照表）、`CF`（キャッシュフロー計算書）",
-        "report": "報告期間：`af`（年次）、`saf`（半期）、`qf`（すべての四半期）、`q1`/`q2`/`q3`（各年の該当四半期）。四半期の値は単一四半期で、年初来累計ではありません",
+        "report_period": "報告期間：`af`（年次）、`saf`（半期）、`qf`（すべての四半期）、`q1`/`q2`/`q3`（各年の該当四半期）。四半期の値は単一四半期で、年初来累計ではありません",
         "periods": "返す報告期間の数（最新が先頭）、デフォルト 8"
       }
     },
     "financial_report_latest": {
       "title": "最新決算報告",
-      "description": "証券の最新期の決算報告サマリーを取得します。{report（報告期間コード。例：\"2026.H1\"）, report_txt（報告期間名）, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}} を返し、主要指標（売上高、純利益、総資産、総負債、EPS、BPS、ROE、純利益率）ごとに 1 件で、field_name で区別します。比率系の値には \"%\" 接尾辞が付きます。yoy は小数（0.1627 = +16.27%）で、比率系では空です",
+      "description": "企業の最新決算の主要数値（売上高、純利益、総資産、総負債、EPS、BPS、ROE、純利益率）を前年比とともに取得します。最新期をすばやく確認するときに使います。financial_report_snapshot は実績と予想の比較を、financial_statement と financial_report は全科目と過去の期を返します。引数は symbol のみ。返り値は {report（例 \"2026.H1\"）, report_txt, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}。比率には \"%\" が付き yoy は空、yoy は小数（0.1627 = +16.27%）です。",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
       }
     },
     "valuation_rank": {
       "title": "バリュエーション・パーセンタイル",
-      "description": "指定期間における銘柄の日次バリュエーション・パーセンタイル（PE/PB/PS/配当利回りの業界内パーセンタイル）を取得します。start/end の形式は yyyymmdd で、デフォルトは直近 30 日です。{kline_type, max_num, pe, pb, ps, dvd} を返し、各系列は {timestamp, rank} のリストです（rank は max_num を満点とします）",
+      "description": "指定期間における銘柄の日次バリュエーション・パーセンタイル（PE/PB/PS/配当利回りの業界内パーセンタイル）を取得します。start_date/end_date の形式は yyyymmdd で、デフォルトは直近 30 日です。{kline_type, max_num, pe, pb, ps, dvd} を返し、各系列は {timestamp, rank} のリストです（rank は max_num を満点とします）",
       "properties": {
         "symbol": "銘柄コード。例：`\"AAPL.US\"`",
-        "start": "開始日。yyyymmdd（または yyyy-mm-dd）形式（デフォルトは end の 30 日前）",
-        "end": "終了日。yyyymmdd（または yyyy-mm-dd）形式（デフォルトは本日）"
+        "start_date": "開始日。yyyymmdd（または yyyy-mm-dd）形式（デフォルトは end_date の 30 日前）",
+        "end_date": "終了日。yyyymmdd（または yyyy-mm-dd）形式（デフォルトは本日）"
       }
     },
     "institution_rating_history": {
@@ -1173,7 +1175,7 @@
       "properties": {
         "symbol": "銘柄コード。例：`\"AAPL.US\"`",
         "page": "ページ番号（デフォルト 1）",
-        "size": "1 ページあたりの件数（デフォルト 20）"
+        "page_size": "1 ページあたりの件数（デフォルト 20）"
       }
     },
     "short_margin": {
@@ -1182,37 +1184,37 @@
     },
     "bank_cards": {
       "title": "登録銀行口座",
-      "description": "現在のアカウントに登録された銀行口座と審査状況を一覧表示します。cards[]{id, bank, bank_en, bank_code, account（下 4 桁のみ）, account_type, region, region_name, country, verification（出金用口座の認証：unverified = 未認証。「未認証」と「審査済み・入金待ち」を含み、この口座から任意の金額を入金するか eDDA / 銀行・証券振替の承認で認証されます。under_review = 登録後の手動審査中で、その間は利用不可。verified = 認証済み）, witness（not_required/pending/witnessed：この口座からの入金確認）, binding（binding/bound/failed）, review_days（口座追加からの日数。under_review の間のみ）, bind_tip（ユーザーに表示される審査メッセージ）, remark, created_at, auth_list[]{flow_id（hk_edda/hk_sdda：eDDA、hk_bank_sec：銀行・証券振替、hk_fps：FPS）, name, currency, authorization（unauthorized/authorized/authorizing/failed）, failure_reason（失敗理由）, max_amount, max_amount_unlimited, daily_max_count, daily_max_count_unlimited, expiry_date, long_term_valid, is_support, doc_reviewing, no_prior_deposit_reviewing}} を返します。既知のラベルがないコードは代わりに元のキーで生の数値を返します（status、witness_state、bind_state、auth_list[].status）。under_review は登録後の手動審査中を意味します。eDDA だけなら代わりに edda_authorizations を使用（同じ上流を呼ぶため、同じターンで両方を呼ばない）。時刻は香港時間（+08:00）です。bind_fail_reason（カード登録失敗の理由）も返します。"
+      "description": "口座に登録された銀行カードを、認証・立会い・登録の状態、および各カードの支払い承認（eDDA、銀行証券振替、FPS）とその上限・有効期限とともに一覧します。口座番号は下 4 桁のみ表示され、意味が付いていないコードは生の値のままです。eDDA だけなら edda_authorizations を使ってください（上流データは同じなので、同じターンで両方を呼ばないでください）。{cards[]} を返します。時刻は香港時間（+08:00）です。AP 口座のみ。"
     },
     "withdrawals": {
       "title": "出金履歴",
-      "description": "現在のアカウントの出金履歴を新しい順に取得します。{list[]{id, order_id, created_at, currency, amount（申請金額）, fee（出金手数料。古い記録では空）, settlement_amount（実際の出金額）, state, state_label（submitted/processing/rejected/cancelled/remitted/failed/refunded/approved_awaiting_payout/large_amount_review/awaiting_confirmation/…）, state_description（アプリに表示される状態テキスト。あれば優先）, bank_account（下 4 桁のみ。bank_cards の cards[].account に対応）, display_bank_account, user_bank_swift_code}, total, has_more（満ページが返った。次ページを取得可能）} を返します。start/end：yyyy-mm-dd（香港の日付）または RFC3339（申請日時で絞り込み）。処理予定時刻とバックオフィスの備考は含みません。時刻は香港時間（+08:00）です。status（Pending / Finished / Failed：送金済みは Finished、出金されずに終わった状態はすべて Failed、それ以外は Pending）、account_number（bank_account と同じマスク済み口座番号）、bank_name（下4桁が一致する登録済み銀行カードの銀行名。一致なし・複数一致の場合は返さない）を追加。",
+      "description": "口座の出金申請を新しい順に一覧表示し、申請時刻で絞り込めます。入金は deposits、計上済みのすべての資金移動は cash_flow を使います。start_time/end_time には yyyy-mm-dd（香港の日付）または RFC3339 を指定します。{list[]{id, created_at, currency, amount, fee, settlement_amount（実際の送金額）, state_label, state_description, status（Pending/Finished/Failed）, bank_account（下4桁）, bank_name, ...}, total, has_more} を返します。処理予定時間と社内備考は含まれません。AP 口座のみ。時刻は香港時間です。",
       "properties": {
         "page": "ページ番号（デフォルト 1）",
-        "size": "1 ページあたりの件数（デフォルト 20）",
-        "start": "申請日時の開始（yyyy-mm-dd または RFC3339）",
-        "end": "申請日時の終了（yyyy-mm-dd または RFC3339）"
+        "page_size": "1 ページあたりの件数（デフォルト 20）",
+        "start_time": "申請日時の開始（yyyy-mm-dd または RFC3339）",
+        "end_time": "申請日時の終了（yyyy-mm-dd または RFC3339）"
       }
     },
     "deposits": {
       "title": "入金履歴",
-      "description": "現在のアカウントの入金履歴を新しい順に取得します。{items[]{id, created_at, updated_at, currency, amount（ユーザーが通知・申請した金額）, receivable_amount（Longbridge の銀行で実際に受領した金額。0 は未着金）, state（状態テキスト）, state_code, state_label（processing/credited/failed/cancelled/invalidated/rejected）, sub_state_code, bank_operation_type_name（入金方法：eDDA、FPS、銀行振込など）, reference_no, can_cancel, voucher_count（アップロードされた証憑の枚数）}, has_more（満ページが返った）} を返します。1 ページ最大 20 件（超える値は 20 扱い）で総件数はありません。全件を一覧・合計するには、has_more が true の間 page + 1 で続きを取得してください。states：カンマ区切りの状態コード（0 処理中、1 入金済み、2 失敗、3 取消、4 無効、5 却下）。currencies：カンマ区切りの通貨コード。start/end：yyyy-mm-dd（香港の日付）または RFC3339（申請日時で絞り込み）。バックオフィスの備考は含みません。時刻は香港時間（+08:00）です。status（Pending / Finished / Failed：入金完了は Finished、入金されずに終わった状態はすべて Failed）を追加。states には Pending / Finished / Failed も指定可能（Failed はコード 2–5）。",
+      "description": "口座の入金申請を新しい順に一覧表示し、状態・通貨・申請時刻で絞り込めます。出金は withdrawals、計上済みのすべての資金移動は cash_flow を使います。start_time/end_time には yyyy-mm-dd（香港の日付）または RFC3339 を指定します。{items[]{id, created_at, currency, amount, receivable_amount（未着金は 0）, state_label, status（Pending/Finished/Failed）, bank_operation_type_name, ...}, has_more} を返します。総件数はないため、has_more が true の間はページを進めてください（1ページ最大 20 件）。AP 口座のみ。時刻は香港時間です。",
       "properties": {
         "page": "ページ番号（デフォルト 1）",
-        "size": "1 ページあたりの件数（デフォルト 20、最大 20。20 を超える値は 20 として扱います）",
-        "states": "ステータスで絞り込み（カンマ区切り）：ステータスコード（0 処理中、1 入金完了、2 失敗、3 取消、4 無効、5 却下）または status 値 Pending / Finished / Failed（Failed はコード 2–5）",
+        "page_size": "1 ページあたりの件数（デフォルト 20、最大 20）",
+        "states": "状態フィルター。配列で指定可：Pending / Finished / Failed（Failed は失敗・取消・無効・却下を含む）、または個別の状態 processing、credited、cancelled、invalidated、rejected",
         "currencies": "通貨コードによるフィルター（カンマ区切り）。例：`\"USD,HKD\"`",
-        "start": "申請日時の開始（yyyy-mm-dd または RFC3339）",
-        "end": "申請日時の終了（yyyy-mm-dd または RFC3339）"
+        "start_time": "申請日時の開始（yyyy-mm-dd または RFC3339）",
+        "end_time": "申請日時の終了（yyyy-mm-dd または RFC3339）"
       }
     },
     "edda_authorizations": {
       "title": "eDDA 承認",
-      "description": "現在のアカウントの登録銀行口座ごとの eDDA（電子口座振替）承認を一覧表示します。authorizations[]{card_id, bank, bank_en, account（下 4 桁のみ）, card_binding（binding/bound/failed。ラベルのないコードは代わりに bind_state で生の数値を返す）, flow（hk_edda：銀行で承認、hk_sdda：アプリで承認）, name, currency, authorization（unauthorized/authorized/authorizing/failed。ラベルのないコードは代わりに status で生の数値を返す）, failure_reason（銀行からのメッセージ）, max_amount（入金上限）, max_amount_unlimited, daily_max_count, daily_max_count_unlimited, expiry_date, long_term_valid, is_support（1：銀行がこの方式に対応）, doc_reviewing（書類審査中）, no_prior_deposit_reviewing（入金実績がないため審査中）} を返します。空のリストは eDDA 承認済みの口座がないことを意味します。これは現在の状態で、edda_status は 1 口座で提出された申請のみを一覧表示します。時刻は香港時間（+08:00）です"
+      "description": "登録済みの全銀行カードにおける現在の eDDA（電子口座振替）承認を一覧します：銀行、カード、フロー、通貨、承認状態、失敗理由、上限、有効期限。eDDA の状態に関する質問にはこれを使ってください。edda_status は 1 枚のカードで提出された申請だけを一覧します。空のリストは eDDA 承認のあるカードがないことを意味します。{authorizations[]} を返します。時刻は香港時間（+08:00）です。AP 口座のみ。"
     },
     "edda_status": {
       "title": "eDDA 承認状況",
-      "description": "登録銀行口座 1 件について、指定通貨で提出された eDDA 承認申請を一覧表示します。多くの eDDA 承認（銀行側からの登録など）には申請がないため通常は空です。eDDA の質問にはまず edda_authorizations を使い、申請を確認する場合のみ本ツールを使用してください。card_id は bank_cards の cards[].id（または edda_authorizations の authorizations[].card_id）。{applications[]{id, flow_id, name, currency, authorization（unauthorized/authorized/authorizing/failed。ラベルのないコードは代わりに status で生の数値を返す）, failure_reason, created_at, updated_at}}（この口座で提出された eDDA 承認申請）を返します。空のリストは申請がないこと（銀行側から登録された eDDA、または未申請）を意味し、その場合の現在の eDDA 状態は edda_authorizations で確認。時刻は香港時間（+08:00）です",
+      "description": "1 枚の銀行カードについて、1 つの通貨で提出された eDDA 申請を一覧します。多くの承認（銀行から送られたものなど）には申請がないため、通常は空です。eDDA の質問にはまず edda_authorizations で答えてください。card_id は bank_cards または edda_authorizations の数値 ID です。{applications[]} を返します。空のリストは申請がないことを意味します。時刻は香港時間（+08:00）です。AP 口座のみ。",
       "properties": {
         "card_id": "銀行口座 id（bank_cards の cards[].id）",
         "currency": "承認通貨（例：\"HKD\"、\"USD\"）"
@@ -1220,47 +1222,47 @@
     },
     "stock_transfers_in": {
       "title": "株式移管（入庫）申請",
-      "description": "現在のアカウントの株式移管（他社から本アカウントへの入庫）申請を新しい順に一覧表示します。state フィルター / state_code：0 提出済み、1 取消、3 完了（入庫済み）、5 処理中、7 一部完了、8 失敗。start/end：yyyy-mm-dd（香港の日付）または RFC3339（作成日時で絞り込み）。{records[]{id, order_id, market, broker, broker_en, code（証券会社コード）, account（相手証券会社でのユーザーの口座番号。下 4 桁のみ）, state（状態テキスト）, state_code, state_label（submitted/cancelled/completed/processing/partially_completed/failed）, can_modify（1：アプリでまだ取消・変更可能）, app_state, user_notified_broker（ユーザーがアプリで「通知済み」をタップした。ユーザー自身の確認で、Longbridge の操作ではない）, stocks[]{code, name, amount, state, state_label（processing/succeeded/failed）}, created_at, updated_at, process_at, exec_at, days_in_process（作成から執行までの日数。取消・失敗は終了時まで、未完了は今日まで）, remark, reason}, total} を返します。失敗・取消の理由（あれば）は remark/reason にあります。時刻は香港時間（+08:00）です",
+      "description": "口座の株式移管（入庫）申請（他社からこの口座への株式移管）を新しい順に一覧表示し、市場・状態・作成時刻で絞り込めます。出庫は stock_transfers_out を使います。start_time/end_time には yyyy-mm-dd（香港の日付）または RFC3339 を指定します。{records[]{id, broker, market, state_label, stocks[]{code, name, amount, state_label}, created_at, exec_at, days_in_process, user_notified_broker, remark, reason, ...}, total} を返します。失敗理由は remark/reason にあります。AP 口座のみ。時刻は香港時間です。",
       "properties": {
         "market": "市場フィルター：\"HK\"、\"US\"、\"CN\"、\"SG\"（既定：すべて）",
-        "state": "状態コードフィルター（既定：すべて）。値はツール説明を参照",
-        "start": "作成日時の開始（yyyy-mm-dd または RFC3339）",
-        "end": "作成日時の終了（yyyy-mm-dd または RFC3339）",
+        "state": "状態フィルター（既定：すべて）。値は state_label",
+        "start_time": "作成日時の開始（yyyy-mm-dd または RFC3339）",
+        "end_time": "作成日時の終了（yyyy-mm-dd または RFC3339）",
         "page": "ページ番号（既定 1）",
-        "size": "1 ページあたりの件数（既定 20、最大 50）"
+        "page_size": "1 ページあたりの件数（既定 20、最大 50）"
       }
     },
     "stock_transfers_out": {
       "title": "株式移管（出庫）申請",
-      "description": "現在のアカウントの株式移管（本アカウントから他社への出庫）申請を新しい順に一覧表示します。state フィルター / state_code：0 提出済み、1 処理中、2 執行中、3 完了、4 取消、5 一部完了、6 失敗、7 却下。start/end：yyyy-mm-dd（香港の日付）または RFC3339（作成日時で絞り込み）。{records[]{id, broker, broker_en, code（証券会社コード）, account（相手証券会社でのユーザーの口座番号。下 4 桁のみ）, state（状態テキスト）, state_code（0 のみ取消可能）, state_label（submitted/processing/executing/completed/cancelled/partially_completed/failed/rejected）, app_state, user_notified_broker（入庫と同じ）, stocks[]{code, name, amount, state, state_label（processing/succeeded/failed）}, created_at, updated_at, agree_at, refuse_at, cancel_at, process_at, exec_at, days_in_process（入庫と同じ算出方法）, reason}} を返します。却下・取消の理由（あれば）は reason にあります。時刻は香港時間（+08:00）です",
+      "description": "口座の株式移管（出庫）申請（この口座から他社への株式移管）を新しい順に一覧表示し、市場・状態・作成時刻で絞り込めます。入庫は stock_transfers_in を使います。start_time/end_time には yyyy-mm-dd（香港の日付）または RFC3339 を指定します。{records[]{id, broker, state_label（取消できるのは submitted のみ）, stocks[]{code, name, amount, state_label}, created_at, exec_at, days_in_process, reason, ...}} を返します。却下・取消の理由は reason にあります。AP 口座のみ。時刻は香港時間です。",
       "properties": {
         "market": "市場フィルター：\"HK\"、\"US\"、\"CN\"、\"SG\"（既定：すべて）",
-        "state": "状態コードフィルター（既定：すべて）。値はツール説明を参照",
-        "start": "作成日時の開始（yyyy-mm-dd または RFC3339）",
-        "end": "作成日時の終了（yyyy-mm-dd または RFC3339）",
+        "state": "状態フィルター（既定：すべて）。値は state_label",
+        "start_time": "作成日時の開始（yyyy-mm-dd または RFC3339）",
+        "end_time": "作成日時の終了（yyyy-mm-dd または RFC3339）",
         "page": "ページ番号（既定 1）",
-        "size": "1 ページあたりの件数（既定 20、最大 50）"
+        "page_size": "1 ページあたりの件数（既定 20、最大 50）"
       }
     },
     "reward_records": {
       "title": "特典付与履歴",
-      "description": "現在のアカウントのキャンペーン特典の付与履歴（現金、クーポン、株式や景品など）を新しい順に一覧表示します。kind で種別を絞り込み（cash/gift/coupon/task）。start/end（yyyy-mm-dd は香港の日付、または RFC3339）で send_time を絞り込み、指定時はツールが自動でページを進め（最大 300 件）、total の代わりに searched_all を返します（false はそれより古い記録を読んでいないことを示し、見つからない特典がその中にある可能性があります）。未付与（send_time なし）の記録は常に含まれます。{rewards[]{reward_type, reward_type_label（cash/gift/coupon/task。kind フィルターと同じ値）, record_id, activity_title, title, description, card_type, card_status, prize_type, prize_type_label（physical：発送される実物。住所・発送関連の受け渡し状態はこれにのみ該当）, amount, currency, status, status_label（upcoming/cancelled/exited_activity/unclaimed/issuing/issued/failed/exchanged/expired/refunded）, deliver_status, deliver_status_label（付与後の受け渡し状態：not_activated/activated_or_shipping/consumed/address_missing/shipping/…）, send_time, start_time, end_time, effective_time, receive_deadline}, total（この種別の全件数。start/end なしの場合のみ）} を返します。特典は activity_title と send_time で特定します。特典で付与されたクーポンは coupons で確認。時刻は香港時間（+08:00）です",
+      "description": "口座のキャンペーン報酬（現金、ギフト、クーポンカード、タスク報酬）を新しい順に一覧表示します。カード自体と有効期限は coupons を使います。kind で種類を絞り込みます。start_time/end_time（香港の日付としての yyyy-mm-dd、または RFC3339）は付与時刻で絞り込み、その場合ツールが最大 300 件を自ら読み、page を無視し、total の代わりに searched_all を返します（false は古い記録を読んでいないことを示します）。{rewards[]{reward_type_label, activity_title, title, amount, currency, status_label, send_time, ...}, total} を返します。AP 口座のみ。時刻は香港時間です。",
       "properties": {
-        "page": "ページ番号（既定 1。start または end 指定時は無視）",
-        "size": "1 ページあたりの件数（既定 20、最大 50）",
+        "page": "ページ番号（既定 1。start_time または end_time 指定時は無視）",
+        "page_size": "1 ページあたりの件数（既定 20、最大 50）",
         "kind": "特典種別フィルター：\"cash\"、\"gift\"、\"coupon\"、\"task\"（既定：すべて）",
-        "start": "付与日時の開始（yyyy-mm-dd または RFC3339）。start/end 指定時はツールが自動でページを進めます",
-        "end": "付与日時の終了（yyyy-mm-dd または RFC3339）"
+        "start_time": "付与日時の開始（yyyy-mm-dd または RFC3339）。start_time/end_time 指定時はツールが自動でページを進めます",
+        "end_time": "付与日時の終了（yyyy-mm-dd または RFC3339）"
       }
     },
     "coupons": {
       "title": "クーポン",
-      "description": "現在のアカウントのクーポン（手数料無料カード、プラットフォーム手数料控除カード、株式カード、相場・ファンダメンタルズカード、現金カード、IPO カードなど）を一覧表示します。status：\"valid\"（既定、未失効：未使用・使用中・使用済み）または \"expired\"。既定では description を短縮し detail を返しません。利用規約が必要なときは with_terms を true にすると全文を返します。{cards[]{card_id, card_type, title, title_sec, description, detail, card_status, card_status_label（unused/used/expired/redeeming/in_use/processing）, start_time, end_time（有効期間。無期限のカードはこの項目がなく no_expiry: true）, activate_time, amount, currency, available_trade_session, trade_sessions（利用可能な取引時間帯）, commission{markets, targets（対象商品：stocks/options/warrants/ETF/LOF）, rebate_rate, bz_types, commission_balance, commission_expired_time}, quote{markets, quote_market, current_end_time}, stock{…}, platform_fee_deduct{…}, …}, total, expired_count} を返します。クーポンが使われた注文：coupon_orders。時刻は香港時間（+08:00）です",
+      "description": "口座のクーポンカード（手数料無料カード、プラットフォーム手数料控除カード、株式カード、相場データカード、現金カード、IPO カードなど）を一覧表示します。既定は有効なカードで、status で期限切れのカードも取得できます。カードが適用された注文は coupon_orders、カードを付与した報酬は reward_records を使います。利用規約が必要な場合のみ with_terms を指定してください。{cards[]{card_id, card_type, title, card_status_label, start_time, end_time, amount, currency, ...}, total, expired_count} を返し、無期限のカードは no_expiry: true です。AP 口座のみ。時刻は香港時間です。",
       "properties": {
         "status": "\"valid\"（未失効、既定）または \"expired\"",
         "card_type": "クーポン種別フィルター（例：\"commission\"、\"platform_fee_deduct\"、\"stock\"、\"quote\"、\"cash\"、既定：すべて）",
         "page": "ページ番号（既定 1）",
-        "size": "1 ページあたりの件数（既定 20、最大 50）",
+        "page_size": "1 ページあたりの件数（既定 20、最大 50）",
         "with_terms": "各クーポンの利用規約全文（description、detail）を含めるか。既定 false は短い説明のみ"
       }
     },
@@ -1284,7 +1286,7 @@
       "description": "香港株および米国株で直近に上場した IPO を一覧表示します。{hk, us} を返し、それぞれ {total, list[]{symbol, code, name, description, ipo_date, listed_day, issue_price, prev_close, last_done, ipo_change, amount, …}} です。いずれかの市場の一覧を取得できない場合も、もう一方の市場は通常どおり返されます。取得できなかった市場は null となり、unavailable{<市場>: 理由} に記載されます。その市場が一時的に利用できないと伝え、再認証が必要とは説明しないでください",
       "properties": {
         "page": "ページ番号（デフォルト 1）",
-        "size": "1 ページあたりの件数（デフォルト 20）"
+        "page_size": "1 ページあたりの件数（デフォルト 20）"
       }
     },
     "ipo_detail": {
@@ -1303,7 +1305,7 @@
         "market": "市場でフィルター：`HK` または `US`",
         "status": "注文ステータスでフィルター",
         "page": "ページ番号（デフォルト 1）",
-        "size": "1 ページあたりの件数（デフォルト 20）"
+        "page_size": "1 ページあたりの件数（デフォルト 20）"
       }
     },
     "ipo_order_detail": {
@@ -1319,7 +1321,7 @@
       "properties": {
         "period": "期間：`all`（全期間、デフォルト）、`ytd`（年初来）、`1y`（直近 1 年）、`3y`（直近 3 年）",
         "page": "ページ番号（デフォルト 1）",
-        "size": "1 ページあたりの件数（デフォルト 20）"
+        "page_size": "1 ページあたりの件数（デフォルト 20）"
       }
     },
     "business_segments": {
@@ -1334,7 +1336,7 @@
       "description": "事業セグメント別売上の過去推移を取得します。historical[]{date, total, currency, business[{name, percent, value}], regionals[{name, percent, value}]} を返します",
       "properties": {
         "symbol": "銘柄コード。例：`\"AAPL.US\"`",
-        "report": "決算期間：`qf`（四半期決算）、`saf`（中間決算）、`af`（通期決算）"
+        "report_period": "決算期間：`qf`（四半期決算）、`saf`（中間決算）、`af`（通期決算）"
       }
     },
     "institutional_views": {
@@ -1346,11 +1348,11 @@
     },
     "industry_rank": {
       "title": "業界ランキング",
-      "description": "市場（US/HK/CN/SG）と指標で業界をランク付けします。indicator：0=上昇率上位 1=本日の値動き 2=人気 3=時価総額 4=売上高 5=売上高成長率 6=純利益 7=純利益成長率。sort_type：0=単一階層 1=多階層。items[]{symbol（例：IN00258.US）, name, chg, lists[]} を返し、行の symbol をそのまま industry_peers に渡せます",
+      "description": "1 市場の業種を指標（上昇率上位、本日の値動き、人気、時価総額、売上高、純利益およびそれらの成長率）でランク付けします。強い・弱いセクターを探すのに使い、その後 industry_peers で 1 業種のサブセクターツリーを見ます。items[] を返します。sort_type が single_level（デフォルト）では各項目が業種 {symbol（例：IN00258.US）, name, chg, leading_ticker, leading_name, leading_chg}、multi_level では各項目がセクターで、ランク付けされた業種は lists[] にあります。value_name と value_data は時価総額などの数値型指標のときだけ現れます。limit を省略するとすべての業種を返します。",
       "properties": {
         "market": "市場コード：US、HK、CN、SG",
-        "indicator": "ランキング指標：0=上昇率上位、1=本日の値動き、2=人気、3=時価総額、4=売上高、5=売上高成長率、6=純利益、7=純利益成長率",
-        "sort_type": "並べ替えタイプ：0=単一階層、1=多階層"
+        "indicator": "ランキング指標：leading=上昇率上位、trend=本日の値動き、popularity=人気、market_cap=時価総額、revenue=売上高、revenue_growth=売上高成長率、net_income=純利益、net_income_growth=純利益成長率",
+        "sort_type": "並べ替えタイプ：single_level=単一階層、multi_level=多階層"
       }
     },
     "industry_peers": {
@@ -1362,10 +1364,10 @@
     },
     "financial_report_snapshot": {
       "title": "決算スナップショット",
-      "description": "決算スナップショットを取得します：report_desc（テキスト要約）、fo_revenue/fo_ebit/fo_eps（実績 vs 予想、yoy/cmp を含む）、fr_* 財務比率（ROE、利益率、資産、キャッシュフロー）。report：qf/saf/af。フラットなオブジェクトを返します：name、ticker、market、currency、report、fiscal_year、fiscal_period、fp_start、fp_end、opt_reports、report_desc。fo_* は {value, yoy, …}、fr_* は単純な文字列（比率）または {value, yoy}（金額）です",
+      "description": "決算スナップショットを取得します：report_desc（テキスト要約）、fo_revenue/fo_ebit/fo_eps（実績 vs 予想、yoy/cmp を含む）、fr_* 財務比率（ROE、利益率、資産、キャッシュフロー）。report_period：qf/saf/af。フラットなオブジェクトを返します：name、ticker、market、currency、report、fiscal_year、fiscal_period、fp_start、fp_end、opt_reports、report_desc。fo_* は {value, yoy, …}、fr_* は単純な文字列（比率）または {value, yoy}（金額）です。比率とすべての yoy はパーセント値です（12.5 は 12.5%）",
       "properties": {
         "symbol": "銘柄コード。例：`\"AAPL.US\"`",
-        "report": "決算期間：`qf`（四半期決算）、`saf`（半期決算）、`af`（通期決算）",
+        "report_period": "決算期間：`qf`（四半期決算）、`saf`（半期決算）、`af`（通期決算）",
         "fiscal_year": "会計年度。例：2024",
         "fiscal_period": "会計期間。例：\"1\" \"2\" \"3\" \"4\""
       }
@@ -1405,9 +1407,9 @@
     },
     "screener_search": {
       "title": "ストラテジーによる銘柄スクリーニング",
-      "description": "スクリーニングを実行します。market: US|HK|CN|SG（モード B では必須。モード A ではストラテジー内蔵の市場を使用）。モード A：strategy_id（screener_recommend_strategies から取得）を渡すとストラテジーを自動実行します。モード B：conditions=[{\"key\":\"KEY\",\"min\":\"10\",\"max\":\"50\",\"tech_values\":{}},...] をそのまま API に渡します。 extra_returns=[\"key\",...] で表示列を追加、sort_by_key で並べ替えフィールドを指定、sort_order: asc|desc（デフォルト desc）、page: 0 始まり（デフォルト 0）。{total, items[]{symbol, name, counter_id, indicators[]{key, value}}, legend{<key>: {name, unit}}} を返し、各結果にはデフォルトで prevclose、prevchg、marketcap、salesgrowthyoy、pettm、pbmrq、industry の 7 列が含まれます。ファンダメンタルズ key：pettm pbmrq roe roa netmargin salesgrowthyoy netincomegrowthyoy marketcap(億) circulating_marketcap(億) prevclose prevchg(%) divyld la epsttm netincome(億) sales(億) turnover_rate balance(万)。テクニカル key（tech_values は screener_indicators を参照）：macd_day/week rsi_day/week kdj_day/week boll_day/week。注意：key はプラットフォームが動的に管理しているため、不明な場合はまず screener_indicators を呼び出して確認してください。",
+      "description": "1 市場の銘柄をファンダメンタルズまたはテクニカルの条件でスクリーニングします。モード A：strategy_id（screener_recommend_strategies または screener_user_strategies の数値 id）を渡すと、そのストラテジーを自身の市場で実行し、conditions は無視されます。モード B：market（デフォルト US）と conditions を渡します。key、単位、tech_values の category は先に screener_indicators で確認してください。未知の key は screener_rejected で失敗します。{total, items[]{symbol, name, indicators[]{key, value}}, legend{key: {name, unit}}} を返し、各行には常に prevclose、prevchg、marketcap、salesgrowthyoy、pettm、pbmrq、industry が含まれます。page は 0 始まりです。",
       "properties": {
-        "market": "市場：US/HK/CN/SG。モード B では必須、モード A では省略可（ストラテジーに市場が内蔵されています）"
+        "market": "市場：US/HK/CN/SG。モード B では対象市場（既定 US）、モード A では省略可（ストラテジーに市場が内蔵されています）"
       }
     },
     "screener_indicators": {
@@ -1430,10 +1432,10 @@
     },
     "top_movers": {
       "title": "注目銘柄の急変動",
-      "description": "価格変動が直近 20 日の標準偏差を超えた急変動銘柄と、関連ニュースによる要因を取得します。markets: カンマ区切りの HK/US/CN/SG（省略 = 全市場）。sort: 0=時間 1=騰落率 2=注目度（デフォルト）。limit: 1 ページあたりの件数（デフォルト 20）。next_params: ページングカーソル。前回返された next_params オブジェクトを渡します。events[]{timestamp(RFC3339), alert_reason, alert_type, stock{symbol, name, change(小数。例：0.0445=+4.45%), last_done, labels[], intro}}, updated_at, next_params を返します。",
+      "description": "価格変動が直近 20 日の標準偏差を超えた急変動銘柄と、関連ニュースによる要因を取得します。markets：省略すると全市場。sort：popularity=注目度（デフォルト）、change=騰落率、time=時間。limit: 1 ページあたりの件数（デフォルト 10）。next_params: ページングカーソル。前回返された next_params オブジェクトを渡します。events[]{timestamp(RFC3339), alert_reason, alert_type, stock{symbol, name, change(小数。例：0.0445=+4.45%), last_done, labels[], intro}}, updated_at, next_params を返します。",
       "properties": {
-        "markets": "市場フィルター。カンマ区切りで HK/US/CN/SG に対応。省略すると全市場を返します",
-        "sort": "並べ替え方法：0=時間順（新しい順）1=騰落率順（変動幅の大きい順）2=注目度順（デフォルト）",
+        "markets": "市場フィルター。US/HK/CN/SG から選択。省略すると全市場を返します",
+        "sort": "並べ替え方法：popularity=注目度順（デフォルト）、change=騰落率順（変動幅の大きい順）、time=時間順（新しい順）",
         "date": "照会日。形式 YYYY-MM-DD、省略時は本日",
         "limit": "1 ページあたりの返却件数。デフォルト 10、最大 100",
         "next_params": "ページングカーソル。前回レスポンスの next_params をそのまま渡すと次のページを取得できます。最初のページでは省略"
@@ -1445,11 +1447,11 @@
     },
     "rank_list": {
       "title": "注目度ランキング銘柄一覧",
-      "description": "注目度ランキングの key を指定して銘柄ランキング一覧を取得します。key は rank_categories の second_tags[].key から取得します（例：hot_all-us、hot_up-hk、trade_heat-us）。market: key の接尾辞から推定、または明示的に指定。size: 返却件数（デフォルト 20）。lists[]{symbol, name, last_done, chg(小数), inflow, market_cap, pre_post_price, pre_post_chg, amplitude, turnover_rate, volume_rate, five_day_chg, ten_day_chg, twenty_day_chg, this_year_chg, industry}, updated_at を返します。",
+      "description": "注目度ランキングの key を指定して銘柄ランキング一覧を取得します。key は rank_categories の second_tags[].key から取得します（例：hot_all-us、hot_up-hk、trade_heat-us）。market: key の接尾辞から推定、または明示的に指定。limit: 返却件数（デフォルト 20）。lists[]{symbol, name, last_done, chg, inflow, market_cap, pre_post_price, pre_post_chg, amplitude, turnover_rate, volume_rate, five_day_chg, ten_day_chg, twenty_day_chg, this_year_chg, industry}, updated_at を返します。*_chg はすべて小数の比率です（0.0523 は +5.23%）。",
       "properties": {
         "key": "ランキング key。rank_categories の second_tags[].key から取得。例：hot_all-us、hot_up-hk。市場接尾辞のない key（例：hot_all）は market に基づいて補完されます",
         "market": "市場の指定：US/HK/CN/SG。key に市場接尾辞がある場合は接尾辞が優先され、それ以外はデフォルト US",
-        "size": "返却件数。デフォルト 20、ランキング自体の長さ（通常 50）を超えません",
+        "limit": "返却件数。デフォルト 20、ランキング自体の長さ（通常 50）を超えません",
         "need_article": "関連ニュースを返すかどうか。デフォルト false"
       }
     },
@@ -1474,8 +1476,7 @@
       "description": "戦略シグナルを照会します —— 戦略がカタリストに基づいて特定の銘柄について示した判断です。銘柄コード、戦略、カタリスト、期間で絞り込みでき、limit/offset でページングします。タイトル、要約、見通し、弱気/基準/強気の目標株価、およびページ送り用の total を返します。戦略分析の全文は signal_detail で取得してください",
       "properties": {
         "symbol": "銘柄コードで絞り込み（例：`AAPL.US`、`700.HK`）。省略するとすべての銘柄を返します",
-        "strategy_id": "戦略 id で絞り込み（例：buffett-value）。非推奨の strategy_name より優先され、両方指定した場合はこちらが適用されます",
-        "strategy_name": "戦略名で絞り込み。省略するとすべての戦略のヒット結果を返します",
+        "strategy_id": "戦略 id で絞り込み（例：buffett-value）。省略するとすべての戦略のヒット結果を返します",
         "catalyst_name": "シグナルをトリガーしたファクター名で絞り込み（例：`EARNINGS_RELEASED`、`macd_12_26_9`）——返却結果の `key_catalyst` の表示文言ではありません。省略すると制限なし",
         "catalyst_type": "シグナルをトリガーしたカタリストの種類で絞り込み（例：News、Fundamental、Technical）。省略するとカタリストの種類を制限しません",
         "start_time": "この時刻以降に作成されたヒット記録に絞り込み。タイムゾーン付き ISO 8601 形式（例：2024-01-15T10:30:00Z）。省略すると下限なし",
@@ -1486,7 +1487,7 @@
     },
     "signal_detail": {
       "title": "シグナル詳細",
-      "description": "ID を指定して単一のシグナルを取得します（ID は `signals` から取得）。フィールドは一覧と同じで、加えて `analysis` —— 戦略分析の全文（適合度スコア、バリュエーションシナリオ、エビデンスの出所、関連ファクト ID）を含みます。{id, symbol, company_name, market, title, summary, strategy_id, strategy_name, key_fact_id, key_catalyst, outlook, outlook_desc, analysis_price, conservative_price, benchmark_price, optimistic_price, status, created_at, updated_at, analysis: {confidence, signal: {core_conclusion, evidence_sources, quick_takeaways, releated_facts_ids, …}, strategy_fit_score: {total_score, key_takeaways, …}, strategy_notes, …}} を返します",
+      "description": "signals が返す signal_id で戦略シグナル 1 件の全内容を取得します。signals には分析が含まれないため、その後に使います。シグナルの元になったカタリストイベントは security_facts。シグナルの項目（銘柄、タイトル、要約、戦略、主要カタリスト、見通し、保守的/基準/楽観的な目標株価、状態、日時）と analysis（確信度、中心的結論、根拠ソース、要点、関連ファクト id、戦略適合スコア、メモ）を返します。1 件あたり数 KB です。",
       "properties": {
         "signal_id": "シグナル ID（例：sign_992_1a00c9425c3_48ab）。signals から取得できます"
       }
@@ -1496,7 +1497,7 @@
       "description": "指定銘柄のファクト（カタリスト）イベントを照会します —— 異常検知、ファクター値、データソース、自然言語による要約を含み、期間と件数で絞り込めます。ファクトは戦略が反応する対象です。{facts: [{fact_id, fact_type, direction, occur_time, symbols_info: [{symbol, security_name}], factors: [{name, factor_groups, long_short_direction, trigger_condition, anomaly_detection}], data_source: [{source_name, type, url, icon}], nl_info: {title, sub_title, summary, invest_anal, eli_explain}}]} を返します",
       "properties": {
         "symbol": "照会する銘柄コード（例：`AAPL.US`、`700.HK`）",
-        "begin_time": "照会開始時刻。UTC タイムゾーン、形式は 2006-01-02T15:04:05Z。空欄の場合は利用可能な最も古いデータから開始します",
+        "start_time": "照会開始時刻。UTC タイムゾーン、形式は 2006-01-02T15:04:05Z。空欄の場合は利用可能な最も古いデータから開始します",
         "end_time": "照会終了時刻。UTC タイムゾーン、形式は 2006-01-02T15:04:05Z。空欄の場合は最新データを返します",
         "limit": "返却するファクト件数の上限。期間内のファクトがこの上限を超える場合、最新の limit 件のみを返します。デフォルト 3（1 件あたり数 KB）。それ以前のものは end_time でさかのぼってください"
       }
@@ -1507,16 +1508,18 @@
     },
     "fund_list": {
       "title": "ファンド一覧",
-      "description": "ファンドを閲覧・絞り込みます。filter（fund_filters から取得したオブジェクト）、quick_ids、time_interval は任意です。各行には他の fund_* ツールで使用する counter_id が含まれます。トップレベル配列 {counter_id, name, code, isin, currency, asset_class_name, risk_level_name, earning_rate, time_interval, unit_value, holding, purchase_amount, …} を返します",
+      "description": "ファンドを閲覧・絞り込みます。asset_class、currency、risk_level で絞り込みます（値は fund_filters の key または value。例：asset_class [\"Equity\"]）。time_interval は埋める騰落率の期間を指定します。各行には他の fund_* ツールで使用する counter_id が含まれます。トップレベル配列 {counter_id, name, code, isin, currency, asset_class_name, risk_level_name, earning_rate, time_interval, unit_value, holding, purchase_amount, …} を返します",
       "properties": {
-        "filter": "サーバー側で定義された絞り込みオブジェクト（fund_filters を参照）。省略すると絞り込みなし",
-        "quick_ids": "クイック絞り込み id（fund_filters から取得）",
+        "asset_class": "これらの資産クラスのファンドのみ残します：fund_filters の asset_class の key または value（例：4 または Equity）",
+        "currency": "これらの通貨のファンドのみ残します。例：[\"USD\"]",
+        "risk_level": "これらのリスクレベルのファンドのみ残します：fund_filters の risk_level の key または value（例：1 または Low Risk）",
+        "quick_ids": "プリセットのファンド一覧 id。数値または数値文字列",
         "time_interval": "各行に含める騰落率の期間（例：[\"1m\",\"1y\"]）"
       }
     },
     "fund_filters": {
       "title": "ファンド絞り込み条件",
-      "description": "fund_list がサポートする絞り込み条件（filter オブジェクトの構造とクイック絞り込み id）を取得します。パラメータなし。{asset_class, company, currency, industry_category_name, risk_level} を返し、各項目は {key, value} のような選択肢のリストです"
+      "description": "ファンドの絞り込み条件を取得します。パラメータなし。{asset_class, company, currency, industry_category_name, risk_level} を返し、各項目は選択肢 {key, value} のリストです。asset_class、currency、risk_level の key または value を fund_list に渡します。company と industry_category_name は表示用で、fund_list ではこれらで絞り込めません"
     },
     "fund_detail": {
       "title": "ファンド詳細",
@@ -1551,20 +1554,20 @@
     },
     "fund_annual_returns": {
       "title": "ファンド年間リターン",
-      "description": "ファンドの年ごとのリターンを取得します（ページング）。counter_id は fund_hot / fund_list から取得、page / size は任意です。",
+      "description": "ファンドの暦年ごとのリターンを取得します。四半期ごとのリターンは fund_quarterly_returns、直近1か月・1年・年初来などの期間リターンと同類順位は fund_performance、日次の基準価額は fund_nav_history を使います。counter_id は fund_hot または fund_list から取得します。トップレベル配列 {year, change_percent} を返し、change_percent は小数の文字列です。page と page_size で年をページ送りします。",
       "properties": {
         "counter_id": "ファンドの counter_id（例：UT/FD/HK0000384492）。fund_hot / fund_list から取得",
         "page": "ページ番号（1 から開始）。省略すると最初のページを取得します",
-        "size": "1 ページあたりの件数。省略するとサーバー側のデフォルトを使用します"
+        "page_size": "1 ページあたりの件数。省略するとサーバー側のデフォルトを使用します"
       }
     },
     "fund_quarterly_returns": {
       "title": "ファンド四半期リターン",
-      "description": "ファンドの四半期ごとのリターンを取得します（ページング）。counter_id は fund_hot / fund_list から取得、page / size は任意です。",
+      "description": "ファンドの暦四半期ごとのリターンを取得します。年ごとのリターンは fund_annual_returns、直近1か月・1年・年初来などの期間リターンと同類順位は fund_performance、日次の基準価額は fund_nav_history を使います。counter_id は fund_hot または fund_list から取得します。トップレベル配列 {year, quarter（1〜4）, change_percent} を返し、change_percent は小数の文字列です。page と page_size で四半期をページ送りします。",
       "properties": {
         "counter_id": "ファンドの counter_id（例：UT/FD/HK0000384492）。fund_hot / fund_list から取得",
         "page": "ページ番号（1 から開始）。省略すると最初のページを取得します",
-        "size": "1 ページあたりの件数。省略するとサーバー側のデフォルトを使用します"
+        "page_size": "1 ページあたりの件数。省略するとサーバー側のデフォルトを使用します"
       }
     },
     "fund_performance": {
@@ -1591,11 +1594,11 @@
     },
     "fund_nav_history": {
       "title": "ファンド基準価額履歴",
-      "description": "ファンドの基準価額の履歴系列を取得します（ページング）。counter_id は fund_hot / fund_list から取得、page / size は任意です。トップレベル配列 {value, change, change_percent, date_format, last_update_time, …}（行の構造は fund_nav と同じ）を返します",
+      "description": "ファンドの基準価額の履歴系列を取得します（ページング）。counter_id は fund_hot / fund_list から取得、page / page_size は任意です。トップレベル配列 {value, change, change_percent, date_format, last_update_time, …}（行の構造は fund_nav と同じ）を返します",
       "properties": {
         "counter_id": "ファンドの counter_id（例：UT/FD/HK0000384492）。fund_hot / fund_list から取得",
         "page": "ページ番号（1 から開始）。省略すると最初のページを取得します",
-        "size": "1 ページあたりの件数。省略するとサーバー側のデフォルトを使用します"
+        "page_size": "1 ページあたりの件数。省略するとサーバー側のデフォルトを使用します"
       }
     },
     "fund_nav_range": {
@@ -1629,11 +1632,11 @@
     },
     "fund_position": {
       "title": "保有ファンド詳細",
-      "description": "保有中の単一ファンドの保有詳細を取得します。認証が必要です。counter_id は fund_position_overview / fund_hot / fund_list から取得、start / end（YYYY-MM-DD）は任意です。{detail_values: {currency, holding_units, holding_value, holding_cost, holding_profit, holding_profit_rate, recent_profit, recent_unit_value, pending_buy_value, pending_sell_value, …}, sum_profit: [{date, value}], ut_value: [{date, unit_value, total_value, day_increase_rate}]} を返します",
+      "description": "保有中の単一ファンドの保有詳細を取得します。認証が必要です。counter_id は fund_position_overview / fund_hot / fund_list から取得、start_date / end_date（YYYY-MM-DD）は任意です。{detail_values: {currency, holding_units, holding_value, holding_cost, holding_profit, holding_profit_rate, recent_profit, recent_unit_value, pending_buy_value, pending_sell_value, …}, sum_profit: [{date, value}], ut_value: [{date, unit_value, total_value, day_increase_rate}]} を返します",
       "properties": {
         "counter_id": "ファンドの counter_id（例：UT/FD/HK0000384492）。fund_hot / fund_list から取得",
-        "start": "開始日（yyyy-mm-dd）。省略するとデフォルトの期間を使用します",
-        "end": "終了日（yyyy-mm-dd）"
+        "start_date": "開始日（yyyy-mm-dd）。省略するとデフォルトの期間を使用します",
+        "end_date": "終了日（yyyy-mm-dd）"
       }
     },
     "fund_position_performance": {
@@ -1645,13 +1648,13 @@
     },
     "fund_position_profits": {
       "title": "保有ファンド損益明細",
-      "description": "保有ファンドの累計損益明細を取得します（ページング）。認証が必要です。counter_id は fund_position_overview から取得、start / end（YYYY-MM-DD）、page / size は任意です。{currency, sum_profit, last_update_time, history_value: [{date, value}]} を返します",
+      "description": "保有ファンドの累計損益明細を取得します（ページング）。認証が必要です。counter_id は fund_position_overview から取得、start_date / end_date（YYYY-MM-DD）、page / page_size は任意です。{currency, sum_profit, last_update_time, history_value: [{date, value}]} を返します",
       "properties": {
         "counter_id": "ファンドの counter_id（例：UT/FD/HK0000384492）。fund_hot / fund_list から取得",
-        "start": "開始日（yyyy-mm-dd）。省略するとデフォルトの期間を使用します",
-        "end": "終了日（yyyy-mm-dd）",
+        "start_date": "開始日（yyyy-mm-dd）。省略するとデフォルトの期間を使用します",
+        "end_date": "終了日（yyyy-mm-dd）",
         "page": "ページ番号（1 から開始）。省略すると最初のページを取得します",
-        "size": "1 ページあたりの件数。省略するとサーバー側のデフォルトを使用します"
+        "page_size": "1 ページあたりの件数。省略するとサーバー側のデフォルトを使用します"
       }
     },
     "fund_position_nav": {
@@ -1665,28 +1668,28 @@
     },
     "fund_position_dividends": {
       "title": "保有ファンド分配金",
-      "description": "保有ファンドの分配金記録を取得します（ページング）。認証が必要です。counter_id は fund_position_overview から取得、currency、start / end（Unix 秒）、page / size は任意です。{currency, total_div_cash, lastest_date, div_cash_infos: [{counter_id, name, amount, currency, date, div_method}]} を返します",
+      "description": "保有ファンドの分配金記録を取得します（ページング）。認証が必要です。counter_id は fund_position_overview から取得、currency、start_time / end_time（Unix 秒）、page / page_size は任意です。{currency, total_div_cash, lastest_date, div_cash_infos: [{counter_id, name, amount, currency, date, div_method}]} を返します",
       "properties": {
         "counter_id": "ファンドの counter_id（例：UT/FD/HK0000384492）。fund_hot / fund_list から取得",
         "currency": "通貨で絞り込み（例：HKD、USD）。省略するとすべて",
-        "start": "開始時刻（Unix 秒）。省略するとデフォルトの期間を使用します",
-        "end": "終了時刻（Unix 秒）",
+        "start_time": "開始時刻（Unix 秒）。省略するとデフォルトの期間を使用します",
+        "end_time": "終了時刻（Unix 秒）",
         "page": "ページ番号（1 から開始）。省略すると最初のページを取得します",
-        "size": "1 ページあたりの件数。省略するとサーバー側のデフォルトを使用します"
+        "page_size": "1 ページあたりの件数。省略するとサーバー側のデフォルトを使用します"
       }
     },
     "fund_orders": {
       "title": "ファンド注文",
-      "description": "ユーザーのファンド注文／約定記録を取得します。認証が必要です。counter_ids、actions、states、currency、start / end（Unix 秒）、page / size は任意です。トップレベル配列 {id, counter_id, fund_name, action, state, state_desc, amount, units, net_worth, currency, created_at, is_auto, product_type} を返します",
+      "description": "ユーザーのファンド注文／約定記録を取得します。認証が必要です。counter_ids、actions、states、currency、start_time / end_time（Unix 秒）、page / page_size は任意です。トップレベル配列 {id, counter_id, fund_name, action, state, state_desc, amount, units, net_worth, currency, created_at, is_auto, product_type} を返します",
       "properties": {
         "counter_ids": "ファンドの counter_id で絞り込み。省略するとすべて",
         "actions": "操作で絞り込み、カンマ区切り（例：buy,sell）。省略するとすべて",
         "states": "注文ステータスで絞り込み、カンマ区切り。省略するとすべて",
         "currency": "通貨で絞り込み（例：HKD、USD）。省略するとすべて",
-        "start": "開始時刻（Unix 秒）。省略するとデフォルトの期間を使用します",
-        "end": "終了時刻（Unix 秒）",
+        "start_time": "開始時刻（Unix 秒）。省略するとデフォルトの期間を使用します",
+        "end_time": "終了時刻（Unix 秒）",
         "page": "ページ番号（1 から開始）。省略すると最初のページを取得します",
-        "size": "1 ページあたりの件数。省略するとサーバー側のデフォルトを使用します"
+        "page_size": "1 ページあたりの件数。省略するとサーバー側のデフォルトを使用します"
       }
     },
     "fund_order": {
@@ -1698,15 +1701,15 @@
     },
     "fund_transactions": {
       "title": "ファンド資金移動",
-      "description": "ユーザーのファンド資金移動記録を取得します。認証が必要です。business_type、category、currencies、start / end（Unix 秒）、page / size は任意です。トップレベル配列 {type_name, tx_type, category, description, amount, currency, stock_quantity, quantity_description, ref_no, created_at, done_at, …} を返します",
+      "description": "ユーザーのファンド資金移動記録を取得します。認証が必要です。business_type、category、currencies、start_time / end_time（Unix 秒）、page / page_size は任意です。トップレベル配列 {type_name, tx_type, category, description, amount, currency, stock_quantity, quantity_description, ref_no, created_at, done_at, …} を返します",
       "properties": {
         "business_type": "業務種別で絞り込み（サーバー側で定義）。省略するとすべて",
         "category": "カテゴリで絞り込み（サーバー側で定義）。省略するとすべて",
         "currencies": "通貨で絞り込み、カンマ区切り（例：HKD,USD）。省略するとすべて",
-        "start": "開始時刻（Unix 秒）。省略するとデフォルトの期間を使用します",
-        "end": "終了時刻（Unix 秒）",
+        "start_time": "開始時刻（Unix 秒）。省略するとデフォルトの期間を使用します",
+        "end_time": "終了時刻（Unix 秒）",
         "page": "ページ番号（1 から開始）。省略すると最初のページを取得します",
-        "size": "1 ページあたりの件数。デフォルト 20"
+        "page_size": "1 ページあたりの件数。デフォルト 20"
       }
     },
     "fund_validate_order": {
