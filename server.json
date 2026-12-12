@@ -80,10 +80,10 @@
         }
       },
       "localizedDescriptions": {
-        "en": "Longbridge — official MCP server for the Longbridge brokerage. 204 tools across real-time quotes, options, order routing, fundamentals, mutual funds, stock screener, shareholders, short selling, IPO, calendars, alerts, DCA, grid trading and portfolio analytics for US / HK markets.",
-        "zh-CN": "长桥证券官方 MCP 服务：204 个工具覆盖美股 / 港股的实时行情、期权、下单路由、基本面、基金、选股器、股东持仓、卖空数据、IPO 打新、财报日历、价格预警、定投计划、网格交易与组合分析。",
-        "zh-HK": "長橋證券官方 MCP 伺服器：204 個工具覆蓋美股 / 港股的即時行情、期權、下單路由、基本面、基金、選股器、股東持倉、賣空數據、IPO 打新、財報日曆、價格警示、定投計劃、網格交易與組合分析。",
-        "ja": "Longbridge 証券の公式 MCP サーバー：204 個のツールで、米国株・香港株のリアルタイム株価、オプション、注文ルーティング、ファンダメンタルズ、ファンド、スクリーナー、株主情報、空売りデータ、IPO、決算カレンダー、価格アラート、積立投資、グリッド取引、ポートフォリオ分析をカバーします。"
+        "en": "Longbridge — official MCP server for the Longbridge brokerage. 205 tools across real-time quotes, options, order routing, fundamentals, mutual funds, stock screener, shareholders, short selling, IPO, calendars, alerts, DCA, grid trading and portfolio analytics for US / HK markets.",
+        "zh-CN": "长桥证券官方 MCP 服务：205 个工具覆盖美股 / 港股的实时行情、期权、下单路由、基本面、基金、选股器、股东持仓、卖空数据、IPO 打新、财报日历、价格预警、定投计划、网格交易与组合分析。",
+        "zh-HK": "長橋證券官方 MCP 伺服器：205 個工具覆蓋美股 / 港股的即時行情、期權、下單路由、基本面、基金、選股器、股東持倉、賣空數據、IPO 打新、財報日曆、價格警示、定投計劃、網格交易與組合分析。",
+        "ja": "Longbridge 証券の公式 MCP サーバー：205 個のツールで、米国株・香港株のリアルタイム株価、オプション、注文ルーティング、ファンダメンタルズ、ファンド、スクリーナー、株主情報、空売りデータ、IPO、決算カレンダー、価格アラート、積立投資、グリッド取引、ポートフォリオ分析をカバーします。"
       },
       "icons": [
         {
@@ -127,12 +127,12 @@
           "name": "Hong Kong"
         }
       ],
-      "toolCount": 203,
+      "toolCount": 204,
       "toolCategories": {
         "quote": 32,
         "fundamental": 32,
         "fund": 28,
-        "trade": 16,
+        "trade": 17,
         "market": 15,
         "grid": 10,
         "screener": 5,
