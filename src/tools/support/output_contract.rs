@@ -35,6 +35,11 @@
 //! (see `support::response_limit`) next to its data or `jq_result`, declared
 //! once per tool under `$defs` and referenced from both branches.
 //!
+//! No branch closes itself with `additionalProperties: false`: `_outcome`
+//! already keeps them apart, and a client validating against a cached schema
+//! (Claude Code does, until it lists the tools again) would otherwise reject
+//! every result once a release adds a field such as `_notes`.
+//!
 //! The parts every tool repeats carry no prose: the same schema is published
 //! 200 times, and the tool's own field descriptions are what a client needs.
 //!
@@ -156,8 +161,7 @@ pub fn advertised(data: &Map<String, Value>, writes: bool) -> Map<String, Value>
     let mut jq_branch = json!({
         "type": "object",
         "properties": { JQ_RESULT: {}, TRUNCATED: marker, NOTES: notes.clone() },
-        "required": [JQ_RESULT],
-        "additionalProperties": false
+        "required": [JQ_RESULT]
     });
     discriminate(&mut jq_branch, "jq");
     let mut error_branch = json!({
@@ -179,8 +183,7 @@ pub fn advertised(data: &Map<String, Value>, writes: bool) -> Map<String, Value>
             "schema_violation": { "type": "string" },
             NOTES: notes
         },
-        "required": [UNVALIDATED, "schema_violation"],
-        "additionalProperties": false
+        "required": [UNVALIDATED, "schema_violation"]
     });
     discriminate(&mut unvalidated_branch, "unvalidated");
     let mut branches = vec![data_branch, jq_branch, error_branch, unvalidated_branch];
@@ -623,6 +626,24 @@ mod tests {
                 .filter(|branch| validate(&structured, branch, &published, "").is_ok())
                 .count();
             assert_eq!(matching, 1, "exactly one branch matches {structured}");
+        }
+    }
+
+    /// A client keeps validating against the schema it listed until it lists
+    /// again; a field a later release adds must not fail every call.
+    #[test]
+    fn a_field_added_later_still_matches_an_older_schema() {
+        let published = Value::Object(advertised(&array_schema(), false));
+        for value in [
+            json!({ "_outcome": "jq", "jq_result": 1, "_added_later": true }),
+            json!({ "_outcome": "array", "items": [], "_added_later": true }),
+            json!({ "_outcome": "unvalidated", "unvalidated": 1, "schema_violation": "x", "_added_later": true }),
+        ] {
+            assert_eq!(
+                validate(&value, &published, &published, ""),
+                Ok(()),
+                "{value}"
+            );
         }
     }
 
