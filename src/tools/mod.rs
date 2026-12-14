@@ -2222,12 +2222,13 @@ fn report_clamps(
     result
 }
 
-/// Repeats what a successful result's `_meta` says about rows left out —
-/// size arguments clamped (`_meta.clamped`), an order list cut to a page
-/// (`_meta.page`) — where the model reads: in `structuredContent._notes` and
-/// in a text note. Clients show the model one of the two (Claude Code shows
-/// `structuredContent`), never `_meta`, so without them a model reads a
-/// partial list as the whole answer.
+/// Repeats in a text note what a successful result's `_meta` says about rows
+/// left out: size arguments clamped (`_meta.clamped`) and an order list cut
+/// to a page (`_meta.page`), for clients that show the model the text;
+/// clients never show it `_meta`. Clients that show `structuredContent`
+/// instead (Claude Code) do not see the note: the order tools' descriptions
+/// say how to tell a page is full, and a clamp only happens past a maximum the
+/// input schema publishes.
 ///
 /// The first block stays what it was, since some clients show only that one
 /// and scripts parse it: on a trimmed result the note joins the truncation
@@ -2276,12 +2277,6 @@ fn note_meta(mut result: CallToolResult) -> CallToolResult {
     }
     if notes.is_empty() {
         return result;
-    }
-    if let Some(serde_json::Value::Object(structured)) = result.structured_content.as_mut() {
-        structured.insert(
-            support::output_contract::NOTES.to_string(),
-            serde_json::Value::from(notes.clone()),
-        );
     }
     let note = format!("Note: {}", notes.join(" "));
     if support::response_limit::is_trimmed(&result)
@@ -3869,7 +3864,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::account::OrderRow>>(),
-        description = "List orders placed today with status, fills and take-profit/stop-loss legs. Use it for open orders and before resending an unconfirmed write; earlier days are in history_orders, fills in today_executions. Filter by symbol, side or order_id (with is_attached=true, an attached leg). Returns a top-level array of every order (US: up to 500) unless page/page_size pick one page; _meta.page says when more remain. US accounts get a US-specific variant: today starts 20:00 New York time yesterday, so overnight orders also appear in yesterday's history_orders (dedupe by order_id); is_attached is ignored."
+        description = "List orders placed today with status, fills and take-profit/stop-loss legs. Use it for open orders and before resending an unconfirmed write; earlier days are in history_orders, fills in today_executions. Filter by symbol, side or order_id (with is_attached=true, an attached leg). Returns a top-level array of every order (US: up to 500) unless page/page_size pick one page (a full page may have more). US accounts get a US-specific variant: today starts 20:00 New York time yesterday, so overnight orders also appear in yesterday's history_orders (dedupe by order_id); is_attached is ignored."
     )]
     async fn today_orders(
         &self,
@@ -3964,7 +3959,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::account::OrderRow>>(),
-        description = "List the account's orders submitted between start_time and end_time, excluding today. Use today_orders for today, order_detail for one order's fills and charges, history_executions for fills. A bare yyyy-mm-dd is a UTC day. Returns a top-level array of {order_id, symbol, side, status, quantity, price, submitted_at}: every order (US: up to 500), or one page with page/page_size (_meta.page has the total). US accounts get a US-specific variant: a bare date is a New York day, a range covering today includes it, and orders from 20:00 ET yesterday also appear in today_orders (dedupe by order_id)."
+        description = "List the account's orders submitted between start_time and end_time, excluding today. Use today_orders for today, order_detail for one order's fills and charges, history_executions for fills. A bare yyyy-mm-dd is a UTC day. Returns a top-level array of {order_id, symbol, side, status, quantity, price, submitted_at}: every order (US: up to 500), or one page with page/page_size (a full page may have more). US accounts get a US-specific variant: a bare date is a New York day, a range covering today includes it, and orders from 20:00 ET yesterday also appear in today_orders (dedupe by order_id)."
     )]
     async fn history_orders(
         &self,
@@ -12389,54 +12384,6 @@ mod write_result_contract_tests {
             .filter_map(|content| content.as_text())
             .map(|text| text.text.clone())
             .collect()
-    }
-
-    /// Clients that hand the model `structuredContent` (Claude Code) never
-    /// show it the text note, so the clamp is in `_notes` too, and the result
-    /// still matches the published schema.
-    #[test]
-    fn a_clamp_is_noted_in_structured_content_too() {
-        let clamp = support::arg_bounds::Clamp {
-            param: "count".into(),
-            requested: json!(5000),
-            used: json!(1000),
-            passed_as: None,
-        };
-        let bars = json!([{"timestamp": "2026-12-14T00:00:00+08:00", "open": "1", "high": "1",
-            "low": "1", "close": "1", "volume": "1", "turnover": "1", "adjust": "none"}]);
-        let result = note_meta(report_clamps(
-            attach_structured(
-                "candlesticks",
-                false,
-                CallToolResult::success(vec![ContentBlock::text(bars.to_string())]),
-            ),
-            &[clamp],
-        ));
-        let structured = result
-            .structured_content
-            .clone()
-            .expect("a structured result");
-        assert_eq!(structured["_outcome"], "array", "{structured}");
-        let notes = structured["_notes"]
-            .as_array()
-            .expect("the clamp is noted in structuredContent");
-        assert!(
-            notes[0]
-                .as_str()
-                .is_some_and(|n| n.contains("count was 5000 and ran as 1000")),
-            "{structured}"
-        );
-        let published = list_tools()
-            .into_iter()
-            .find(|tool| tool.name == "candlesticks")
-            .and_then(|tool| tool.output_schema)
-            .map(|schema| serde_json::Value::Object((*schema).clone()))
-            .expect("candlesticks publishes an output schema");
-        assert_eq!(
-            support::output_contract::validate(&structured, &published, &published, ""),
-            Ok(()),
-            "_notes is declared in the published schema"
-        );
     }
 
     #[test]

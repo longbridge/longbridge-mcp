@@ -171,7 +171,7 @@
     },
     "history_orders": {
       "title": "历史委托",
-      "description": "列出账户在 start_time 至 end_time 之间提交的订单，不含今日。今日订单用 today_orders，单笔订单的成交与费用用 order_detail，成交明细用 history_executions。只写 yyyy-mm-dd 时按 UTC 自然日。返回顶层数组 {order_id, symbol, side, status, quantity, price, submitted_at}：默认返回全部订单（美股账户最多 500 条），或用 page/page_size 取其中一页（_meta.page 给出总数）。美股账户返回美股专用格式：日期按纽约自然日，区间覆盖今日时包含今日，且昨日 20:00 ET 起的订单也会出现在 today_orders 中（按 order_id 去重）。",
+      "description": "列出账户在 start_time 至 end_time 之间提交的订单，不含今日。今日订单用 today_orders，单笔订单的成交与费用用 order_detail，成交明细用 history_executions。只写 yyyy-mm-dd 时按 UTC 自然日。返回顶层数组 {order_id, symbol, side, status, quantity, price, submitted_at}：默认返回全部订单（美股账户最多 500 条），或用 page/page_size 取其中一页（返回满一页时可能还有下一页）。美股账户返回美股专用格式：日期按纽约自然日，区间覆盖今日时包含今日，且昨日 20:00 ET 起的订单也会出现在 today_orders 中（按 order_id 去重）。",
       "properties": {
         "symbol": "按证券筛选（可选）",
         "start_time": "起始时间：RFC3339（如 2026-09-01T00:00:00Z），或日期（yyyy-mm-dd，表示当天 UTC 0 点；美股账户按纽约时间）",
@@ -199,7 +199,7 @@
     },
     "today_orders": {
       "title": "当日委托",
-      "description": "列出今日委托及其状态、成交情况和止盈/止损附加单。用于查询未完成委托，以及在重发一笔结果未确认的写操作前核对状态；更早的委托见 history_orders，成交明细见 today_executions。可按 symbol、side 或 order_id 筛选（配合 is_attached=true 时 order_id 指附加单）。返回顶层数组，包含全部委托（美国账户最多 500 笔），除非用 page/page_size 只取一页，未取完时 _meta.page 会注明。美国账户返回美国专用格式，其“今日”从纽约时间昨天 20:00 开始，因此夜盘委托也会出现在昨天的 history_orders 中（按 order_id 去重）；is_attached 无效。",
+      "description": "列出今日委托及其状态、成交情况和止盈/止损附加单。用于查询未完成委托，以及在重发一笔结果未确认的写操作前核对状态；更早的委托见 history_orders，成交明细见 today_executions。可按 symbol、side 或 order_id 筛选（配合 is_attached=true 时 order_id 指附加单）。返回顶层数组，包含全部委托（美国账户最多 500 笔），除非用 page/page_size 只取一页（返回满一页时可能还有下一页）。美国账户返回美国专用格式，其“今日”从纽约时间昨天 20:00 开始，因此夜盘委托也会出现在昨天的 history_orders 中（按 order_id 去重）；is_attached 无效。",
       "properties": {
         "symbol": "按证券筛选，例如 `\"700.HK\"`，省略则返回当日全部委托",
         "order_id": "按委托单号筛选：母单单号，或（配合 is_attached=true）止盈/止损附加单单号。美股账户仅匹配母单单号",

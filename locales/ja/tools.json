@@ -171,7 +171,7 @@
     },
     "history_orders": {
       "title": "過去の注文",
-      "description": "start_time から end_time までに発注された口座の注文を、当日を除いて一覧表示します。当日の注文は today_orders、1件の注文の約定と手数料は order_detail、約定明細は history_executions を使います。yyyy-mm-dd のみの指定は UTC の1日です。トップレベル配列 {order_id, symbol, side, status, quantity, price, submitted_at} を返します。既定は全注文（US 口座は最大 500 件）、page/page_size で1ページを指定できます（_meta.page に総数）。US 口座では US 専用の形式になり、日付はニューヨークの1日、期間に当日が含まれれば当日も返し、前日 20:00 ET 以降の注文は today_orders にも現れます（order_id で重複を除いてください）。",
+      "description": "start_time から end_time までに発注された口座の注文を、当日を除いて一覧表示します。当日の注文は today_orders、1件の注文の約定と手数料は order_detail、約定明細は history_executions を使います。yyyy-mm-dd のみの指定は UTC の1日です。トップレベル配列 {order_id, symbol, side, status, quantity, price, submitted_at} を返します。既定は全注文（US 口座は最大 500 件）、page/page_size で1ページを指定できます（1 ページ分が満杯なら続きがある可能性があります）。US 口座では US 専用の形式になり、日付はニューヨークの1日、期間に当日が含まれれば当日も返し、前日 20:00 ET 以降の注文は today_orders にも現れます（order_id で重複を除いてください）。",
       "properties": {
         "symbol": "銘柄で絞り込み（任意）",
         "start_time": "開始時刻：RFC3339（例：2026-09-01T00:00:00Z）、または日付（yyyy-mm-dd、当日 UTC 0 時を表す。米国株口座はニューヨーク時間）",
@@ -199,7 +199,7 @@
     },
     "today_orders": {
       "title": "当日の注文",
-      "description": "本日の注文を、状態・約定状況・利確/損切りの付随注文とともに一覧します。未約定注文の確認や、結果が未確認の書き込みを再送する前の状態確認に使います。過去の注文は history_orders、約定明細は today_executions を使ってください。symbol、side、order_id で絞り込めます（is_attached=true のとき order_id は付随注文を指します）。page/page_size で 1 ページを指定しない限り、全注文（米国口座は最大 500 件）をトップレベル配列で返します。取り切れない場合は _meta.page に示します。米国口座では米国専用の形式になり、「本日」はニューヨーク時間の前日 20:00 から始まるため、夜間取引の注文は前日の history_orders にも現れます（order_id で重複排除）。is_attached は無視されます。",
+      "description": "本日の注文を、状態・約定状況・利確/損切りの付随注文とともに一覧します。未約定注文の確認や、結果が未確認の書き込みを再送する前の状態確認に使います。過去の注文は history_orders、約定明細は today_executions を使ってください。symbol、side、order_id で絞り込めます（is_attached=true のとき order_id は付随注文を指します）。page/page_size で 1 ページを指定しない限り、全注文（米国口座は最大 500 件）をトップレベル配列で返します。1 ページ分が満杯で返った場合は続きがある可能性があります。米国口座では米国専用の形式になり、「本日」はニューヨーク時間の前日 20:00 から始まるため、夜間取引の注文は前日の history_orders にも現れます（order_id で重複排除）。is_attached は無視されます。",
       "properties": {
         "symbol": "銘柄で絞り込み。例：`\"700.HK\"`。省略すると当日のすべての注文を返します",
         "order_id": "注文番号で絞り込み：親注文の番号、または（is_attached=true と併用して）利確/損切り付随注文の番号。米国株口座では親注文の番号のみ一致します",

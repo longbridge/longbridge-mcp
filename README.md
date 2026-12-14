@@ -122,11 +122,13 @@ defined once per tool under `$defs` and referenced from both branches. `rest_jq`
 
 A size argument outside its published range (`limit`, `count`, `page_size`,
 `size`) is clamped into it and reported in `_meta.clamped`; an AP order list
-cut to a page reports `_meta.page`. Clients never show the model `_meta`, and
-each shows it either the text or `structuredContent` (Claude Code shows
-`structuredContent`), so both are also repeated in `structuredContent._notes`
-and in a `Note:` text block: after the data, or inside the `[TRUNCATED …]`
-note when the result was trimmed, so the first block keeps its place.
+cut to a page reports `_meta.page`. Clients never show the model `_meta`, so
+both are also repeated in a `Note:` text block: after the data, or inside the
+`[TRUNCATED …]` note when the result was trimmed, so the first block keeps its
+place. Clients that show the model `structuredContent` instead (Claude Code)
+do not see the note; the order tools' descriptions say that a full page may
+have more, and a size is only clamped past the maximum the input schema
+publishes.
 
 A parameter sent as a string where it takes a number or boolean (`"20"`,
 `"true"`) is converted before the call, which also keeps an older parameter
