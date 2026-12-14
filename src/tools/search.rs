@@ -13,6 +13,7 @@ pub struct NewsSearchParam {
     /// Search keyword
     pub keyword: String,
     /// Max results to return (default: 20; upstream returns at most 40)
+    #[schemars(range(min = 1, max = 40))]
     pub limit: Option<u32>,
 }
 
@@ -21,6 +22,7 @@ pub struct TopicSearchParam {
     /// Search keyword
     pub keyword: String,
     /// Max results to return (default: 20; upstream returns at most 30)
+    #[schemars(range(min = 1, max = 30))]
     pub limit: Option<u32>,
 }
 

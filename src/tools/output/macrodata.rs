@@ -21,8 +21,10 @@ pub struct MacroeconomicIndicator {
     pub country: String,
     /// Localized indicator name.
     pub name: String,
-    /// Description of the indicator.
-    pub describe: String,
+    /// Description of the indicator. Present in `macrodata`'s `info`;
+    /// `macrodata_indicators` leaves it out of its list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub describe: Option<String>,
     /// Release periodicity, e.g. day / week / month / quarter / half_year / year.
     pub periodicity: String,
     /// Importance level: 1 = low, 2 = medium, 3 = high.

@@ -1,0 +1,18 @@
+{
+  "bids": [
+    {
+      "position": 1,
+      "price": "349.2",
+      "volume": "28800",
+      "order_num": "19"
+    }
+  ],
+  "asks": [
+    {
+      "position": 1,
+      "price": "349.4",
+      "volume": "6300",
+      "order_num": "1"
+    }
+  ]
+}

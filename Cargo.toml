@@ -63,3 +63,7 @@ jaq-json = { version = "2.0", features = ["serde"] }
 # crate keeps `#![forbid(unsafe_code)]`).
 [target.'cfg(unix)'.dependencies]
 rlimit = "0.11"
+
+[dev-dependencies]
+# Already in the tree; used by the tool governance checks.
+regex = "1"

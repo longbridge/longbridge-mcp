@@ -5,13 +5,18 @@
 //! modules alongside this one.
 
 pub mod account;
+pub mod arg_bounds;
 pub mod confirm;
 pub mod dry_run;
+pub mod enum_args;
 pub mod exchange_time;
 pub mod http_client;
+pub mod legacy_params;
 pub mod order_task;
+pub mod output_contract;
 pub mod parse;
 pub mod response_limit;
+pub mod scalar_args;
 pub mod skills;
 pub mod symbol_alias;
 pub mod text;

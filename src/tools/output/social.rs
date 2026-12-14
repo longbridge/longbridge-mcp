@@ -27,7 +27,7 @@ use rmcp::serde::Serialize;
 
 /// Returned by `topic_detail`. Full details of a single community topic.
 ///
-/// SDK-typed (`longbridge::content::OwnedTopic`) and serialized via `tool_json`.
+/// Typed by the SDK topic-detail model and serialized via `tool_json`.
 /// `created_at` / `updated_at` are emitted as RFC3339 strings.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct TopicDetailResponse {
@@ -92,42 +92,59 @@ pub struct TopicImage {
 /// HTTP passthrough of `GET /v1/content/news/{id}`'s `item`. proto3 JSON
 /// encodes `int64` as a string, so `id` / `author.id` arrive as strings;
 /// `published_at` (unix seconds) is converted to RFC3339 by the transform
-/// pipeline. Per the passthrough convention above, every field is `Option` —
-/// the upstream may omit unpopulated proto3 fields.
+/// pipeline. Every field is optional: the upstream omits unpopulated proto3
+/// fields (an article without images has no `images` key), and the tool drops
+/// `author.avatar`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct NewsDetailResponse {
     /// News article ID (numeric string).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     /// Title.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     /// Plain-text excerpt, no HTML tags.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// Markdown content.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
     /// URL to the full article page.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     /// Article author.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub author: Option<NewsAuthor>,
     /// Attached images.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub images: Option<Vec<NewsImage>>,
     /// Comments count.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub comments_count: Option<i32>,
     /// Likes count.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub likes_count: Option<i32>,
     /// Shares count.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub shares_count: Option<i32>,
     /// Published time (RFC3339).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub published_at: Option<String>,
     /// Related stock tickers, format `<CODE>.<MARKET>` (e.g. "AAPL.US").
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tickers: Option<Vec<String>>,
     /// 0 for original or licensed content; non-zero for a
     /// third-party repost, whose original is at `source_url`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub content_via: Option<i32>,
     /// Source outlet name, e.g. "MSN".
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     /// URL of the original article, for third-party content.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub source_url: Option<String>,
     /// Source outlet logo URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub source_logo: Option<String>,
 }
 
@@ -135,8 +152,10 @@ pub struct NewsDetailResponse {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct NewsAuthor {
     /// Author member ID (numeric string).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub member_id: Option<String>,
     /// Display name.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
 }
 
@@ -144,10 +163,13 @@ pub struct NewsAuthor {
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct NewsImage {
     /// Image URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     /// Width in pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub width: Option<i32>,
     /// Height in pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub height: Option<i32>,
 }
 
@@ -161,7 +183,7 @@ pub struct TopicCreateResponse {
 
 /// Returned by `topic_create_reply`. The created reply.
 ///
-/// SDK-typed (`longbridge::content::TopicReply`) and serialized via `tool_json`.
+/// Typed by the SDK reply model and serialized via `tool_json`.
 /// `created_at` is emitted as an RFC3339 string.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct TopicCreateReplyResponse {
@@ -185,52 +207,125 @@ pub struct TopicCreateReplyResponse {
     pub created_at: String,
 }
 
-/// Returned by `alert_list`. The upstream price-alert payload, forwarded after
-/// the standard transform (`*_at` timestamps become RFC3339). Subset of the
-/// wire payload — only the
-/// documented fields are declared; all are optional.
+/// Returned by `alert_add` once executed. Its dry run returns
+/// `{dry_run: true, confirmation_code, preview}` instead.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AlertAddResult {
+    /// `false`: the alert was created.
+    pub dry_run: bool,
+    /// ID of the new alert, when the service returns one. Otherwise find it
+    /// in `alert_list`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alert_id: Option<String>,
+    /// Security symbol, as passed in.
+    pub symbol: String,
+    /// Condition, as passed in: price_rise / price_fall / percent_rise /
+    /// percent_fall.
+    pub condition: String,
+    /// Threshold, as passed in: a price, or a percentage for `percent_*`
+    /// (decimal string).
+    pub price: String,
+    /// How often it fires: once / daily / every.
+    pub frequency: String,
+    /// Always `added`.
+    pub status: String,
+}
+
+/// Returned by `alert_delete` once executed. Its dry run returns
+/// `{dry_run: true, confirmation_code, preview}` instead.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AlertDeleteResult {
+    /// `false`: the alert was deleted.
+    pub dry_run: bool,
+    /// The deleted alert's ID, as passed in.
+    pub alert_id: String,
+    /// Always `deleted`.
+    pub status: String,
+}
+
+/// Returned by `alert_list`: the upstream price-alert payload after the
+/// standard transform. Field meanings follow the SDK's `AlertList` model of
+/// the same endpoint; every field is optional.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct AlertListResponse {
-    /// Per-symbol alert groups.
+    /// Alerts grouped by security.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lists: Option<Vec<AlertSymbolGroup>>,
 }
 
-/// A group of alert indicators configured for one security.
+/// The alerts configured for one security, with its latest quote.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct AlertSymbolGroup {
     /// Security symbol, e.g. `"AAPL.US"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub symbol: Option<String>,
-    /// Configured alert indicators for this symbol.
+    /// Ticker code without the market, e.g. `"AAPL"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// Market, e.g. `"US"` / `"HK"`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub market: Option<String>,
+    /// Security name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Product type; often empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub product: Option<String>,
+    /// Latest price (decimal string).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price: Option<String>,
+    /// Day change in price (decimal string).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chg: Option<String>,
+    /// Day change in percent (decimal string).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub p_chg: Option<String>,
+    /// The alerts on this security.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indicators: Option<Vec<AlertIndicator>>,
 }
 
-/// A single configured price-alert indicator.
+/// One configured price alert.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct AlertIndicator {
-    /// Alert (indicator) ID. Use as `alert_id` in alert_delete/enable/disable.
+    /// Alert ID (numeric string); pass it as `alert_id` to alert_delete /
+    /// alert_enable / alert_disable.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
-    /// Indicator type ID.
+    /// Condition code: "1" price rises to, "2" price falls to, "3" percent
+    /// rise, "4" percent fall.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indicator_id: Option<String>,
-    /// Alert condition.
+    /// The condition as display text, e.g. "价格涨到 250".
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub condition: Option<String>,
-    /// Threshold price or percentage value.
+    pub text: Option<String>,
+    /// Threshold: `price` for price alerts, `chg` (percent) for percent alerts.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub price: Option<String>,
-    /// Alert frequency.
+    pub value_map: Option<AlertValueMap>,
+    /// Frequency code: 1 daily, 2 every time, 3 once.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub frequency: Option<String>,
-    /// Whether the alert is currently enabled.
+    pub frequency: Option<i64>,
+    /// Whether the alert is enabled.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
-    /// Time the alert last triggered (RFC3339), if any.
+    /// Scope code (server-defined).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub triggered_at: Option<String>,
+    pub scope: Option<i64>,
+    /// Trigger state flags (server-defined codes).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<Vec<i64>>,
+}
+
+/// Threshold of a price alert; one of the two fields is set.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct AlertValueMap {
+    /// Price threshold, for price alerts (decimal string).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub price: Option<String>,
+    /// Percent-change threshold, for percent alerts (decimal string; 5 means
+    /// 5%).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chg: Option<String>,
 }
 
 /// Returned by `alert_enable` / `alert_disable`. The handler builds this exact
@@ -325,37 +420,51 @@ pub struct DcaPlan {
     pub updated_at: Option<String>,
 }
 
-/// Returned by `dca_history`. Execution records for one DCA plan, forwarded
-/// after the standard transform. Subset of the wire payload — only documented
-/// fields are declared; all optional.
+/// Returned by `dca_history`. Execution records of one DCA plan, forwarded
+/// after the standard transform; all optional.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct DcaHistoryResponse {
-    /// Execution records.
+    /// Execution records, newest first.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub executions: Option<Vec<DcaExecution>>,
+    pub records: Option<Vec<DcaExecution>>,
+    /// Whether more records exist.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub has_more: Option<bool>,
 }
 
 /// A single DCA plan execution record.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct DcaExecution {
-    /// Execution date.
+    /// Execution time (RFC3339, UTC).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub date: Option<String>,
-    /// Quantity acquired (decimal string).
+    pub created_at: Option<String>,
+    /// Security symbol.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub quantity: Option<String>,
-    /// Amount invested (decimal string).
+    pub symbol: Option<String>,
+    /// Resulting order ID.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub amount: Option<String>,
-    /// Execution price (decimal string).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub price: Option<String>,
+    pub order_id: Option<String>,
     /// Execution status.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
-    /// Resulting order ID, if any.
+    /// Action type.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub order_id: Option<String>,
+    pub action: Option<String>,
+    /// Order type.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order_type: Option<String>,
+    /// Executed quantity (decimal string).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executed_qty: Option<String>,
+    /// Executed price (decimal string).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executed_price: Option<String>,
+    /// Executed amount (decimal string).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub executed_amount: Option<String>,
+    /// Rejection reason, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rejected_reason: Option<String>,
 }
 
 /// Returned by `dca_stats`. Aggregate DCA statistics forwarded after the
@@ -410,4 +519,185 @@ pub struct DcaCheckItem {
     /// Upstream DCA plan-type code for the symbol's market (opaque integer).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub regular_saving_plan_type: Option<i64>,
+}
+
+/// One article in `news` (an array of these, newest first). Passthrough of
+/// the upstream news feed: `published_at` (unix seconds upstream) is converted
+/// to RFC3339 UTC and ticker markup in `description` is rewritten; every field
+/// is optional.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct NewsListItem {
+    /// News article ID (numeric string); pass it to `news_detail`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Summary text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// URL of the article page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Published time (RFC3339, UTC).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub published_at: Option<String>,
+    /// Comments count.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comments_count: Option<i64>,
+    /// Likes count.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub likes_count: Option<i64>,
+    /// Shares count.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shares_count: Option<i64>,
+    /// 0 for original or licensed content; non-zero for a third-party
+    /// repost, whose original is at `source_url`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_via: Option<i64>,
+    /// Source outlet name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// URL of the original article, for third-party content.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+    /// Source outlet logo URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_logo: Option<String>,
+}
+
+/// One result of `news_search` (an array of these, most relevant first).
+/// Built field by field by the tool; a field is absent when the upstream
+/// has no value for it.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct NewsSearchItem {
+    /// News article ID (numeric string); pass it to `news_detail`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Title, HTML tags removed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Summary, HTML tags removed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Markdown URL of the article page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Published time (RFC3339, UTC); absent when the upstream has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub published_at: Option<String>,
+    /// Source outlet name, localized by the request language.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// 0 for original or licensed content; non-zero for a third-party
+    /// repost, whose original is at `source_url`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_via: Option<i64>,
+    /// URL of the original article, for third-party content.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_url: Option<String>,
+    /// Source outlet logo URL.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_logo: Option<String>,
+}
+
+/// One discussion topic in `topic` (an array of these). Typed by the SDK
+/// topic model, so every field is present.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct TopicListItem {
+    /// Topic ID; pass it to `topic_detail` / `topic_replies`.
+    pub id: String,
+    /// Title; may be empty for a short post.
+    pub title: String,
+    /// Excerpt, ticker markup rewritten to the readable ticker.
+    pub description: String,
+    /// URL of the topic page.
+    pub url: String,
+    /// Published time (RFC3339, UTC).
+    pub published_at: String,
+    /// Comments count.
+    pub comments_count: i32,
+    /// Likes count.
+    pub likes_count: i32,
+    /// Shares count.
+    pub shares_count: i32,
+}
+
+/// Author of a reply in `topic_replies` (the avatar URL is dropped).
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct TopicReplyAuthor {
+    /// Member ID.
+    pub member_id: String,
+    /// Display name.
+    pub name: String,
+}
+
+/// One reply in `topic_replies` (an array of these). Typed by the SDK reply
+/// model, with the author avatar removed.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct TopicReplyItem {
+    /// Reply ID; pass it as `reply_to_id` to answer this reply.
+    pub id: String,
+    /// Topic ID this reply belongs to.
+    pub topic_id: String,
+    /// Reply body (plain text), ticker markup rewritten.
+    pub body: String,
+    /// Parent reply ID (`"0"` means a top-level reply).
+    pub reply_to_id: String,
+    /// Reply author.
+    pub author: TopicReplyAuthor,
+    /// Attached images.
+    pub images: Vec<TopicImage>,
+    /// Likes count.
+    pub likes_count: i32,
+    /// Nested replies count.
+    pub comments_count: i32,
+    /// Created time (RFC3339, UTC).
+    pub created_at: String,
+}
+
+/// One result of `topic_search` (an array of these). Built field by field by
+/// the tool; a field is absent when the upstream has no value for it.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct TopicSearchItem {
+    /// Topic ID; pass it to `topic_detail` / `topic_replies`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Title, HTML tags removed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// First 80 characters of the body, HTML tags removed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub excerpt: Option<String>,
+    /// Author display name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub creator_name: Option<String>,
+    /// Created time (RFC3339, UTC).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<String>,
+    /// Comments count.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub comments_count: Option<i64>,
+    /// Likes count.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub likes_count: Option<i64>,
+    /// Markdown URL of the topic page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// Returned by `quant_run`: the `POST /v2/quant/run_script` result after the
+/// standard transform. Each part is upstream-defined and may arrive as a JSON
+/// document encoded in a string or as an object; every field is optional.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct QuantRunResponse {
+    /// Chart output: the series the script plotted, with per-bar values.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chart_json: Option<serde_json::Value>,
+    /// Events the script emitted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub events_json: Option<serde_json::Value>,
+    /// Run report.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub report_json: Option<serde_json::Value>,
 }

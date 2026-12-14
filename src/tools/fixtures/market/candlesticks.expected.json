@@ -1,0 +1,35 @@
+[
+  {
+    "close": "345.87",
+    "open": "349.76",
+    "low": "344.27",
+    "high": "350.92",
+    "volume": "34402411",
+    "turnover": "11933944181",
+    "timestamp": "2026-12-04T00:00:00-05:00",
+    "trade_session": "Intraday",
+    "adjust": "none"
+  },
+  {
+    "close": "349.46",
+    "open": "348.84",
+    "low": "345.33",
+    "high": "352.16",
+    "volume": "30017582",
+    "turnover": "10464902096",
+    "timestamp": "2026-12-07T00:00:00-05:00",
+    "trade_session": "Intraday",
+    "adjust": "none"
+  },
+  {
+    "close": "354.05",
+    "open": "350.63",
+    "low": "348.16",
+    "high": "354.7",
+    "volume": "38083153",
+    "turnover": "13439533366",
+    "timestamp": "2026-12-08T00:00:00-05:00",
+    "trade_session": "Intraday",
+    "adjust": "none"
+  }
+]

@@ -1,0 +1,38 @@
+[
+  {
+    "symbol": "700.HK",
+    "name_cn": "腾讯控股",
+    "name_en": "TENCENT",
+    "name_hk": "騰訊控股",
+    "exchange": "SEHK",
+    "currency": "HKD",
+    "lot_size": 100,
+    "total_shares": "9090558139",
+    "circulating_shares": "9090558139",
+    "hk_shares": "9090558139",
+    "eps": "27.383777",
+    "eps_ttm": "30.241108",
+    "bps": "155.260892",
+    "dividend_yield": "5.315994",
+    "stock_derivatives": "WARRANT",
+    "board": "HKEquity"
+  },
+  {
+    "symbol": "AAPL.US",
+    "name_cn": "苹果",
+    "name_en": "Apple",
+    "name_hk": "蘋果",
+    "exchange": "NASD",
+    "currency": "USD",
+    "lot_size": 1,
+    "total_shares": "14532182000",
+    "circulating_shares": "14507525996",
+    "hk_shares": "0",
+    "eps": "9.095331",
+    "eps_ttm": "9.095331",
+    "bps": "7.713432",
+    "dividend_yield": "1.07",
+    "stock_derivatives": "OPTION",
+    "board": "USMain"
+  }
+]

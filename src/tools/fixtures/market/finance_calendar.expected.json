@@ -1,0 +1,135 @@
+{
+  "list": [
+    {
+      "date": "2026-12-10",
+      "count": 46,
+      "infos": [
+        {
+          "counter_id": "ST/US/SWVL",
+          "symbol": "SWVL.US",
+          "market": "US",
+          "content": "2026 财年第 3 季度业绩披露",
+          "counter_name": "Swvl",
+          "date_type": "",
+          "date": "2026.12.09 (美东)",
+          "data_kv": [
+            {
+              "value": "-0.08",
+              "type": "estimate_eps",
+              "value_raw": "-0.08"
+            },
+            {
+              "value": "875 万",
+              "type": "estimate_revenue",
+              "value_raw": "8750000"
+            },
+            {
+              "value": "--",
+              "type": "actual_eps",
+              "value_raw": ""
+            },
+            {
+              "value": "868.06 万",
+              "type": "actual_revenue",
+              "value_raw": "8680640"
+            }
+          ],
+          "type": "financial",
+          "datetime": "2026-12-09T12:30:00-05:00",
+          "live": null,
+          "id": "236197",
+          "currency": "USD",
+          "ext": {
+            "date_zone": "(美东)",
+            "financial_report": {
+              "fiscal_year": "2026",
+              "market_time": "during",
+              "period": "3",
+              "period_type": "qf"
+            },
+            "industry": "公路-客运",
+            "local_date": "2026-12-09"
+          },
+          "activity_type": "financial"
+        },
+        {
+          "counter_id": "ST/US/AIIO",
+          "symbol": "AIIO.US",
+          "market": "US",
+          "content": "2026 财年第 3 季度业绩披露",
+          "counter_name": "Robo.ai",
+          "date_type": "",
+          "date": "2026.12.09 (美东)",
+          "data_kv": [
+            {
+              "value": "--",
+              "type": "estimate_eps",
+              "value_raw": ""
+            }
+          ],
+          "type": "report",
+          "datetime": "2026-12-09T12:30:00-05:00",
+          "live": null,
+          "id": "237201",
+          "currency": "",
+          "ext": {
+            "date_zone": "(美东)",
+            "financial_report": {
+              "fiscal_year": "2026",
+              "market_time": "during",
+              "period": "3",
+              "period_type": "qf"
+            },
+            "industry": "汽车制造商",
+            "local_date": "2026-12-09"
+          },
+          "activity_type": "report"
+        }
+      ]
+    },
+    {
+      "date": "2026-12-11",
+      "count": 45,
+      "infos": [
+        {
+          "counter_id": "ST/US/NVA",
+          "symbol": "NVA.US",
+          "market": "US",
+          "content": "2027 财年第 1 季度业绩披露",
+          "counter_name": "Nova Minerals",
+          "date_type": "",
+          "date": "今天 2026.12.10 (美东)",
+          "data_kv": [
+            {
+              "value": "-0.32",
+              "type": "actual_eps",
+              "value_raw": "-0.32"
+            },
+            {
+              "value": "待公布",
+              "type": "actual_revenue",
+              "value_raw": ""
+            }
+          ],
+          "type": "financial",
+          "datetime": "2026-12-10T12:30:00-05:00",
+          "live": null,
+          "id": "236649",
+          "currency": "USD",
+          "ext": {
+            "date_zone": "(美东)",
+            "financial_report": {
+              "fiscal_year": "2027",
+              "market_time": "during",
+              "period": "1",
+              "period_type": "qf"
+            },
+            "industry": "多元化金属与采矿",
+            "local_date": "2026-12-10"
+          },
+          "activity_type": "financial"
+        }
+      ]
+    }
+  ]
+}

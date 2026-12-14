@@ -11,13 +11,15 @@ use crate::tools::support::parse;
 pub struct MacroeconomicIndicatorsParam {
     /// Keyword to search indicator names (e.g. "CPI", "非农", "GDP").
     pub keyword: Option<String>,
-    /// Filter by country code. One of: "US", "CN", "HK", "EU", "JP", "SG".
-    /// Omit to return all countries.
+    /// Filter by country or region code (`EU` is the euro zone). Omit to
+    /// return all countries.
+    #[schemars(extend("enum" = COUNTRY_VALUES))]
     pub country: Option<String>,
     /// Pagination offset, default 0.
     pub offset: Option<i32>,
     /// Maximum number of indicators to return (default 30, max 1000); narrow
     /// with keyword/country rather than paging through all of them.
+    #[schemars(range(min = 1, max = 1000))]
     pub limit: Option<i32>,
 }
 
@@ -32,8 +34,12 @@ pub struct MacroeconomicParam {
     /// Pagination offset for historical data points, default 0.
     pub offset: Option<i32>,
     /// Maximum number of data points to return (default 100, max 100).
+    #[schemars(range(min = 1, max = 100))]
     pub limit: Option<i32>,
 }
+
+/// The country codes [`parse_country`] accepts.
+pub const COUNTRY_VALUES: &[&str] = &["US", "CN", "HK", "EU", "JP", "SG"];
 
 fn parse_country(s: &str) -> Result<MacroeconomicCountry, McpError> {
     match s.trim().to_uppercase().as_str() {
@@ -155,6 +161,16 @@ mod tests {
             parse_country("SG"),
             Ok(MacroeconomicCountry::Singapore)
         ));
+    }
+
+    #[test]
+    fn every_advertised_country_parses() {
+        for country in COUNTRY_VALUES {
+            assert!(
+                parse_country(country).is_ok(),
+                "advertised country {country} must parse"
+            );
+        }
     }
 
     #[test]

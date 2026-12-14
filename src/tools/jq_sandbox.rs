@@ -119,8 +119,15 @@ pub(crate) enum Reply {
     /// note, then the trimmed JSON). Trimming happens here, not in the
     /// server, because its cost is quadratic in the number of arrays and the
     /// filter chooses that shape; in the worker it is bounded by the
-    /// deadline and the rlimits.
-    Trimmed(Vec<String>),
+    /// deadline and the rlimits. `marker` is the machine-readable account of
+    /// the cut (`response_limit::TRUNCATED`), which the server puts in the
+    /// result's `_meta` and `structuredContent` as for any trimmed result.
+    Trimmed {
+        /// The content blocks: the truncation note, then the trimmed JSON.
+        blocks: Vec<String>,
+        /// The truncation marker, when arrays were cut.
+        marker: Option<Value>,
+    },
     /// jq runtime error (e.g. `cannot index number with "a"`), already
     /// truncated; the caller appends the response shape.
     FilterError(String),
@@ -377,7 +384,7 @@ pub(crate) mod tests {
         let slot = acquire().await.unwrap();
         match run_with_timeout(slot, code, json!(null), true, Duration::from_secs(2)).await {
             Err(SandboxError::Timeout) => {}
-            Ok(Reply::Trimmed(blocks)) => {
+            Ok(Reply::Trimmed { blocks, .. }) => {
                 let bytes: usize = blocks.iter().map(String::len).sum();
                 assert!(bytes <= 2 * 36_000, "{bytes}");
             }

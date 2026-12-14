@@ -6,6 +6,7 @@ use longbridge::quote::{
 use rmcp::model::ErrorData as McpError;
 use time::Date;
 
+use crate::tools::support::enum_args::loose_key;
 use crate::tools::support::us_market::new_york_instant;
 
 const DATE_FORMAT: &[time::format_description::BorrowedFormatItem<'_>] =
@@ -83,6 +84,17 @@ pub fn parse_period(s: &str) -> Result<Period, McpError> {
     }
 }
 
+/// The canonical `period` values [`parse_period`] accepts, most used first:
+/// the published `enum` (a client shows only the first few). Aliases such as
+/// `1d` or `daily` are still accepted but not advertised.
+pub const PERIOD_VALUES: &[&str] = &[
+    "day", "week", "month", "1m", "5m", "15m", "30m", "60m", "year", "quarter", "2m", "3m", "10m",
+    "20m", "45m", "120m", "180m", "240m",
+];
+
+/// The `trade_sessions` values [`parse_trade_sessions`] accepts.
+pub const TRADE_SESSIONS_VALUES: &[&str] = &["all", "intraday"];
+
 pub fn parse_trade_sessions(s: &str) -> Result<TradeSessions, McpError> {
     match s.trim().to_lowercase().as_str() {
         "intraday" => Ok(TradeSessions::Intraday),
@@ -93,6 +105,10 @@ pub fn parse_trade_sessions(s: &str) -> Result<TradeSessions, McpError> {
         )),
     }
 }
+
+/// The market codes [`parse_market`] accepts. A tool that supports only some
+/// markets, or more, publishes its own list instead.
+pub const MARKET_VALUES: &[&str] = &["US", "HK", "CN", "SG"];
 
 pub fn parse_market(s: &str) -> Result<Market, McpError> {
     s.trim().to_uppercase().parse::<Market>().map_err(|_| {
@@ -199,6 +215,25 @@ pub fn parse_adjust_type(forward_adjust: bool) -> AdjustType {
     }
 }
 
+/// The `sort_by` values [`parse_warrant_sort_by`] accepts, most used first.
+pub const WARRANT_SORT_BY_VALUES: &[&str] = &[
+    "Volume",
+    "Turnover",
+    "ChangeRate",
+    "LastDone",
+    "ExpiryDate",
+    "Premium",
+    "ImpliedVolatility",
+    "Delta",
+    "StrikePrice",
+    "ChangeValue",
+    "OutstandingRatio",
+    "OutstandingQuantity",
+    "ItmOtm",
+    "UpperStrikePrice",
+    "LowerStrikePrice",
+];
+
 pub fn parse_warrant_sort_by(s: &str) -> Result<WarrantSortBy, McpError> {
     match s {
         "LastDone" => Ok(WarrantSortBy::LastDone),
@@ -223,6 +258,9 @@ pub fn parse_warrant_sort_by(s: &str) -> Result<WarrantSortBy, McpError> {
     }
 }
 
+/// The `sort_order` values [`parse_sort_order_type`] accepts.
+pub const SORT_ORDER_VALUES: &[&str] = &["Descending", "Ascending"];
+
 pub fn parse_sort_order_type(s: &str) -> Result<SortOrderType, McpError> {
     match s {
         "Ascending" => Ok(SortOrderType::Ascending),
@@ -240,16 +278,16 @@ const CALC_INDEXES: &[(&str, CalcIndex)] = &[
     ("ChangeValue", CalcIndex::ChangeValue),
     ("ChangeRate", CalcIndex::ChangeRate),
     ("Volume", CalcIndex::Volume),
-    ("Turnover", CalcIndex::Turnover),
-    ("YtdChangeRate", CalcIndex::YtdChangeRate),
-    ("TurnoverRate", CalcIndex::TurnoverRate),
-    ("TotalMarketValue", CalcIndex::TotalMarketValue),
-    ("CapitalFlow", CalcIndex::CapitalFlow),
-    ("Amplitude", CalcIndex::Amplitude),
-    ("VolumeRatio", CalcIndex::VolumeRatio),
     ("PeTtmRatio", CalcIndex::PeTtmRatio),
     ("PbRatio", CalcIndex::PbRatio),
     ("DividendRatioTtm", CalcIndex::DividendRatioTtm),
+    ("TurnoverRate", CalcIndex::TurnoverRate),
+    ("TotalMarketValue", CalcIndex::TotalMarketValue),
+    ("Turnover", CalcIndex::Turnover),
+    ("YtdChangeRate", CalcIndex::YtdChangeRate),
+    ("CapitalFlow", CalcIndex::CapitalFlow),
+    ("Amplitude", CalcIndex::Amplitude),
+    ("VolumeRatio", CalcIndex::VolumeRatio),
     ("FiveDayChangeRate", CalcIndex::FiveDayChangeRate),
     ("TenDayChangeRate", CalcIndex::TenDayChangeRate),
     ("HalfYearChangeRate", CalcIndex::HalfYearChangeRate),
@@ -278,8 +316,18 @@ const CALC_INDEXES: &[(&str, CalcIndex)] = &[
     ("Rho", CalcIndex::Rho),
 ];
 
-/// Parse a calc index name. Case, `_`, `-` and spaces are ignored, so
-/// "pe_ttm_ratio" and "peTtmRatio" both mean `PeTtmRatio`.
+/// The canonical calc index names [`parse_calc_index`] accepts, in the order
+/// of [`CALC_INDEXES`]: the default set first, then the rest.
+pub const CALC_INDEX_VALUES: &[&str] = &{
+    let mut names = [""; CALC_INDEXES.len()];
+    let mut i = 0;
+    while i < names.len() {
+        names[i] = CALC_INDEXES[i].0;
+        i += 1;
+    }
+    names
+};
+
 /// The response field a calc index comes back under: its canonical name in
 /// snake_case (`PeTtmRatio` → `pe_ttm_ratio`).
 pub fn calc_index_field(index: CalcIndex) -> Option<String> {
@@ -294,15 +342,13 @@ pub fn calc_index_field(index: CalcIndex) -> Option<String> {
     Some(field)
 }
 
+/// Parse a calc index name. Case, `_`, `-` and spaces are ignored, so
+/// "pe_ttm_ratio" and "peTtmRatio" both mean `PeTtmRatio`.
 pub fn parse_calc_index(s: &str) -> Result<CalcIndex, McpError> {
-    let wanted: String = s
-        .chars()
-        .filter(|c| !matches!(c, '_' | '-' | ' '))
-        .collect::<String>()
-        .to_lowercase();
+    let wanted = loose_key(s);
     CALC_INDEXES
         .iter()
-        .find(|(name, _)| name.to_lowercase() == wanted)
+        .find(|(name, _)| loose_key(name) == wanted)
         .map(|(_, index)| *index)
         .ok_or_else(|| {
             let names: Vec<&str> = CALC_INDEXES.iter().map(|(name, _)| *name).collect();
@@ -316,6 +362,9 @@ pub fn parse_calc_index(s: &str) -> Result<CalcIndex, McpError> {
         })
 }
 
+/// The `category` values [`parse_security_list_category`] accepts.
+pub const SECURITY_LIST_CATEGORY_VALUES: &[&str] = &["Overnight"];
+
 pub fn parse_security_list_category(s: &str) -> Result<SecurityListCategory, McpError> {
     match s {
         "Overnight" => Ok(SecurityListCategory::Overnight),
@@ -325,6 +374,9 @@ pub fn parse_security_list_category(s: &str) -> Result<SecurityListCategory, Mcp
         )),
     }
 }
+
+/// The `warrant_type` values [`parse_warrant_type`] accepts.
+pub const WARRANT_TYPE_VALUES: &[&str] = &["Call", "Put", "Bull", "Bear", "Inline"];
 
 pub fn parse_warrant_type(s: &str) -> Result<WarrantType, McpError> {
     match s {
@@ -340,6 +392,10 @@ pub fn parse_warrant_type(s: &str) -> Result<WarrantType, McpError> {
     }
 }
 
+/// The `expiry_date` values [`parse_warrant_expiry_date`] accepts: under 3
+/// months, 3–6 months, 6–12 months, over 12 months.
+pub const WARRANT_EXPIRY_DATE_VALUES: &[&str] = &["LT_3", "Between_3_6", "Between_6_12", "GT_12"];
+
 pub fn parse_warrant_expiry_date(s: &str) -> Result<FilterWarrantExpiryDate, McpError> {
     match s {
         "LT_3" => Ok(FilterWarrantExpiryDate::LT_3),
@@ -353,6 +409,9 @@ pub fn parse_warrant_expiry_date(s: &str) -> Result<FilterWarrantExpiryDate, Mcp
     }
 }
 
+/// The `price_type` values [`parse_warrant_price_type`] accepts.
+pub const WARRANT_PRICE_TYPE_VALUES: &[&str] = &["In", "Out"];
+
 pub fn parse_warrant_price_type(s: &str) -> Result<FilterWarrantInOutBoundsType, McpError> {
     match s {
         "In" => Ok(FilterWarrantInOutBoundsType::In),
@@ -364,6 +423,9 @@ pub fn parse_warrant_price_type(s: &str) -> Result<FilterWarrantInOutBoundsType,
     }
 }
 
+/// The `status` values [`parse_warrant_status`] accepts.
+pub const WARRANT_STATUS_VALUES: &[&str] = &["Normal", "Suspend", "PrepareList"];
+
 pub fn parse_warrant_status(s: &str) -> Result<WarrantStatus, McpError> {
     match s {
         "Suspend" => Ok(WarrantStatus::Suspend),
@@ -373,6 +435,25 @@ pub fn parse_warrant_status(s: &str) -> Result<WarrantStatus, McpError> {
             format!("invalid status: {s}, expected Suspend/PrepareList/Normal"),
             None,
         )),
+    }
+}
+
+/// Whether `symbol` is a Hong Kong (`true`) or US (`false`) symbol, for the
+/// short-selling tools, which only have HK and US data. Any other market is
+/// refused instead of being looked up as a US symbol.
+pub fn hk_or_us_symbol(symbol: &str) -> Result<bool, McpError> {
+    let upper = symbol.trim().to_ascii_uppercase();
+    if upper.ends_with(".HK") {
+        Ok(true)
+    } else if upper.ends_with(".US") {
+        Ok(false)
+    } else {
+        Err(McpError::invalid_params(
+            format!(
+                "invalid symbol: {symbol:?}, short-selling data covers HK and US stocks only (e.g. 700.HK, AAPL.US)"
+            ),
+            None,
+        ))
     }
 }
 
@@ -394,6 +475,16 @@ mod tests {
         ] {
             assert_eq!(super::path_segment("id", ok).ok(), Some(ok), "{ok}");
         }
+    }
+
+    #[test]
+    fn short_selling_symbols_are_hk_or_us() {
+        assert!(super::hk_or_us_symbol("700.hk").expect("hk"), "HK is HK");
+        assert!(!super::hk_or_us_symbol("AAPL.US").expect("us"), "US is US");
+        assert!(
+            super::hk_or_us_symbol("600519.SH").is_err(),
+            "A-shares have no short-selling data"
+        );
     }
 
     /// SDK methods that interpolate their first argument into the request path.
@@ -629,6 +720,95 @@ mod tests {
             parse_trade_sessions(" INTRADAY ").unwrap(),
             TradeSessions::Intraday
         ));
+    }
+
+    #[test]
+    fn every_advertised_period_and_session_parses() {
+        for value in PERIOD_VALUES {
+            assert!(
+                parse_period(value).is_ok(),
+                "advertised period {value} must parse"
+            );
+        }
+        for value in MARKET_VALUES {
+            assert!(
+                parse_market(value).is_ok(),
+                "advertised market {value} must parse"
+            );
+        }
+        for value in TRADE_SESSIONS_VALUES {
+            assert!(
+                parse_trade_sessions(value).is_ok(),
+                "advertised trade_sessions {value} must parse"
+            );
+        }
+    }
+
+    #[test]
+    fn every_advertised_calc_index_parses() {
+        for value in CALC_INDEX_VALUES {
+            assert!(
+                parse_calc_index(value).is_ok(),
+                "advertised calc index {value} must parse"
+            );
+        }
+        assert_eq!(
+            CALC_INDEX_VALUES.len(),
+            CALC_INDEXES.len(),
+            "every calc index must be advertised exactly once"
+        );
+        for (name, _) in CALC_INDEXES {
+            assert!(
+                CALC_INDEX_VALUES.contains(name),
+                "calc index {name} must be advertised"
+            );
+        }
+    }
+
+    #[test]
+    fn every_advertised_warrant_filter_parses() {
+        for value in WARRANT_SORT_BY_VALUES {
+            assert!(
+                parse_warrant_sort_by(value).is_ok(),
+                "advertised sort_by {value} must parse"
+            );
+        }
+        for value in SORT_ORDER_VALUES {
+            assert!(
+                parse_sort_order_type(value).is_ok(),
+                "advertised sort_order {value} must parse"
+            );
+        }
+        for value in WARRANT_TYPE_VALUES {
+            assert!(
+                parse_warrant_type(value).is_ok(),
+                "advertised warrant_type {value} must parse"
+            );
+        }
+        for value in WARRANT_EXPIRY_DATE_VALUES {
+            assert!(
+                parse_warrant_expiry_date(value).is_ok(),
+                "advertised expiry_date {value} must parse"
+            );
+        }
+        for value in WARRANT_PRICE_TYPE_VALUES {
+            assert!(
+                parse_warrant_price_type(value).is_ok(),
+                "advertised price_type {value} must parse"
+            );
+        }
+        for value in WARRANT_STATUS_VALUES {
+            assert!(
+                parse_warrant_status(value).is_ok(),
+                "advertised status {value} must parse"
+            );
+        }
+        for value in SECURITY_LIST_CATEGORY_VALUES {
+            assert!(
+                parse_security_list_category(value).is_ok(),
+                "advertised category {value} must parse"
+            );
+        }
     }
 
     #[test]

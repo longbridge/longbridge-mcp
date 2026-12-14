@@ -100,12 +100,16 @@ pub struct FinancialStatementResponse {
 /// `financial_statement` kind, confirmed via a live US staging call.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct FinancialReportKeyMetricsResponse {
+    /// Reporting currency, e.g. "USD" (empty when upstream has none).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub currency: Option<String>,
+    /// Report period code, e.g. "af", "qf".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report: Option<String>,
+    /// Metric keys with no data across every period in `list`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub empty_fields: Option<Vec<String>>,
+    /// Periods with their key metrics, as upstream orders them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub list: Option<Vec<FinancialStatementPeriod>>,
 }
@@ -342,6 +346,7 @@ pub struct PortfolioRealizedPlResponse {
 /// One document in `etf_docs`'s `files[]`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct EtfDocFile {
+    /// Document title / file name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_name: Option<String>,
     /// Download URL.
@@ -361,6 +366,7 @@ pub struct EtfDocFile {
 /// Returned by `etf_docs`. US accounts only.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct EtfDocsResponse {
+    /// The ETF's documents (prospectus, reports, fact sheets, ...).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub files: Option<Vec<EtfDocFile>>,
 }

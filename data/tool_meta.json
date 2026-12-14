@@ -1,0 +1,814 @@
+{
+  "account_balance": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "ah_premium": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "ah_premium_intraday": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "alert_add": {
+    "domain": "watchlist_alerts",
+    "risk_tier": "R3"
+  },
+  "alert_delete": {
+    "domain": "watchlist_alerts",
+    "risk_tier": "R3"
+  },
+  "alert_disable": {
+    "domain": "watchlist_alerts",
+    "risk_tier": "R3"
+  },
+  "alert_enable": {
+    "domain": "watchlist_alerts",
+    "risk_tier": "R3"
+  },
+  "alert_list": {
+    "domain": "watchlist_alerts",
+    "risk_tier": "R2"
+  },
+  "anomaly": {
+    "domain": "market_data",
+    "risk_tier": "R1"
+  },
+  "authenticate": {
+    "domain": "identity",
+    "risk_tier": "R2"
+  },
+  "bank_cards": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "broker_holding": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "broker_holding_daily": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "broker_holding_detail": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "brokers": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "business_segments": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "business_segments_history": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "calc_indexes": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "cancel_order": {
+    "domain": "trade_execution",
+    "risk_tier": "R4"
+  },
+  "candlesticks": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "capital_distribution": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "capital_flow": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "cash_flow": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "company": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "consensus": {
+    "domain": "fundamentals",
+    "risk_tier": "R1"
+  },
+  "constituent": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "corp_action": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "coupon_orders": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "coupons": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "create_watchlist_group": {
+    "domain": "watchlist_alerts",
+    "risk_tier": "R3"
+  },
+  "dca_check": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "dca_create": {
+    "domain": "trade_execution",
+    "risk_tier": "R4"
+  },
+  "dca_history": {
+    "domain": "trade_query",
+    "risk_tier": "R2"
+  },
+  "dca_list": {
+    "domain": "trade_query",
+    "risk_tier": "R2"
+  },
+  "dca_pause": {
+    "domain": "trade_execution",
+    "risk_tier": "R4"
+  },
+  "dca_resume": {
+    "domain": "trade_execution",
+    "risk_tier": "R4"
+  },
+  "dca_stats": {
+    "domain": "trade_query",
+    "risk_tier": "R2"
+  },
+  "dca_stop": {
+    "domain": "trade_execution",
+    "risk_tier": "R4"
+  },
+  "dca_update": {
+    "domain": "trade_execution",
+    "risk_tier": "R4"
+  },
+  "delete_watchlist_group": {
+    "domain": "watchlist_alerts",
+    "risk_tier": "R3"
+  },
+  "deposits": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "depth": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "dividend": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "dividend_detail": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "edda_authorizations": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "edda_status": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "estimate_max_purchase_quantity": {
+    "domain": "trade_query",
+    "risk_tier": "R2"
+  },
+  "etf_docs": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "exchange_rate": {
+    "domain": "utility",
+    "risk_tier": "R0"
+  },
+  "executive": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "filings": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "finance_calendar": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "financial_report": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "financial_report_key_metrics": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "financial_report_latest": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "financial_report_snapshot": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "financial_statement": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "forecast_eps": {
+    "domain": "fundamentals",
+    "risk_tier": "R1"
+  },
+  "fund_analysis": {
+    "domain": "fund_data",
+    "risk_tier": "R0"
+  },
+  "fund_analysis_detail": {
+    "domain": "fund_data",
+    "risk_tier": "R0"
+  },
+  "fund_annual_returns": {
+    "domain": "fund_data",
+    "risk_tier": "R0"
+  },
+  "fund_cancel_order": {
+    "domain": "trade_execution",
+    "risk_tier": "R4"
+  },
+  "fund_detail": {
+    "domain": "fund_data",
+    "risk_tier": "R0"
+  },
+  "fund_filters": {
+    "domain": "fund_data",
+    "risk_tier": "R0"
+  },
+  "fund_holder": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "fund_holdings": {
+    "domain": "fund_data",
+    "risk_tier": "R0"
+  },
+  "fund_hot": {
+    "domain": "fund_data",
+    "risk_tier": "R1"
+  },
+  "fund_list": {
+    "domain": "fund_data",
+    "risk_tier": "R0"
+  },
+  "fund_nav": {
+    "domain": "fund_data",
+    "risk_tier": "R0"
+  },
+  "fund_nav_history": {
+    "domain": "fund_data",
+    "risk_tier": "R0"
+  },
+  "fund_nav_range": {
+    "domain": "fund_data",
+    "risk_tier": "R0"
+  },
+  "fund_order": {
+    "domain": "trade_query",
+    "risk_tier": "R2"
+  },
+  "fund_orders": {
+    "domain": "trade_query",
+    "risk_tier": "R2"
+  },
+  "fund_performance": {
+    "domain": "fund_data",
+    "risk_tier": "R0"
+  },
+  "fund_performance_comparison": {
+    "domain": "fund_data",
+    "risk_tier": "R0"
+  },
+  "fund_position": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "fund_position_dividends": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "fund_position_nav": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "fund_position_overview": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "fund_position_performance": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "fund_position_profits": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "fund_positions": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "fund_quarterly_returns": {
+    "domain": "fund_data",
+    "risk_tier": "R0"
+  },
+  "fund_stock_holdings": {
+    "domain": "fund_data",
+    "risk_tier": "R0"
+  },
+  "fund_submit_order": {
+    "domain": "trade_execution",
+    "risk_tier": "R4"
+  },
+  "fund_transactions": {
+    "domain": "trade_query",
+    "risk_tier": "R2"
+  },
+  "fund_trend": {
+    "domain": "fund_data",
+    "risk_tier": "R0"
+  },
+  "fund_validate_order": {
+    "domain": "trade_query",
+    "risk_tier": "R2"
+  },
+  "fx_rate": {
+    "domain": "utility",
+    "risk_tier": "R0"
+  },
+  "get_me": {
+    "domain": "identity",
+    "risk_tier": "R2"
+  },
+  "grid_cancel": {
+    "domain": "trade_execution",
+    "risk_tier": "R4"
+  },
+  "grid_detail": {
+    "domain": "trade_query",
+    "risk_tier": "R2"
+  },
+  "grid_list": {
+    "domain": "trade_query",
+    "risk_tier": "R2"
+  },
+  "grid_list_by_ids": {
+    "domain": "trade_query",
+    "risk_tier": "R2"
+  },
+  "grid_replace": {
+    "domain": "trade_execution",
+    "risk_tier": "R4"
+  },
+  "grid_restart": {
+    "domain": "trade_execution",
+    "risk_tier": "R4"
+  },
+  "grid_submit": {
+    "domain": "trade_execution",
+    "risk_tier": "R4"
+  },
+  "grid_suspend": {
+    "domain": "trade_execution",
+    "risk_tier": "R4"
+  },
+  "grid_symbol_info": {
+    "domain": "trade_query",
+    "risk_tier": "R2"
+  },
+  "grid_trigger_history": {
+    "domain": "trade_query",
+    "risk_tier": "R2"
+  },
+  "history_candlesticks_by_date": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "history_candlesticks_by_offset": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "history_executions": {
+    "domain": "trade_query",
+    "risk_tier": "R2"
+  },
+  "history_market_temperature": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "history_orders": {
+    "domain": "trade_query",
+    "risk_tier": "R2"
+  },
+  "industry_peers": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "industry_rank": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "industry_valuation": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "institution_rating": {
+    "domain": "fundamentals",
+    "risk_tier": "R1"
+  },
+  "institution_rating_detail": {
+    "domain": "fundamentals",
+    "risk_tier": "R1"
+  },
+  "institution_rating_history": {
+    "domain": "fundamentals",
+    "risk_tier": "R1"
+  },
+  "institution_rating_industry_rank": {
+    "domain": "fundamentals",
+    "risk_tier": "R1"
+  },
+  "institutional_views": {
+    "domain": "fundamentals",
+    "risk_tier": "R1"
+  },
+  "intraday": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "invest_relation": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "ipo_calendar": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "ipo_detail": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "ipo_listed": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "ipo_order_detail": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "ipo_orders": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "ipo_profit_loss": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "ipo_subscriptions": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "macrodata": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "macrodata_indicators": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "margin_ratio": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "market_status": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "market_temperature": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "news": {
+    "domain": "news_community",
+    "risk_tier": "R0"
+  },
+  "news_detail": {
+    "domain": "news_community",
+    "risk_tier": "R0"
+  },
+  "news_search": {
+    "domain": "news_community",
+    "risk_tier": "R0"
+  },
+  "now": {
+    "domain": "utility",
+    "risk_tier": "R0"
+  },
+  "operating": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "option_chain_expiry_date_list": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "option_chain_info_by_date": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "option_quote": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "option_volume": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "option_volume_daily": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "order_detail": {
+    "domain": "trade_query",
+    "risk_tier": "R2"
+  },
+  "participants": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "profit_analysis": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "profit_analysis_detail": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "profit_analysis_realized": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "quant_run": {
+    "domain": "screener_signals",
+    "risk_tier": "R1"
+  },
+  "quote": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "rank_categories": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "rank_list": {
+    "domain": "market_data",
+    "risk_tier": "R1"
+  },
+  "replace_order": {
+    "domain": "trade_execution",
+    "risk_tier": "R4"
+  },
+  "reward_records": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "risk_assessment": {
+    "domain": "identity",
+    "risk_tier": "R2"
+  },
+  "screener_indicators": {
+    "domain": "screener_signals",
+    "risk_tier": "R1"
+  },
+  "screener_recommend_strategies": {
+    "domain": "screener_signals",
+    "risk_tier": "R1"
+  },
+  "screener_search": {
+    "domain": "screener_signals",
+    "risk_tier": "R1"
+  },
+  "screener_strategy": {
+    "domain": "screener_signals",
+    "risk_tier": "R1"
+  },
+  "screener_user_strategies": {
+    "domain": "screener_signals",
+    "risk_tier": "R1"
+  },
+  "security_facts": {
+    "domain": "screener_signals",
+    "risk_tier": "R1"
+  },
+  "security_list": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "shareholder": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "shareholder_detail": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "shareholder_top": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "sharelist_add": {
+    "domain": "community_publish",
+    "risk_tier": "R3"
+  },
+  "sharelist_create": {
+    "domain": "community_publish",
+    "risk_tier": "R3"
+  },
+  "sharelist_delete": {
+    "domain": "community_publish",
+    "risk_tier": "R3"
+  },
+  "sharelist_detail": {
+    "domain": "news_community",
+    "risk_tier": "R0"
+  },
+  "sharelist_list": {
+    "domain": "news_community",
+    "risk_tier": "R0"
+  },
+  "sharelist_popular": {
+    "domain": "news_community",
+    "risk_tier": "R1"
+  },
+  "sharelist_remove": {
+    "domain": "community_publish",
+    "risk_tier": "R3"
+  },
+  "sharelist_sort": {
+    "domain": "community_publish",
+    "risk_tier": "R3"
+  },
+  "short_margin": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "short_positions": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "short_trades": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "signal_detail": {
+    "domain": "screener_signals",
+    "risk_tier": "R1"
+  },
+  "signals": {
+    "domain": "screener_signals",
+    "risk_tier": "R1"
+  },
+  "statement_export": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "statement_list": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "static_info": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "stock_positions": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "stock_transfers_in": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "stock_transfers_out": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
+  "submit_multileg_order": {
+    "domain": "trade_execution",
+    "risk_tier": "R4"
+  },
+  "submit_order": {
+    "domain": "trade_execution",
+    "risk_tier": "R4"
+  },
+  "today_executions": {
+    "domain": "trade_query",
+    "risk_tier": "R2"
+  },
+  "today_orders": {
+    "domain": "trade_query",
+    "risk_tier": "R2"
+  },
+  "top_movers": {
+    "domain": "market_data",
+    "risk_tier": "R1"
+  },
+  "topic": {
+    "domain": "news_community",
+    "risk_tier": "R0"
+  },
+  "topic_create": {
+    "domain": "community_publish",
+    "risk_tier": "R3"
+  },
+  "topic_create_reply": {
+    "domain": "community_publish",
+    "risk_tier": "R3"
+  },
+  "topic_detail": {
+    "domain": "news_community",
+    "risk_tier": "R0"
+  },
+  "topic_replies": {
+    "domain": "news_community",
+    "risk_tier": "R0"
+  },
+  "topic_search": {
+    "domain": "news_community",
+    "risk_tier": "R0"
+  },
+  "trade_stats": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "trades": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "trading_days": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "trading_session": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "update_watchlist_group": {
+    "domain": "watchlist_alerts",
+    "risk_tier": "R3"
+  },
+  "valuation": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "valuation_comparison": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "valuation_history": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "valuation_rank": {
+    "domain": "fundamentals",
+    "risk_tier": "R0"
+  },
+  "warrant_issuers": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "warrant_list": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "warrant_quote": {
+    "domain": "market_data",
+    "risk_tier": "R0"
+  },
+  "watchlist": {
+    "domain": "watchlist_alerts",
+    "risk_tier": "R2"
+  },
+  "withdrawals": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  }
+}

@@ -14,6 +14,11 @@ use crate::tools::support::parse::{parse_rfc3339, parse_rfc3339_end, path_segmen
 use crate::tools::support::tolerant::tolerant_option_i32;
 use crate::tools::tool_json;
 
+/// The `catalyst_type` values: the SDK's known
+/// [`FactType`](longbridge::signal::FactType) labels (its
+/// `Unknown` fallback is not a filter). Forwarded to the upstream unchanged.
+pub const CATALYST_TYPE_VALUES: &[&str] = &["News", "Fundamental", "Technical"];
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SignalsParam {
     /// Filter by security symbol, e.g. "AAPL.US" or "700.HK". If omitted, returns signals for all symbols.
@@ -23,13 +28,18 @@ pub struct SignalsParam {
     // name stays accepted so existing callers keep working.
     #[serde(alias = "symbol_name")]
     pub symbol: Option<String>,
-    /// Filter by strategy id (e.g., "buffett-value"). Preferred over the deprecated strategy_name; takes precedence when both are provided.
+    /// Filter by strategy id (e.g., "buffett-value"). If omitted, returns
+    /// signals from all strategies.
     pub strategy_id: Option<String>,
-    /// Filter by strategy name. If omitted, returns signals from all strategies.
+    // Superseded by `strategy_id`; still read so existing callers keep
+    // working, but no longer advertised (`strategy_id` wins when both are
+    // given).
+    #[schemars(skip)]
     pub strategy_name: Option<String>,
     /// Filter by the name of the factor that triggered the signal, e.g. "EARNINGS_RELEASED" or "macd_12_26_9" — not the display label returned in key_catalyst. If omitted, signals with any catalyst name are returned.
     pub catalyst_name: Option<String>,
-    /// Filter by the catalyst type that triggered the signal, e.g. "News", "Fundamental", "Technical". If omitted, signals with any catalyst type are returned.
+    /// Filter by the kind of catalyst that triggered the signal. If omitted, signals with any catalyst type are returned.
+    #[schemars(extend("enum" = CATALYST_TYPE_VALUES))]
     pub catalyst_type: Option<String>,
     /// Filter records created at or after this time. ISO 8601 datetime with timezone, e.g. 2024-01-15T10:30:00Z. If omitted, no lower bound.
     pub start_time: Option<String>,
@@ -39,6 +49,7 @@ pub struct SignalsParam {
     /// signal is ~5KB); page with offset for more.
     #[serde(default, deserialize_with = "tolerant_option_i32")]
     #[schemars(extend("default" = 5))]
+    #[schemars(range(min = 1, max = 500))]
     pub limit: Option<i32>,
     /// Number of results to skip for pagination. Defaults to 0.
     #[serde(default, deserialize_with = "tolerant_option_i32")]
@@ -57,12 +68,15 @@ pub struct SecurityFactsParam {
     /// Security symbol to query, e.g. "AAPL.US" or "700.HK".
     pub symbol: String,
     /// The optional start time of the fact query, formatted as 2006-01-02T15:04:05Z in UTC Timezone. If left empty, the query will include the earliest available data.
-    pub begin_time: Option<String>,
+    // Published as `begin_time` before the parameter dictionary.
+    #[serde(alias = "begin_time")]
+    pub start_time: Option<String>,
     /// The end time of the fact to be queried, formatted as 2006-01-02T15:04:05Z in UTC Timezone. If left empty, the query will default to retrieving the latest data.
     pub end_time: Option<String>,
     /// The maximum number of facts to return. If the number of facts in the time range exceeds this limit, only the latest 'limit' facts will be returned. Defaults to 3 (each fact is several KB); page back with end_time for older ones.
     #[serde(default, deserialize_with = "tolerant_option_i32")]
     #[schemars(extend("default" = 3))]
+    #[schemars(range(min = 1, max = 1000))]
     pub limit: Option<i32>,
 }
 
@@ -164,7 +178,7 @@ pub async fn security_facts(
     let facts = ctx
         .security_facts(SecurityFactsOptions {
             symbol: p.symbol,
-            begin_time: p.begin_time.as_deref().map(parse_rfc3339).transpose()?,
+            begin_time: p.start_time.as_deref().map(parse_rfc3339).transpose()?,
             end_time: p.end_time.as_deref().map(parse_rfc3339_end).transpose()?,
             // Each fact carries several KB of analysis, so the upstream default
             // of 100 is ~1.2MB, far past what a client accepts in one result.
@@ -180,7 +194,42 @@ pub async fn security_facts(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn security_facts_accepts_begin_time_for_start_time() {
+        let p: super::SecurityFactsParam = serde_json::from_value(serde_json::json!({
+            "symbol": "AAPL.US",
+            "begin_time": "2026-01-01T00:00:00Z",
+        }))
+        .expect("begin_time must still deserialize");
+        assert_eq!(
+            p.start_time.as_deref(),
+            Some("2026-01-01T00:00:00Z"),
+            "begin_time fills start_time"
+        );
+    }
+
+    use std::str::FromStr;
+
+    use longbridge::signal::FactType;
+
     use super::*;
+
+    #[test]
+    fn every_advertised_catalyst_type_is_a_known_fact_type() {
+        for value in CATALYST_TYPE_VALUES {
+            let parsed = FactType::from_str(value).expect("advertised catalyst type must parse");
+            assert_ne!(
+                parsed,
+                FactType::Unknown,
+                "catalyst type {value} must be a known fact type"
+            );
+            assert_eq!(
+                parsed.to_string(),
+                *value,
+                "catalyst type {value} must be the SDK's own spelling"
+            );
+        }
+    }
 
     #[test]
     fn signals_accepts_symbol_and_the_old_symbol_name() {

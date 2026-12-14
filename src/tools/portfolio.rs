@@ -15,20 +15,24 @@ use crate::tools::tool_json;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ProfitAnalysisParam {
-    /// Start date (yyyy-mm-dd). Must be paired with `end`; passing only one returns empty results.
-    pub start: Option<String>,
-    /// End date (yyyy-mm-dd). Must be paired with `start`; passing only one returns empty results.
-    pub end: Option<String>,
+    /// Start date (yyyy-mm-dd). Must be paired with `end_date`; passing only one returns empty results.
+    #[serde(alias = "start")]
+    pub start_date: Option<String>,
+    /// End date (yyyy-mm-dd). Must be paired with `start_date`; passing only one returns empty results.
+    #[serde(alias = "end")]
+    pub end_date: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ProfitAnalysisDetailParam {
     /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
     pub symbol: String,
-    /// Start date (yyyy-mm-dd). Must be paired with `end`; passing only one returns empty results.
-    pub start: Option<String>,
-    /// End date (yyyy-mm-dd). Must be paired with `start`; passing only one returns empty results.
-    pub end: Option<String>,
+    /// Start date (yyyy-mm-dd). Must be paired with `end_date`; passing only one returns empty results.
+    #[serde(alias = "start")]
+    pub start_date: Option<String>,
+    /// End date (yyyy-mm-dd). Must be paired with `start_date`; passing only one returns empty results.
+    #[serde(alias = "end")]
+    pub end_date: Option<String>,
 }
 
 fn date_to_unix(s: &str, end_of_day: bool) -> Result<i64, McpError> {
@@ -72,12 +76,12 @@ pub async fn profit_analysis(
     let client = mctx.create_http_client();
 
     let start_ts = p
-        .start
+        .start_date
         .as_deref()
         .map(|s| date_to_unix(s, false))
         .transpose()?;
     let end_ts = p
-        .end
+        .end_date
         .as_deref()
         .map(|s| date_to_unix(s, true))
         .transpose()?;
@@ -153,12 +157,12 @@ pub async fn profit_analysis_detail(
     let client = mctx.create_http_client();
 
     let start_ts = p
-        .start
+        .start_date
         .as_deref()
         .map(|s| date_to_unix(s, false))
         .transpose()?;
     let end_ts = p
-        .end
+        .end_date
         .as_deref()
         .map(|s| date_to_unix(s, true))
         .transpose()?;
@@ -187,9 +191,13 @@ pub async fn profit_analysis_detail(
 pub struct ProfitAnalysisRealizedParam {
     /// Currency to report in, e.g. "USD" (default: "USD"). US accounts only.
     pub currency: Option<String>,
-    /// Filter by category: "STOCK", "OPTION", "CRYPTO", or omit for all.
+    /// Filter by asset category. Omit (or `ALL`) for all.
+    #[schemars(extend("enum" = CATEGORY_VALUES))]
     pub category: Option<String>,
 }
+
+/// The `category` names `map_realized_pl_category` maps to a backend code.
+pub const CATEGORY_VALUES: &[&str] = &["STOCK", "OPTION", "CRYPTO", "ALL"];
 
 /// Maps a friendly category name to the numeric-string code the backend
 /// actually accepts. The SDK's own doc comment on `GetUSRealizedPLOptions`
@@ -248,10 +256,163 @@ mod tests {
     }
 
     #[test]
+    fn every_advertised_category_maps_to_a_backend_code() {
+        let codes: Vec<String> = CATEGORY_VALUES
+            .iter()
+            .map(|c| map_realized_pl_category(c))
+            .collect();
+        assert_eq!(
+            codes,
+            ["1", "2", "3", ""],
+            "each category must map to its code"
+        );
+    }
+
+    #[test]
     fn map_realized_pl_category_passes_through_unrecognized_values() {
         // Callers who already send a numeric code, or any future
         // backend-defined value, must not be silently altered.
         assert_eq!(map_realized_pl_category("1"), "1");
         assert_eq!(map_realized_pl_category("something-else"), "something-else");
+    }
+
+    /// Deserialize `value` into `T`, naming `what` on failure.
+    fn parse<T>(what: &str, value: serde_json::Value) -> T
+    where
+        T: serde::de::DeserializeOwned,
+    {
+        serde_json::from_value(value).unwrap_or_else(|e| panic!("{what} must deserialize: {e}"))
+    }
+
+    /// The range and page-size parameters renamed to the shared dictionary
+    /// (`start_date`/`end_date`, `start_time`/`end_time`, `page_size`) still
+    /// read the names they were published under.
+    #[test]
+    fn renamed_range_and_page_params_read_their_old_names() {
+        use serde_json::json;
+
+        use crate::tools::{atm, fund, ipo, reward, trade};
+
+        let p: ProfitAnalysisParam = parse(
+            "profit_analysis",
+            json!({"start": "2026-01-01", "end": "2026-01-31"}),
+        );
+        assert_eq!(
+            (p.start_date.as_deref(), p.end_date.as_deref()),
+            (Some("2026-01-01"), Some("2026-01-31")),
+            "profit_analysis start/end"
+        );
+        let p: ProfitAnalysisDetailParam = parse(
+            "profit_analysis_detail",
+            json!({"symbol": "700.HK", "start": "2026-01-01", "end": "2026-01-31"}),
+        );
+        assert_eq!(
+            (p.start_date.as_deref(), p.end_date.as_deref()),
+            (Some("2026-01-01"), Some("2026-01-31")),
+            "profit_analysis_detail start/end"
+        );
+
+        let old_at = json!({"start_at": "2026-01-01", "end_at": "2026-01-31"});
+        let p: trade::CashFlowParam = parse("cash_flow", old_at.clone());
+        assert_eq!(
+            (p.start_time.as_str(), p.end_time.as_str()),
+            ("2026-01-01", "2026-01-31"),
+            "cash_flow start_at/end_at"
+        );
+        let p: trade::HistoryOrdersParam = parse("history_orders", old_at.clone());
+        assert_eq!(
+            (p.start_time.as_str(), p.end_time.as_str()),
+            ("2026-01-01", "2026-01-31"),
+            "history_orders start_at/end_at"
+        );
+        let p: trade::HistoryExecutionsParam = parse("history_executions", old_at);
+        assert_eq!(
+            (p.start_time.as_str(), p.end_time.as_str()),
+            ("2026-01-01", "2026-01-31"),
+            "history_executions start_at/end_at"
+        );
+
+        let old_range = json!({"start": "2026-01-01", "end": "2026-01-31", "size": 7});
+        let want = (Some("2026-01-01"), Some("2026-01-31"), Some(7));
+        let p: atm::WithdrawalParam = parse("withdrawals", old_range.clone());
+        assert_eq!(
+            (p.start_time.as_deref(), p.end_time.as_deref(), p.page_size),
+            want,
+            "withdrawals"
+        );
+        let p: atm::DepositParam = parse("deposits", old_range.clone());
+        assert_eq!(
+            (p.start_time.as_deref(), p.end_time.as_deref(), p.page_size),
+            want,
+            "deposits"
+        );
+        let p: atm::StockTransferInParam = parse("stock_transfers_in", old_range.clone());
+        assert_eq!(
+            (p.start_time.as_deref(), p.end_time.as_deref(), p.page_size),
+            want,
+            "stock_transfers_in"
+        );
+        let p: atm::StockTransferOutParam = parse("stock_transfers_out", old_range.clone());
+        assert_eq!(
+            (p.start_time.as_deref(), p.end_time.as_deref(), p.page_size),
+            want,
+            "stock_transfers_out"
+        );
+        let p: reward::RewardRecordsParam = parse("reward_records", old_range);
+        assert_eq!(
+            (p.start_time.as_deref(), p.end_time.as_deref(), p.page_size),
+            want,
+            "reward_records"
+        );
+
+        let p: reward::CouponsParam = parse("coupons", json!({"size": 7}));
+        assert_eq!(p.page_size, Some(7), "coupons size");
+        let p: ipo::IpoOrdersParam = parse("ipo_orders", json!({"size": 7}));
+        assert_eq!(p.page_size, Some(7), "ipo_orders size");
+        let p: ipo::IpoProfitLossParam = parse("ipo_profit_loss", json!({"size": 7}));
+        assert_eq!(p.page_size, Some(7), "ipo_profit_loss size");
+
+        let p: fund::CounterIdPageParam = parse(
+            "fund_annual_returns",
+            json!({"counter_id": "UT/FD/X", "size": 7}),
+        );
+        assert_eq!(p.page_size, Some(7), "fund page size");
+        let p: fund::FundPositionParam = parse(
+            "fund_position",
+            json!({"counter_id": "UT/FD/X", "start": "2026-01-01", "end": "2026-01-31"}),
+        );
+        assert_eq!(
+            (p.start_date.as_deref(), p.end_date.as_deref()),
+            (Some("2026-01-01"), Some("2026-01-31")),
+            "fund_position start/end"
+        );
+        let p: fund::FundPositionProfitsParam = parse(
+            "fund_position_profits",
+            json!({"counter_id": "UT/FD/X", "start": "2026-01-01", "end": "2026-01-31", "size": 7}),
+        );
+        assert_eq!(
+            (p.start_date.as_deref(), p.end_date.as_deref(), p.page_size),
+            (Some("2026-01-01"), Some("2026-01-31"), Some(7)),
+            "fund_position_profits start/end/size"
+        );
+        let unix = json!({"counter_id": "UT/FD/X", "start": 1, "end": 2, "size": 7});
+        let p: fund::FundPositionDividendsParam = parse("fund_position_dividends", unix.clone());
+        assert_eq!(
+            (p.start_time, p.end_time, p.page_size),
+            (Some(1), Some(2), Some(7)),
+            "fund_position_dividends"
+        );
+        let p: fund::FundOrdersParam = parse("fund_orders", unix.clone());
+        assert_eq!(
+            (p.start_time, p.end_time, p.page_size),
+            (Some(1), Some(2), Some(7)),
+            "fund_orders"
+        );
+        let p: fund::FundTransactionsParam = parse("fund_transactions", unix);
+        assert_eq!(
+            (p.start_time, p.end_time, p.page_size),
+            (Some(1), Some(2), Some(7)),
+            "fund_transactions"
+        );
     }
 }
