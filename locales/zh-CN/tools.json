@@ -40,9 +40,9 @@
     },
     "watchlist": {
       "title": "自选列表",
-      "description": "列出用户的自选股：每只自选证券只出现一次，并附带所在分组。用于查看自选内容，或为 update_watchlist_group、delete_watchlist_group 查找分组 id；社区股票清单请用 sharelist_list。返回 {groups[]{id, name, all}, securities[]{symbol, name, watched_price, watched_at, is_pinned, group_ids[]}, total, has_more, next_offset}；group_ids 不含全部分组（all: true，包含所有证券）。每次最多 150 只：has_more 为 true 时，用 offset=next_offset 和相同筛选条件再次调用。",
+      "description": "列出用户的自选股：每只自选证券只出现一次，并附带所在分组。用于查看自选内容，或为 update_watchlist_group、delete_watchlist_group 查找分组 id；社区股票清单请用 sharelist_list。返回 {groups[]{id, name, all}, securities[]{symbol, name, watched_price, watched_at, is_pinned, group_ids[]}, total, has_more, next_offset}；group_ids 不含全部分组（all: true，包含所有证券）。total 是筛选后的证券数。每次最多 150 只：has_more 为 true 时，用 offset=next_offset 和相同筛选条件再次调用。",
       "properties": {
-        "group": "只返回这个分组的证券：分组 id 或名称（不区分大小写），取自 groups。",
+        "group": "只返回这个分组的证券：分组 id 或名称（不区分大小写），取自 groups。\"all\" 表示包含全部证券的分组；分组重名时请用 id。",
         "market": "只保留该市场的证券：US、HK、CN（.SH / .SZ）或 SG。",
         "fields": "\"full\"（默认）或 \"symbol\"（每只证券只返回代码、名称和 groups）。",
         "offset": "跳过的证券数（默认 0）。取下一页时传上一次的 next_offset。",

@@ -40,9 +40,9 @@
     },
     "watchlist": {
       "title": "ウォッチリスト",
-      "description": "ユーザーのウォッチリストを一覧表示します。各銘柄は 1 回だけ、所属グループ付きで出ます。内容の確認や、update_watchlist_group・delete_watchlist_group に渡すグループ id の確認に使います。コミュニティリストは sharelist_list。{groups[]{id, name, all}, securities[]{symbol, name, watched_price, watched_at, is_pinned, group_ids[]}, total, has_more, next_offset} を返します。group_ids には全銘柄を含む all グループ（all: true）は含まれません。1 回最大 150 銘柄：has_more が true の間は offset=next_offset と同じ条件で再度呼び出してください。",
+      "description": "ユーザーのウォッチリストを一覧表示します。各銘柄は 1 回だけ、所属グループ付きで出ます。内容の確認や、update_watchlist_group・delete_watchlist_group に渡すグループ id の確認に使います。コミュニティリストは sharelist_list。{groups[]{id, name, all}, securities[]{symbol, name, watched_price, watched_at, is_pinned, group_ids[]}, total, has_more, next_offset} を返します。group_ids には全銘柄を含む all グループ（all: true）は含まれません。total は絞り込み後の銘柄数です。1 回最大 150 銘柄：has_more が true の間は offset=next_offset と同じ条件で再度呼び出してください。",
       "properties": {
-        "group": "このグループの銘柄のみ：groups にある id または名前（大文字小文字を区別しない）。",
+        "group": "このグループの銘柄のみ：groups にある id または名前（大文字小文字を区別しない）。\"all\" は全銘柄を含むグループです。同名のグループがある場合は id を使ってください。",
         "market": "この市場の銘柄のみ：US、HK、CN（.SH / .SZ）または SG。",
         "fields": "\"full\"（デフォルト）または \"symbol\"（銘柄ごとにコード・名前・groups のみ）。",
         "offset": "スキップする銘柄数（デフォルト 0）。次ページは前回の next_offset を指定。",

@@ -1481,6 +1481,7 @@ pub async fn history_market_temperature(
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct WatchlistParam {
     /// Only securities in this group: its id or name (case-insensitive), from `groups`.
+    /// `"all"` is the group holding every security; use the id when two groups share a name.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub group: Option<String>,
     /// Only securities of this market. `CN` is the .SH and .SZ symbols.

@@ -3554,7 +3554,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::quote::WatchlistResponse>(),
-        description = "List the user's watchlist: every watched security once, with the groups it is in. Use it to read watchlist contents or find a group id for update_watchlist_group or delete_watchlist_group; community lists are sharelist_list. Returns {groups[]{id, name, all}, securities[]{symbol, name, watched_price, watched_at, is_pinned, group_ids[]}, total, has_more, next_offset}; group_ids omit the all group (all: true), which holds everything. At most 150 per call: while has_more, repeat with offset=next_offset and the same filters."
+        description = "List the user's watchlist: every watched security once, with the groups it is in. Use it to read watchlist contents or find a group id for update_watchlist_group or delete_watchlist_group; community lists are sharelist_list. Returns {groups[]{id, name, all}, securities[]{symbol, name, watched_price, watched_at, is_pinned, group_ids[]}, total, has_more, next_offset}; group_ids omit the all group (all: true), which holds everything. total counts the securities the filters keep. At most 150 per call: while has_more, repeat with offset=next_offset and the same filters."
     )]
     async fn watchlist(
         &self,
