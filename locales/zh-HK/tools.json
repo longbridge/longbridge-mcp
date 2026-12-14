@@ -20,10 +20,10 @@
     },
     "security_list": {
       "title": "證券列表",
-      "description": "獲取指定市場的證券列表。支援市場：US、HK、CN、SG。category 當前僅支援 \"Overnight\"（預設）。page：頁碼（從1開始，預設1）。count：每頁筆數（預設50）。返回 {total, page, count, items[]{symbol, name_en, name_cn}}。",
+      "description": "獲取指定市場（US、HK、CN、SG）的證券列表，用於取得全部代碼而非篩選結果（篩選用 screener_search）。不傳 category 返回該市場全部證券（含窩輪等衍生品）；category 為 \"Overnight\" 時只返回可夜盤交易的證券。page：頁碼（從1開始，預設1）。count：每頁筆數（預設50）。返回 {total, page, count, items[]{symbol, name_en, name_cn}}。",
       "properties": {
         "market": "市場代碼：US、HK、CN、SG",
-        "category": "類別篩選，當前僅支援 \"Overnight\"（預設）",
+        "category": "不傳返回全部證券（含窩輪等衍生品）；\"Overnight\" 只返回可夜盤交易的證券",
         "page": "頁碼，從1開始，預設1",
         "count": "每頁返回筆數，預設50"
       }

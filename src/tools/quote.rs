@@ -22,6 +22,7 @@ use crate::tools::support::tolerant::{
     tolerant_bool, tolerant_i64, tolerant_option_string, tolerant_option_usize,
     tolerant_option_vec_i32, tolerant_option_vec_string, tolerant_usize, tolerant_vec_string,
 };
+use crate::tools::support::upstream_pace;
 use crate::tools::tool_json;
 use serde_json::Value;
 
@@ -297,8 +298,9 @@ pub struct SecurityListParam {
     /// Market code.
     #[schemars(extend("enum" = MARKET_VALUES))]
     pub market: String,
-    /// Category filter.
-    #[schemars(extend("enum" = SECURITY_LIST_CATEGORY_VALUES, "default" = "Overnight"))]
+    /// Omit for every security of the market, warrants and other derivatives
+    /// included; `Overnight` for those tradable overnight.
+    #[schemars(extend("enum" = SECURITY_LIST_CATEGORY_VALUES))]
     pub category: Option<String>,
     /// Page number, 1-based (default: 1)
     #[serde(default, deserialize_with = "tolerant_option_usize")]
@@ -1777,6 +1779,11 @@ pub async fn filings(
     p: SymbolParam,
 ) -> Result<CallToolResult, McpError> {
     let ctx = mctx.get_quote_context().await;
+    upstream_pace::wait_turn(
+        &upstream_pace::member_of(&mctx.token),
+        upstream_pace::FILINGS,
+    )
+    .await;
     let result = ctx.filings(p.symbol).await.map_err(|e| {
         mctx.evict_quote_context();
         Error::longbridge(e)

@@ -3743,7 +3743,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::quote::SecurityListResponse>(),
-        description = "Get security list for a market. Supports market: US, HK, CN, SG. category: \"Overnight\" (default). page: 1-based page number (default 1). count: records per page (default 50). Returns {total, page, count, items[]{symbol, name_en, name_cn}}."
+        description = "Get the list of securities in a market (US, HK, CN, SG), for every symbol rather than a filtered set (screener_search filters). Omit category for every security, warrants and other derivatives included; category \"Overnight\" keeps those tradable overnight. page: 1-based page number (default 1). count: records per page (default 50). Returns {total, page, count, items[]{symbol, name_en, name_cn}}."
     )]
     async fn security_list(
         &self,

@@ -20,10 +20,10 @@
     },
     "security_list": {
       "title": "证券列表",
-      "description": "获取指定市场的证券列表。支持市场：US、HK、CN、SG。category 当前仅支持 \"Overnight\"（默认）。page：页码（从1开始，默认1）。count：每页条数（默认50）。返回 {total, page, count, items[]{symbol, name_en, name_cn}}。",
+      "description": "获取指定市场（US、HK、CN、SG）的证券列表，用于拿到全部代码而非筛选结果（筛选用 screener_search）。不传 category 返回该市场全部证券（含窝轮等衍生品）；category 为 \"Overnight\" 时只返回可夜盘交易的证券。page：页码（从1开始，默认1）。count：每页条数（默认50）。返回 {total, page, count, items[]{symbol, name_en, name_cn}}。",
       "properties": {
         "market": "市场代码：US、HK、CN、SG",
-        "category": "类别筛选，当前仅支持 \"Overnight\"（默认）",
+        "category": "不传返回全部证券（含窝轮等衍生品）；\"Overnight\" 只返回可夜盘交易的证券",
         "page": "页码，从1开始，默认1",
         "count": "每页返回条数，默认50"
       }

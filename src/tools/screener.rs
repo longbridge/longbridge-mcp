@@ -20,6 +20,7 @@ use crate::error::Error;
 use crate::tools::support::http_client::http_get_tool;
 use crate::tools::support::parse;
 use crate::tools::support::parse::MARKET_VALUES;
+use crate::tools::support::upstream_pace;
 
 /// The `sort_order` values [`sort_order_code`] accepts, most used first.
 pub const SORT_ORDER_VALUES: &[&str] = &["desc", "asc"];
@@ -351,7 +352,9 @@ pub struct ScreenerSearchParam {
     #[schemars(extend("enum" = SORT_ORDER_VALUES, "default" = "desc"))]
     pub sort_order: Option<String>,
 
-    /// Page number, 0-based (default: 0)
+    /// Page number, 0-based (default: 0). Narrow the conditions instead of
+    /// walking every page: calls beyond about 2 a second queue behind each
+    /// other. For every symbol of a market, use security_list.
     pub page: Option<u32>,
     /// Page size (default: 20, max: 100)
     // Published as `size` before the parameter dictionary.
@@ -539,6 +542,11 @@ pub async fn screener_search(
         "size": p.page_size.unwrap_or(20),
     });
 
+    upstream_pace::wait_turn(
+        &upstream_pace::member_of(&mctx.token),
+        upstream_pace::SCREENER_SEARCH,
+    )
+    .await;
     let resp: String = match client
         .request(Method::POST, "/v1/quote/ai/screener/search")
         .body(longbridge::httpclient::Json(body))

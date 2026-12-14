@@ -9,7 +9,7 @@ use rmcp::serde::Deserialize;
 use crate::error::{Error, sanitize_longbridge_error};
 use crate::serialize::{convert_unix_paths, transform_json};
 use crate::tools::support::exchange_time::localize_tool_output;
-use crate::tools::support::parse;
+use crate::tools::support::{parse, upstream_pace};
 use crate::tools::{is_backoff, rate_limit_delay};
 
 /// Days covered by one call; a longer window is cut here and marked partial.
@@ -115,13 +115,18 @@ struct DayError {
 /// GET one page of the calendar. A rate-limited (or otherwise retryable)
 /// request waits the delay the upstream suggests and is sent again, up to
 /// [`ATTEMPTS`] times: the days are fetched side by side, so a burst can
-/// briefly exceed the gateway's per-second limit.
+/// briefly exceed the gateway's per-second limit. Each request first waits
+/// its turn in the member's pace for this endpoint (`support::upstream_pace`),
+/// shared with the member's other calls, so a burst queues instead of being
+/// refused.
 async fn fetch_page(
     mctx: &crate::tools::McpContext,
     params: &[(&str, &str)],
 ) -> Result<serde_json::Value, DayError> {
+    let member = upstream_pace::member_of(&mctx.token);
     let mut attempt = 1;
     loop {
+        upstream_pace::wait_turn(&member, upstream_pace::FINANCE_CALENDAR).await;
         // A fresh client per request: the upstream closes the connection after
         // each response, so a reused one fails with SendRequest.
         let resp = mctx
