@@ -41,18 +41,46 @@ tokio::task_local! {
     /// tool call (e.g. server init), in which case no tag is added.
     pub(crate) static CURRENT_TOOL: &'static str;
 
-    /// Server-side rate-limit retry slot, scoped by `call_tool` around the
-    /// first attempt of a read-only tool. When that attempt fails with a
-    /// backoff-class error, [`measured_tool_call`] records the suggested delay
-    /// here *instead of* counting the failure, and `call_tool` retries once.
+    /// Server-side rate-limit retry slot, scoped by `call_tool` around each
+    /// attempt of a read-only tool that may still be retried. When that attempt
+    /// fails with a backoff-class error, [`measured_tool_call`] records the
+    /// suggested delay here *instead of* counting the failure, and `call_tool`
+    /// tries again (see [`RATE_LIMIT_ATTEMPTS`]).
     static BACKOFF_RETRY: std::cell::Cell<Option<std::time::Duration>>;
 }
 
-/// Delay before the single server-side retry when the upstream message gives
-/// no usable hint, and the bounds applied to a hint it does give.
+/// Delay before a server-side retry when the upstream message gives no usable
+/// hint, and the bounds applied to a hint it does give.
 const BACKOFF_DEFAULT: std::time::Duration = std::time::Duration::from_millis(500);
 const BACKOFF_MIN: std::time::Duration = std::time::Duration::from_millis(200);
 const BACKOFF_MAX: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Attempts a read-only call gets when the upstream rate-limits it: the first
+/// and up to three retries, each after the suggested delay plus a random share
+/// of it, all within [`RATE_LIMIT_BUDGET`].
+///
+/// The gateway limits each member per endpoint (about 2 calls a second for
+/// the screener and filings). Clients call tools in parallel, so the calls of
+/// one burst failed together and, retried once after the same delay, failed
+/// together again: in the week to 2026-12-14 about 95% of `screener_search`
+/// and `filings` failures were these 429s. The jitter spreads a burst out.
+/// It is per request on purpose: the server keeps no state between calls and
+/// runs as several replicas, so it cannot pace a member across them. A member
+/// over the limit for longer than the budget still meets the gateway's 429.
+const RATE_LIMIT_ATTEMPTS: usize = 4;
+
+/// The longest a read-only call spends waiting on rate-limit retries.
+const RATE_LIMIT_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// `delay` plus a random share of it, up to double: calls of one burst that
+/// were refused together come back at different times.
+fn jittered(delay: std::time::Duration) -> std::time::Duration {
+    use std::hash::{BuildHasher, Hasher};
+    let random = std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish();
+    delay + delay.mul_f64((random % 1_000) as f64 / 1_000.0)
+}
 
 /// How long to wait before retrying a rate-limited call. Reads the wait the
 /// upstream suggests — "请 0.4 秒后重试" (429002; also the traditional-Chinese
@@ -8066,25 +8094,38 @@ impl ServerHandler for Longbridge {
                     .await
                     .map(|result| wrap_argument_error(&name, complete_result(result)));
             }
-            // Read-only tools get one server-side retry on an upstream rate
+            // Read-only tools are retried server-side on an upstream rate
             // limit (429002/429003), which otherwise surfaces to the model as
-            // an error it has to retry itself. Writes are never retried.
-            let first = ToolCallContext::new(self, request.clone(), context.clone());
-            let (result, delay) = BACKOFF_RETRY
-                .scope(std::cell::Cell::new(None), async {
-                    let result = cached_router().call(first).await;
-                    (result, BACKOFF_RETRY.with(std::cell::Cell::get))
-                })
-                .await;
-            let Some(delay) = delay else {
-                return result.map(|result| wrap_argument_error(&name, complete_result(result)));
-            };
-            crate::metrics::record_backoff_retry(request.name.as_ref());
-            tokio::time::sleep(delay).await;
-            cached_router()
-                .call(ToolCallContext::new(self, request, context))
-                .await
-                .map(|result| wrap_argument_error(&name, complete_result(result)))
+            // an error it has to retry itself; see RATE_LIMIT_ATTEMPTS. Writes
+            // are never retried. An attempt is armed for a retry only while
+            // another one still fits the budget, so the last attempt is
+            // counted (and reaches the client) as it comes back.
+            let started = tokio::time::Instant::now();
+            let mut attempt = 1;
+            loop {
+                let call = ToolCallContext::new(self, request.clone(), context.clone());
+                let armed = attempt < RATE_LIMIT_ATTEMPTS
+                    && started.elapsed() + 2 * BACKOFF_MAX <= RATE_LIMIT_BUDGET;
+                if !armed {
+                    return cached_router()
+                        .call(call)
+                        .await
+                        .map(|result| wrap_argument_error(&name, complete_result(result)));
+                }
+                let (result, delay) = BACKOFF_RETRY
+                    .scope(std::cell::Cell::new(None), async {
+                        let result = cached_router().call(call).await;
+                        (result, BACKOFF_RETRY.with(std::cell::Cell::get))
+                    })
+                    .await;
+                let Some(delay) = delay else {
+                    return result
+                        .map(|result| wrap_argument_error(&name, complete_result(result)));
+                };
+                crate::metrics::record_backoff_retry(request.name.as_ref());
+                tokio::time::sleep(jittered(delay)).await;
+                attempt += 1;
+            }
         });
         crate::metrics::CURRENT_CLIENT
             .scope(client, async {
@@ -10873,6 +10914,25 @@ mod tool_error_tests {
             .await
             .unwrap();
         assert_eq!(result.is_error, Some(true));
+    }
+
+    #[test]
+    fn a_retry_waits_the_suggested_delay_plus_a_random_share_of_it() {
+        let delay = std::time::Duration::from_millis(400);
+        let waits: std::collections::BTreeSet<_> =
+            (0..50).map(|_| super::jittered(delay)).collect();
+        assert!(
+            waits.iter().all(|w| *w >= delay && *w <= 2 * delay),
+            "between the delay and twice it: {waits:?}"
+        );
+        assert!(
+            waits.len() > 1,
+            "calls refused together come back at different times"
+        );
+        assert!(
+            super::RATE_LIMIT_ATTEMPTS > 2 && super::RATE_LIMIT_BUDGET >= 2 * super::BACKOFF_MAX,
+            "room for more than one retry within the budget"
+        );
     }
 
     #[test]

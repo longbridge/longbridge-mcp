@@ -9,7 +9,7 @@ use rmcp::serde::Deserialize;
 use crate::error::{Error, sanitize_longbridge_error};
 use crate::serialize::{convert_unix_paths, transform_json};
 use crate::tools::support::exchange_time::localize_tool_output;
-use crate::tools::support::{parse, upstream_pace};
+use crate::tools::support::parse;
 use crate::tools::{is_backoff, rate_limit_delay};
 
 /// Days covered by one call; a longer window is cut here and marked partial.
@@ -112,21 +112,50 @@ struct DayError {
     reason: String,
 }
 
+/// The time between two calendar requests of one call. The gateway allows a
+/// member about 10 a second (read off production, 2026-12-14); since #228
+/// fetched the days side by side, 43% of the calendar's gateway calls from
+/// ChatGPT were 429s, retried until they passed.
+const REQUEST_SPACING: std::time::Duration = std::time::Duration::from_millis(110);
+
+/// Spaces the requests of one `finance_calendar` call. It lives for that call
+/// only: the server keeps no state between calls.
+struct Pace {
+    next: std::sync::Mutex<tokio::time::Instant>,
+}
+
+impl Pace {
+    fn new() -> Self {
+        Self {
+            next: std::sync::Mutex::new(tokio::time::Instant::now()),
+        }
+    }
+
+    /// Waits until this call may send its next request.
+    async fn turn(&self) {
+        let at = {
+            let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
+            let at = (*next).max(tokio::time::Instant::now());
+            *next = at + REQUEST_SPACING;
+            at
+        };
+        tokio::time::sleep_until(at).await;
+    }
+}
+
 /// GET one page of the calendar. A rate-limited (or otherwise retryable)
 /// request waits the delay the upstream suggests and is sent again, up to
 /// [`ATTEMPTS`] times: the days are fetched side by side, so a burst can
-/// briefly exceed the gateway's per-second limit. Each request first waits
-/// its turn in the member's pace for this endpoint (`support::upstream_pace`),
-/// shared with the member's other calls, so a burst queues instead of being
-/// refused.
+/// briefly exceed the gateway's per-second limit. Every request, retries
+/// included, first waits its turn in the call's [`Pace`].
 async fn fetch_page(
     mctx: &crate::tools::McpContext,
+    pace: &Pace,
     params: &[(&str, &str)],
 ) -> Result<serde_json::Value, DayError> {
-    let member = upstream_pace::member_of(&mctx.token);
     let mut attempt = 1;
     loop {
-        upstream_pace::wait_turn(&member, upstream_pace::FINANCE_CALENDAR).await;
+        pace.turn().await;
         // A fresh client per request: the upstream closes the connection after
         // each response, so a reused one fails with SendRequest.
         let resp = mctx
@@ -166,6 +195,7 @@ async fn fetch_page(
 /// fetched; its bucket `count` tells the caller there are more.
 async fn fetch_day(
     mctx: &crate::tools::McpContext,
+    pace: &Pace,
     category: &str,
     market: Option<&str>,
     day: &str,
@@ -184,7 +214,7 @@ async fn fetch_day(
         if let Some(m) = market {
             params.push(("markets[]", m));
         }
-        let raw = fetch_page(mctx, &params).await?;
+        let raw = fetch_page(mctx, pace, &params).await?;
         let full = events_on(&raw, day) >= PAGE_SIZE;
         pages.push(raw);
         if !full {
@@ -345,9 +375,10 @@ pub async fn finance_calendar(
     // One request per day: the upstream answers each request with a single
     // date bucket, so walking its `next_date` cursor costs one sequential round
     // trip per date. Asking for each day directly lets them run side by side.
+    let pace = Pace::new();
     let results: Vec<(String, Result<Vec<serde_json::Value>, DayError>)> = stream::iter(days)
         .map(|day| async {
-            let pages = fetch_day(mctx, &category, market_upper.as_deref(), &day).await;
+            let pages = fetch_day(mctx, &pace, &category, market_upper.as_deref(), &day).await;
             (day, pages)
         })
         .buffered(CONCURRENCY)
@@ -423,6 +454,22 @@ pub async fn finance_calendar(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The days of one call go out one spacing apart, retries included, so a
+    /// call stays under the gateway's per-second limit on its own.
+    #[tokio::test]
+    async fn one_calls_requests_are_spaced() {
+        let pace = Pace::new();
+        let start = tokio::time::Instant::now();
+        for _ in 0..3 {
+            pace.turn().await;
+        }
+        assert!(
+            start.elapsed() >= 2 * REQUEST_SPACING,
+            "three requests take at least two spacings: {:?}",
+            start.elapsed()
+        );
+    }
 
     #[test]
     fn finance_calendar_accepts_start_and_end_for_the_date_range() {

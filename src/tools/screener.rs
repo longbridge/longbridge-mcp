@@ -20,7 +20,6 @@ use crate::error::Error;
 use crate::tools::support::http_client::http_get_tool;
 use crate::tools::support::parse;
 use crate::tools::support::parse::MARKET_VALUES;
-use crate::tools::support::upstream_pace;
 
 /// The `sort_order` values [`sort_order_code`] accepts, most used first.
 pub const SORT_ORDER_VALUES: &[&str] = &["desc", "asc"];
@@ -542,11 +541,6 @@ pub async fn screener_search(
         "size": p.page_size.unwrap_or(20),
     });
 
-    upstream_pace::wait_turn(
-        &upstream_pace::member_of(&mctx.token),
-        upstream_pace::SCREENER_SEARCH,
-    )
-    .await;
     let resp: String = match client
         .request(Method::POST, "/v1/quote/ai/screener/search")
         .body(longbridge::httpclient::Json(body))
