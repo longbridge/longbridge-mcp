@@ -2168,7 +2168,8 @@ fn rejected_call(
 
 /// Brings a call's arguments in line with the tool's published schema before
 /// it is deserialized: an older parameter name becomes its current name (and
-/// is counted), so it goes through the same checks; a near-miss enum spelling
+/// is counted), so it goes through the same checks; a string where the
+/// parameter takes a number or boolean becomes one; a near-miss enum spelling
 /// (`"hk"` for `"HK"`) becomes the advertised value; a size out of range is
 /// clamped, and returned to be reported in `_meta`. Any other value out of
 /// bounds is refused with the bound named.
@@ -2183,6 +2184,7 @@ fn prepare_arguments(
     for rename in &renamed {
         crate::metrics::record_legacy_param(tool_label(name), rename.old);
     }
+    support::scalar_args::coerce(&tool.input_schema, arguments);
     support::enum_args::normalize_arguments(&tool.input_schema, arguments);
     let mut clamps = support::arg_bounds::check(&tool.input_schema, arguments)?;
     // A clamp names the current parameter; say which name the caller used.
@@ -2220,11 +2222,12 @@ fn report_clamps(
     result
 }
 
-/// Repeats in a text note what a successful result's `_meta` says about rows
-/// left out: size arguments clamped (`_meta.clamped`) and an order list cut
-/// to a page (`_meta.page`). Most clients show the model only the content,
-/// never `_meta`, so without the note a model reads a partial list as the
-/// whole answer.
+/// Repeats what a successful result's `_meta` says about rows left out —
+/// size arguments clamped (`_meta.clamped`), an order list cut to a page
+/// (`_meta.page`) — where the model reads: in `structuredContent._notes` and
+/// in a text note. Clients show the model one of the two (Claude Code shows
+/// `structuredContent`), never `_meta`, so without them a model reads a
+/// partial list as the whole answer.
 ///
 /// The first block stays what it was, since some clients show only that one
 /// and scripts parse it: on a trimmed result the note joins the truncation
@@ -2273,6 +2276,12 @@ fn note_meta(mut result: CallToolResult) -> CallToolResult {
     }
     if notes.is_empty() {
         return result;
+    }
+    if let Some(serde_json::Value::Object(structured)) = result.structured_content.as_mut() {
+        structured.insert(
+            support::output_contract::NOTES.to_string(),
+            serde_json::Value::from(notes.clone()),
+        );
     }
     let note = format!("Note: {}", notes.join(" "));
     if support::response_limit::is_trimmed(&result)
@@ -12382,6 +12391,54 @@ mod write_result_contract_tests {
             .collect()
     }
 
+    /// Clients that hand the model `structuredContent` (Claude Code) never
+    /// show it the text note, so the clamp is in `_notes` too, and the result
+    /// still matches the published schema.
+    #[test]
+    fn a_clamp_is_noted_in_structured_content_too() {
+        let clamp = support::arg_bounds::Clamp {
+            param: "count".into(),
+            requested: json!(5000),
+            used: json!(1000),
+            passed_as: None,
+        };
+        let bars = json!([{"timestamp": "2026-12-14T00:00:00+08:00", "open": "1", "high": "1",
+            "low": "1", "close": "1", "volume": "1", "turnover": "1", "adjust": "none"}]);
+        let result = note_meta(report_clamps(
+            attach_structured(
+                "candlesticks",
+                false,
+                CallToolResult::success(vec![ContentBlock::text(bars.to_string())]),
+            ),
+            &[clamp],
+        ));
+        let structured = result
+            .structured_content
+            .clone()
+            .expect("a structured result");
+        assert_eq!(structured["_outcome"], "array", "{structured}");
+        let notes = structured["_notes"]
+            .as_array()
+            .expect("the clamp is noted in structuredContent");
+        assert!(
+            notes[0]
+                .as_str()
+                .is_some_and(|n| n.contains("count was 5000 and ran as 1000")),
+            "{structured}"
+        );
+        let published = list_tools()
+            .into_iter()
+            .find(|tool| tool.name == "candlesticks")
+            .and_then(|tool| tool.output_schema)
+            .map(|schema| serde_json::Value::Object((*schema).clone()))
+            .expect("candlesticks publishes an output schema");
+        assert_eq!(
+            support::output_contract::validate(&structured, &published, &published, ""),
+            Ok(()),
+            "_notes is declared in the published schema"
+        );
+    }
+
     #[test]
     fn meta_about_left_out_rows_is_repeated_after_the_data() {
         let clamp = support::arg_bounds::Clamp {
@@ -12476,6 +12533,22 @@ mod write_result_contract_tests {
             1,
             "nothing ran, so nothing was left out"
         );
+    }
+
+    /// A client sends a value under a name the schema no longer lists as a
+    /// string (it cannot know the type). Found against production with Claude
+    /// Code: `deposits {"size": 5}` failed with `invalid type: string "5",
+    /// expected u32` once `size` became `page_size`.
+    #[test]
+    fn an_older_name_sent_as_a_string_still_deserializes() {
+        for (size, expected) in [("5", 5), ("50", 20)] {
+            let mut args = arguments(json!({ "size": size }));
+            prepare_arguments("deposits", &mut args).expect("the call is prepared");
+            assert_eq!(args["page_size"], json!(expected), "{args:?}");
+            let param: atm::DepositParam = serde_json::from_value(serde_json::Value::Object(args))
+                .expect("the prepared arguments deserialize");
+            assert_eq!(param.page_size, Some(expected));
+        }
     }
 
     #[test]

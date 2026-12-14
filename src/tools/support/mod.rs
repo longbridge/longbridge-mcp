@@ -16,6 +16,7 @@ pub mod order_task;
 pub mod output_contract;
 pub mod parse;
 pub mod response_limit;
+pub mod scalar_args;
 pub mod skills;
 pub mod symbol_alias;
 pub mod text;

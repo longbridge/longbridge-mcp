@@ -87,6 +87,15 @@ pub const OUTCOME: &str = "_outcome";
 /// Name of the truncation marker's schema under each tool's `$defs`.
 const TRUNCATION_DEF: &str = "TruncationMarker";
 
+/// Key of the notes about rows left out of a result (a size clamped to its
+/// maximum, an order list cut to a page), next to the data, `items` or
+/// `jq_result`. The text content carries them too, but clients that hand the
+/// model `structuredContent` (Claude Code does) never show it the text.
+pub const NOTES: &str = "_notes";
+
+/// Name of the notes' schema under each tool's `$defs`.
+const NOTES_DEF: &str = "Notes";
+
 /// `"_outcome": {"const": outcome}`, the discriminator property of a branch.
 fn outcome_property(outcome: &str) -> Value {
     json!({ "const": outcome })
@@ -117,11 +126,20 @@ pub fn advertised(data: &Map<String, Value>, writes: bool) -> Map<String, Value>
     };
     data.remove("$schema");
     defs.insert(TRUNCATION_DEF.into(), marker_schema());
+    defs.insert(
+        NOTES_DEF.into(),
+        json!({
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Only when rows were left out (a size clamped, a page cut): what and how to get the rest."
+        }),
+    );
     let marker = json!({ "$ref": format!("#/$defs/{TRUNCATION_DEF}") });
+    let notes = json!({ "$ref": format!("#/$defs/{NOTES_DEF}") });
     let data_branch = if is_array_schema(&data) {
         let mut branch = json!({
             "type": "object",
-            "properties": { ITEMS: Value::Object(data), TRUNCATED: marker.clone() },
+            "properties": { ITEMS: Value::Object(data), TRUNCATED: marker.clone(), NOTES: notes.clone() },
             "required": [ITEMS]
         });
         discriminate(&mut branch, "array");
@@ -129,6 +147,7 @@ pub fn advertised(data: &Map<String, Value>, writes: bool) -> Map<String, Value>
     } else {
         if let Some(Value::Object(properties)) = data.get_mut("properties") {
             properties.insert(TRUNCATED.into(), marker.clone());
+            properties.insert(NOTES.into(), notes.clone());
         }
         let mut branch = Value::Object(data);
         discriminate(&mut branch, "data");
@@ -136,7 +155,7 @@ pub fn advertised(data: &Map<String, Value>, writes: bool) -> Map<String, Value>
     };
     let mut jq_branch = json!({
         "type": "object",
-        "properties": { JQ_RESULT: {}, TRUNCATED: marker },
+        "properties": { JQ_RESULT: {}, TRUNCATED: marker, NOTES: notes.clone() },
         "required": [JQ_RESULT],
         "additionalProperties": false
     });
@@ -157,7 +176,8 @@ pub fn advertised(data: &Map<String, Value>, writes: bool) -> Map<String, Value>
         "type": "object",
         "properties": {
             UNVALIDATED: {},
-            "schema_violation": { "type": "string" }
+            "schema_violation": { "type": "string" },
+            NOTES: notes
         },
         "required": [UNVALIDATED, "schema_violation"],
         "additionalProperties": false
