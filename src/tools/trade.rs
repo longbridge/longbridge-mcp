@@ -255,6 +255,14 @@ pub struct SubmitOrderParam {
     /// session, `OPTION_PRE_MARKET` the US option pre-market session.
     #[schemars(extend("enum" = OUTSIDE_RTH_VALUES))]
     pub outside_rth: Option<String>,
+    /// Time-condition order: hold the order (status `DelayedNotReported`)
+    /// and submit it automatically at this time. Unix seconds or an RFC3339
+    /// datetime with an offset, e.g. "2026-12-16T09:30:00+08:00"; must be in
+    /// the future and at most 90 days ahead. Works with LO, MO, LIT and MIT
+    /// orders, and ELO in Hong Kong (crypto: LO and MO only). Omit for a
+    /// regular order.
+    #[serde(default, deserialize_with = "tolerant_option_string")]
+    pub delayed_until: Option<String>,
     /// Order remark (max 255 characters)
     pub remark: Option<String>,
     /// Idempotency key, unique per intended order (e.g. a UUID). When two
@@ -344,6 +352,12 @@ pub struct SubmitMultiLegOrderParam {
     pub legs: Vec<MultiLegParam>,
     /// Net limit price for the whole combination. Required for LO.
     pub submitted_price: Option<String>,
+    /// Time-condition order: hold the order (status `DelayedNotReported`)
+    /// and submit it automatically at this time. Unix seconds or an RFC3339
+    /// datetime with an offset; must be in the future and at most 90 days
+    /// ahead. Omit for a regular order.
+    #[serde(default, deserialize_with = "tolerant_option_string")]
+    pub delayed_until: Option<String>,
     /// Order remark (max 255 characters)
     pub remark: Option<String>,
     /// Idempotency key, unique per intended order. See the field of the same
@@ -385,6 +399,12 @@ pub struct ReplaceOrderParam {
     /// New trailing percent as decimal e.g. 0.05 = 5% (for TSLPPCT)
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub trailing_percent: Option<String>,
+    /// New submit time of a time-condition order: Unix seconds or an RFC3339
+    /// datetime with an offset, in the future and at most 90 days ahead.
+    /// `"clear"` turns it into a regular order that is submitted now. Omit to
+    /// keep the current time condition.
+    #[serde(default, deserialize_with = "tolerant_option_string")]
+    pub delayed_until: Option<String>,
     /// Set to true to cancel every attached take-profit / stop-loss leg of this
     /// order, leaving the order itself in place.
     pub attached_cancel_all: Option<bool>,
@@ -1756,6 +1776,7 @@ fn replace_scope(p: &ReplaceOrderParam) -> dry_run::Scope {
             ("offset", &p.limit_offset),
             ("trail_amount", &p.trailing_amount),
             ("trail_percent", &p.trailing_percent),
+            ("delayed", &p.delayed_until),
             ("attached", &p.attached_order_type),
             ("tp_id", &p.attached_profit_taker_id),
             ("sl_id", &p.attached_stop_loss_id),
@@ -1802,6 +1823,7 @@ fn submit_scope(p: &SubmitOrderParam) -> dry_run::Scope {
             ("trail_percent", &p.trailing_percent),
             ("expire", &p.expire_date),
             ("rth", &p.outside_rth),
+            ("delayed", &p.delayed_until),
         ],
     );
     // The protective legs are part of the order the user approves: a code
@@ -1874,6 +1896,69 @@ pub const MULTI_LEG_STRATEGY_VALUES: &[&str] = &[
 
 /// Order types a multi-leg order can be placed as.
 pub const MULTI_LEG_ORDER_TYPE_VALUES: &[&str] = &["LO", "MO"];
+
+/// Order types a time-condition (`delayed_until`) order can take on
+/// `submit_order`: LO / MO / LIT / MIT in every market, plus ELO in Hong Kong.
+const DELAYED_ORDER_TYPES: &[&str] = &["LO", "ELO", "MO", "LIT", "MIT"];
+
+/// How far ahead a time-condition order can be scheduled.
+const DELAYED_MAX_AHEAD: time::Duration = time::Duration::days(90);
+
+/// The `replace_order` value that turns a time-condition order back into a
+/// regular one.
+const DELAYED_CLEAR: &str = "clear";
+
+/// Parse a `delayed_until` argument: Unix seconds, or an RFC3339 datetime with
+/// an offset. The time must be in the future and at most 90 days ahead, the
+/// same bounds upstream enforces, so a dry run reports what execute would.
+fn parse_delayed_until(raw: &str) -> Result<time::OffsetDateTime, McpError> {
+    let raw = raw.trim();
+    let at = if !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()) {
+        let secs = raw.parse::<i64>().map_err(|e| {
+            McpError::invalid_params(format!("invalid delayed_until '{raw}': {e}"), None)
+        })?;
+        time::OffsetDateTime::from_unix_timestamp(secs).map_err(|e| {
+            McpError::invalid_params(format!("invalid delayed_until '{raw}': {e}"), None)
+        })?
+    } else {
+        time::OffsetDateTime::parse(raw, &time::format_description::well_known::Rfc3339).map_err(
+            |_| {
+                McpError::invalid_params(
+                    format!(
+                        "invalid delayed_until '{raw}': expected Unix seconds or an RFC3339 \
+                         datetime with an offset, e.g. 2026-12-16T09:30:00+08:00"
+                    ),
+                    None,
+                )
+            },
+        )?
+    };
+    let now = time::OffsetDateTime::now_utc();
+    if at <= now {
+        return Err(McpError::invalid_params(
+            format!("delayed_until {} is not in the future", rfc3339_utc(at)),
+            None,
+        ));
+    }
+    if at > now + DELAYED_MAX_AHEAD {
+        return Err(McpError::invalid_params(
+            format!(
+                "delayed_until {} is more than 90 days ahead",
+                rfc3339_utc(at)
+            ),
+            None,
+        ));
+    }
+    Ok(at)
+}
+
+/// `at` as an RFC3339 string in UTC, the form previews and confirmation codes
+/// use, so `1767225600` and `2026-01-01T08:00:00+08:00` approve the same order.
+fn rfc3339_utc(at: time::OffsetDateTime) -> String {
+    at.to_offset(time::UtcOffset::UTC)
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_else(|_| at.unix_timestamp().to_string())
+}
 
 /// The canonical spelling of `value` among `choices`, by the same loose
 /// match the argument normalizer uses (`enum_args::loose_key`); an unknown
@@ -1964,6 +2049,25 @@ pub async fn submit_order(
         .parse::<TimeInForceType>()
         .map_err(|e| McpError::invalid_params(format!("invalid time_in_force: {e}"), None))?;
 
+    let delayed_until = match p.delayed_until.take() {
+        Some(raw) => {
+            if !DELAYED_ORDER_TYPES.contains(&p.order_type.as_str()) {
+                return Err(McpError::invalid_params(
+                    format!(
+                        "a {} order cannot be a time-condition order; delayed_until supports {}",
+                        p.order_type,
+                        DELAYED_ORDER_TYPES.join(", ")
+                    ),
+                    None,
+                ));
+            }
+            let at = parse_delayed_until(&raw)?;
+            p.delayed_until = Some(rfc3339_utc(at));
+            Some(at)
+        }
+        None => None,
+    };
+
     let missing = missing_order_fields(&p);
     if !missing.is_empty() {
         return Err(McpError::invalid_params(
@@ -2024,6 +2128,9 @@ pub async fn submit_order(
     if let Some(ref v) = p.attached_order_type {
         opts = opts.attached_params(attached_submit_params(&p, v)?);
     }
+    if let Some(at) = delayed_until {
+        opts = opts.delayed_until(at);
+    }
 
     let scope = submit_scope(&p);
     // Two-step by design: nothing is placed until the user (through the
@@ -2042,6 +2149,7 @@ pub async fn submit_order(
         "trailing_percent": p.trailing_percent,
         "expire_date": p.expire_date,
         "outside_rth": p.outside_rth,
+        "delayed_until": p.delayed_until,
         "remark": p.remark,
         "client_request_id": p.client_request_id,
         "attached": attached_submit_preview(&p),
@@ -2098,6 +2206,15 @@ pub async fn submit_multileg_order(
         .map_err(|e| McpError::invalid_params(format!("invalid order_type: {e}"), None))?;
     let quantity = Decimal::from_str(&p.submitted_quantity)
         .map_err(|e| McpError::invalid_params(format!("invalid submitted_quantity: {e}"), None))?;
+    let mut p = p;
+    let delayed_until = match p.delayed_until.take() {
+        Some(raw) => {
+            let at = parse_delayed_until(&raw)?;
+            p.delayed_until = Some(rfc3339_utc(at));
+            Some(at)
+        }
+        None => None,
+    };
 
     // The strategy, order type and every leg (symbol and ratio, in order) are
     // part of what the user approves: a code confirmed for one spread must not
@@ -2112,6 +2229,9 @@ pub async fn submit_multileg_order(
     for leg in &p.legs {
         scope = scope.and("leg", &format!("{} x{}", leg.symbol, leg.ratio_quantity));
     }
+    if let Some(ref v) = p.delayed_until {
+        scope = scope.and("delayed", v);
+    }
     let preview = serde_json::json!({
         "action": "submit_multileg_order",
         "strategy": p.strategy,
@@ -2123,6 +2243,7 @@ pub async fn submit_multileg_order(
             "symbol": leg.symbol,
             "ratio_quantity": leg.ratio_quantity,
         })).collect::<Vec<_>>(),
+        "delayed_until": p.delayed_until,
         "remark": p.remark,
         "client_request_id": p.client_request_id,
     });
@@ -2163,6 +2284,9 @@ pub async fn submit_multileg_order(
     if let Some(ref v) = p.client_request_id {
         opts = opts.client_request_id(v.clone());
     }
+    if let Some(at) = delayed_until {
+        opts = opts.delayed_until(at);
+    }
 
     // Validate everything first, so the dry run reports the same errors a real
     // submit would; nothing is sent until the user approves this exact order.
@@ -2190,7 +2314,18 @@ pub async fn replace_order(
 
     let quantity = Decimal::from_str(&p.quantity)
         .map_err(|e| McpError::invalid_params(format!("invalid quantity: {e}"), None))?;
+    let mut p = p;
     let mut opts = ReplaceOrderOptions::new(p.order_id.clone(), quantity);
+    if let Some(raw) = p.delayed_until.take() {
+        if raw.trim().eq_ignore_ascii_case(DELAYED_CLEAR) {
+            opts = opts.clear_delayed_until();
+            p.delayed_until = Some(DELAYED_CLEAR.to_string());
+        } else {
+            let at = parse_delayed_until(&raw)?;
+            opts = opts.delayed_until(at);
+            p.delayed_until = Some(rfc3339_utc(at));
+        }
+    }
     if let Some(ref v) = p.price {
         opts = opts.price(
             Decimal::from_str(v)
@@ -2238,6 +2373,7 @@ pub async fn replace_order(
                 "new_limit_offset": p.limit_offset,
                 "new_trailing_amount": p.trailing_amount,
                 "new_trailing_percent": p.trailing_percent,
+                "new_delayed_until": p.delayed_until,
                 "attached": attached_replace_preview(&p),
         })
     } else {
@@ -3933,5 +4069,78 @@ mod ap_output_tests {
             longbridge::trade::OrderSide::Buy,
             "side wins over us_action"
         );
+    }
+}
+
+#[cfg(test)]
+mod delayed_until_tests {
+    use super::{SubmitOrderParam, parse_delayed_until, rfc3339_utc, submit_scope};
+
+    fn ahead(days: i64) -> time::OffsetDateTime {
+        time::OffsetDateTime::now_utc() + time::Duration::days(days)
+    }
+
+    #[test]
+    fn unix_seconds_and_rfc3339_name_the_same_time() {
+        let at = ahead(3)
+            .replace_nanosecond(0)
+            .expect("zero nanoseconds is valid");
+        let from_secs = parse_delayed_until(&at.unix_timestamp().to_string())
+            .expect("Unix seconds three days ahead must parse");
+        let hk = at
+            .to_offset(time::macros::offset!(+8))
+            .format(&time::format_description::well_known::Rfc3339)
+            .expect("an RFC3339 datetime must format");
+        let from_rfc = parse_delayed_until(&hk).expect("an RFC3339 datetime must parse");
+        assert_eq!(from_secs, from_rfc, "both spellings must be one instant");
+        assert_eq!(rfc3339_utc(from_secs), rfc3339_utc(from_rfc));
+        assert!(rfc3339_utc(from_rfc).ends_with('Z'), "previews show UTC");
+    }
+
+    #[test]
+    fn past_far_and_malformed_times_are_refused() {
+        let past = ahead(-1).unix_timestamp().to_string();
+        let err = parse_delayed_until(&past).expect_err("a past time must be refused");
+        assert!(err.message.contains("not in the future"), "{}", err.message);
+
+        let far = ahead(91).unix_timestamp().to_string();
+        let err = parse_delayed_until(&far).expect_err("91 days ahead must be refused");
+        assert!(err.message.contains("90 days"), "{}", err.message);
+
+        for raw in ["tomorrow", "2026-12-16", "2026-12-16T09:30:00", ""] {
+            let err =
+                parse_delayed_until(raw).expect_err("a value without an instant must be refused");
+            assert!(
+                err.message.contains("delayed_until"),
+                "{raw}: {}",
+                err.message
+            );
+        }
+    }
+
+    #[test]
+    fn the_confirmation_code_covers_the_submit_time() {
+        let order = |delayed: Option<&str>| -> SubmitOrderParam {
+            let mut v = serde_json::json!({
+                "symbol": "700.HK",
+                "order_type": "LO",
+                "side": "Buy",
+                "submitted_quantity": "100",
+                "time_in_force": "Day",
+                "submitted_price": "400",
+            });
+            if let Some(d) = delayed {
+                v["delayed_until"] = serde_json::json!(d);
+            }
+            serde_json::from_value(v).expect("the order must deserialize")
+        };
+        let plain = submit_scope(&order(None));
+        let first = submit_scope(&order(Some("2026-12-16T01:30:00Z")));
+        let second = submit_scope(&order(Some("2026-12-17T01:30:00Z")));
+        assert_ne!(
+            plain, first,
+            "a code for a regular order must not place a delayed one"
+        );
+        assert_ne!(first, second, "a code for one time must not place another");
     }
 }
