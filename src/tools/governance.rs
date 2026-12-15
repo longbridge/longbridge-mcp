@@ -99,6 +99,11 @@ const CONCEPT_NAME_EXCEPTIONS: &[(&str, &str)] = &[
     // The price offset of a trailing order, not a row offset.
     ("submit_order", "limit_offset"),
     ("replace_order", "limit_offset"),
+    // The one instant a time-condition order is held until, named as in the
+    // OpenAPI and the SDK; not a range endpoint.
+    ("submit_order", "delayed_until"),
+    ("submit_multileg_order", "delayed_until"),
+    ("replace_order", "delayed_until"),
     // The id of the reply being answered (`to` as in "reply to").
     ("topic_create_reply", "reply_to_id"),
     // The length of a window ending today, not a range endpoint.
