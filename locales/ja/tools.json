@@ -802,7 +802,7 @@
       }
     },
     "invest_relation": {
-      "title": "投資関係",
+      "title": "出資先企業",
       "description": "当該銘柄の発行会社が株式を保有する上場企業を取得します（投資関係であり、IR 活動ではありません）。invest_securities[]{company_name, symbol, currency, percent_of_shares（持株比率、%）, shares_value（保有株式時価）, shares_rank} および forward_url を返します。会社が上場企業の株式を保有していない場合は空になります",
       "properties": {
         "symbol": "銘柄コード（例：`\"700.HK\"`）。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
