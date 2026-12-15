@@ -403,8 +403,8 @@ pub struct ReplaceOrderParam {
     /// New submit time of a time-condition order: Unix seconds or an RFC3339
     /// datetime with an offset, in the future and at most 90 days ahead.
     /// `"clear"` (or 1) turns it into a regular order that is submitted now.
-    /// Omit (or 0) to keep the current time condition. To change only the
-    /// time, pass the order's current `quantity`.
+    /// Omit (or 0) to keep the current time condition. Needs `price` too: to
+    /// change only the time, pass the order's current `quantity` and `price`.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub delayed_until: Option<String>,
     /// Set to true to cancel every attached take-profit / stop-loss leg of this
@@ -2393,6 +2393,17 @@ fn replace_options(
         .map_err(|e| McpError::invalid_params(format!("invalid quantity: {e}"), None))?;
     let mut opts = ReplaceOrderOptions::new(p.order_id.clone(), quantity);
     let mut new_delayed_at = None;
+    if p.delayed_until
+        .as_deref()
+        .is_some_and(|raw| !is_delayed_none(raw))
+        && p.price.is_none()
+    {
+        return Err(McpError::invalid_params(
+            "changing delayed_until also needs price (and quantity): pass the order's current \
+             price from current_order to keep it; the API rejects a replace without them",
+            None,
+        ));
+    }
     if let Some(raw) = p.delayed_until.take() {
         if is_delayed_clear(&raw) {
             opts = opts.clear_delayed_until();
@@ -4198,9 +4209,26 @@ mod delayed_until_tests {
         serde_json::from_value(serde_json::json!({
             "order_id": "1",
             "quantity": "100",
+            "price": "400",
             "delayed_until": delayed,
         }))
         .expect("the replace must deserialize")
+    }
+
+    /// The API answers a replace without a price with 602001 "price and
+    /// quantity should not be empty" (checked on HK and US accounts), so the
+    /// dry run says so first.
+    #[test]
+    fn changing_the_time_needs_the_price() {
+        for delayed in [in_three_days().to_string(), "clear".to_string()] {
+            let mut p = replace(&delayed);
+            p.price = None;
+            let err = replace_options(&mut p).expect_err("a time change without price must fail");
+            assert!(err.message.contains("price"), "{delayed}: {}", err.message);
+        }
+        let mut p = replace("0");
+        p.price = None;
+        replace_options(&mut p).expect("0 changes no time, so no price is needed");
     }
 
     /// What the dry run shows is what reaches the API: a regression that
