@@ -802,7 +802,7 @@
       }
     },
     "invest_relation": {
-      "title": "投資者關係",
+      "title": "對外持股",
       "description": "獲取該證券所屬公司持股的上市公司（投資關係，並非投資者關係活動）。返回 invest_securities[]{company_name, symbol, currency, percent_of_shares（持股比例，%）, shares_value（持股市值）, shares_rank} 及 forward_url。公司無上市持股時為空",
       "properties": {
         "symbol": "證券代碼，例如 `\"700.HK\"`。請用規範代碼，補零的代碼（如 \"00700.HK\"）會返回空記錄而非報錯"

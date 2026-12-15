@@ -4530,9 +4530,9 @@ impl Longbridge {
         .await
     }
 
-    /// Get investor relations events.
+    /// Get the listed companies a symbol's company holds stakes in.
     #[tool(
-        title = "Investor Relations",
+        title = "Company Equity Holdings",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
