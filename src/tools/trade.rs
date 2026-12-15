@@ -2120,6 +2120,13 @@ fn submit_options(
     if let Some(rth) = p.outside_rth.take() {
         p.outside_rth = Some(canonical_choice("outside_rth", &rth, OUTSIDE_RTH_VALUES)?);
     }
+    if let Some(rth) = p.attached_outside_rth.take() {
+        p.attached_outside_rth = Some(canonical_choice(
+            "attached_outside_rth",
+            &rth,
+            OUTSIDE_RTH_VALUES,
+        )?);
+    }
     let order_type = p
         .order_type
         .parse::<OrderType>()
@@ -2423,6 +2430,15 @@ fn replace_options(
     use longbridge::trade::ReplaceOrderOptions;
     use std::str::FromStr;
 
+    // Same spelling as submit_order, so the preview, the confirmation scope
+    // and the order agree however the caller cased the value.
+    if let Some(rth) = p.attached_outside_rth.take() {
+        p.attached_outside_rth = Some(canonical_choice(
+            "attached_outside_rth",
+            &rth,
+            OUTSIDE_RTH_VALUES,
+        )?);
+    }
     let quantity = Decimal::from_str(&p.quantity)
         .map_err(|e| McpError::invalid_params(format!("invalid quantity: {e}"), None))?;
     let mut opts = ReplaceOrderOptions::new(p.order_id.clone(), quantity);
