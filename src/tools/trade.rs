@@ -259,8 +259,8 @@ pub struct SubmitOrderParam {
     /// and submit it automatically at this time. Unix seconds or an RFC3339
     /// datetime with an offset, e.g. "2026-12-16T09:30:00+08:00"; must be in
     /// the future and at most 90 days ahead. Works with LO, MO, LIT and MIT
-    /// orders, and ELO in Hong Kong (crypto: LO and MO only). Omit for a
-    /// regular order.
+    /// orders, and ELO in Hong Kong (crypto: LO and MO only). Omit (or 0)
+    /// for a regular order.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub delayed_until: Option<String>,
     /// Order remark (max 255 characters)
@@ -355,7 +355,7 @@ pub struct SubmitMultiLegOrderParam {
     /// Time-condition order: hold the order (status `DelayedNotReported`)
     /// and submit it automatically at this time. Unix seconds or an RFC3339
     /// datetime with an offset; must be in the future and at most 90 days
-    /// ahead. Omit for a regular order.
+    /// ahead. Omit (or 0) for a regular order.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub delayed_until: Option<String>,
     /// Order remark (max 255 characters)
@@ -381,7 +381,8 @@ pub struct ReplaceOrderParam {
     /// Order ID to replace (returned by submit_order or listed in today_orders / history_orders)
     #[serde(deserialize_with = "tolerant_id_string")]
     pub order_id: String,
-    /// New order quantity (number of shares)
+    /// New order quantity (number of shares). Pass the current quantity to
+    /// change only other fields.
     #[serde(deserialize_with = "tolerant_string")]
     pub quantity: String,
     /// New limit price (for limit-style orders)
@@ -401,8 +402,9 @@ pub struct ReplaceOrderParam {
     pub trailing_percent: Option<String>,
     /// New submit time of a time-condition order: Unix seconds or an RFC3339
     /// datetime with an offset, in the future and at most 90 days ahead.
-    /// `"clear"` turns it into a regular order that is submitted now. Omit to
-    /// keep the current time condition.
+    /// `"clear"` (or 1) turns it into a regular order that is submitted now.
+    /// Omit (or 0) to keep the current time condition. To change only the
+    /// time, pass the order's current `quantity`.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub delayed_until: Option<String>,
     /// Set to true to cancel every attached take-profit / stop-loss leg of this
@@ -1898,8 +1900,50 @@ pub const MULTI_LEG_STRATEGY_VALUES: &[&str] = &[
 pub const MULTI_LEG_ORDER_TYPE_VALUES: &[&str] = &["LO", "MO"];
 
 /// Order types a time-condition (`delayed_until`) order can take on
-/// `submit_order`: LO / MO / LIT / MIT in every market, plus ELO in Hong Kong.
-const DELAYED_ORDER_TYPES: &[&str] = &["LO", "ELO", "MO", "LIT", "MIT"];
+/// `submit_order`, by the symbol's market: LO / MO / LIT / MIT for US and
+/// Singapore, plus ELO in Hong Kong. Other markets (crypto) take LO / MO.
+fn delayed_order_types(symbol: &str) -> &'static [&'static str] {
+    match symbol_market(symbol).as_deref() {
+        Some("HK") => &["LO", "ELO", "MO", "LIT", "MIT"],
+        Some("US" | "SG") => &["LO", "MO", "LIT", "MIT"],
+        _ => &["LO", "MO"],
+    }
+}
+
+/// The market suffix of `symbol` (`700.HK` → `HK`), upper-cased.
+fn symbol_market(symbol: &str) -> Option<String> {
+    symbol
+        .trim()
+        .rsplit_once('.')
+        .map(|(_, market)| market.to_ascii_uppercase())
+}
+
+/// `at` in the exchange time of `symbol`'s market (New York for US,
+/// UTC+8 for Hong Kong, Singapore and mainland China), so the preview shows
+/// the clock the user set the order by, beside the UTC time.
+fn exchange_time(at: time::OffsetDateTime, symbol: &str) -> Option<String> {
+    use time_tz::OffsetDateTimeExt;
+    let local = match symbol_market(symbol).as_deref()? {
+        "US" => at.to_timezone(time_tz::timezones::db::america::NEW_YORK),
+        "HK" | "SG" | "SH" | "SZ" | "CN" => at.to_offset(time::macros::offset!(+8)),
+        _ => return None,
+    };
+    local
+        .format(&time::format_description::well_known::Rfc3339)
+        .ok()
+}
+
+/// A `delayed_until` that means "no time condition" in the OpenAPI: `0` on
+/// submit, and `0` ("keep the current one") on replace.
+fn is_delayed_none(raw: &str) -> bool {
+    raw.trim() == "0"
+}
+
+/// The OpenAPI's `1` on replace: clear the time condition, as `"clear"` does.
+fn is_delayed_clear(raw: &str) -> bool {
+    let raw = raw.trim();
+    raw.eq_ignore_ascii_case(DELAYED_CLEAR) || raw == "1"
+}
 
 /// How far ahead a time-condition order can be scheduled.
 const DELAYED_MAX_AHEAD: time::Duration = time::Duration::days(90);
@@ -2050,13 +2094,16 @@ pub async fn submit_order(
         .map_err(|e| McpError::invalid_params(format!("invalid time_in_force: {e}"), None))?;
 
     let delayed_until = match p.delayed_until.take() {
-        Some(raw) => {
-            if !DELAYED_ORDER_TYPES.contains(&p.order_type.as_str()) {
+        Some(raw) if !is_delayed_none(&raw) => {
+            let allowed = delayed_order_types(&p.symbol);
+            if !allowed.contains(&p.order_type.as_str()) {
                 return Err(McpError::invalid_params(
                     format!(
-                        "a {} order cannot be a time-condition order; delayed_until supports {}",
+                        "a {} order on {} cannot be a time-condition order; delayed_until \
+                         supports {} there",
                         p.order_type,
-                        DELAYED_ORDER_TYPES.join(", ")
+                        p.symbol,
+                        allowed.join(", ")
                     ),
                     None,
                 ));
@@ -2065,7 +2112,7 @@ pub async fn submit_order(
             p.delayed_until = Some(rfc3339_utc(at));
             Some(at)
         }
-        None => None,
+        _ => None,
     };
 
     let missing = missing_order_fields(&p);
@@ -2150,6 +2197,7 @@ pub async fn submit_order(
         "expire_date": p.expire_date,
         "outside_rth": p.outside_rth,
         "delayed_until": p.delayed_until,
+        "delayed_until_exchange_time": delayed_until.and_then(|at| exchange_time(at, &p.symbol)),
         "remark": p.remark,
         "client_request_id": p.client_request_id,
         "attached": attached_submit_preview(&p),
@@ -2208,12 +2256,12 @@ pub async fn submit_multileg_order(
         .map_err(|e| McpError::invalid_params(format!("invalid submitted_quantity: {e}"), None))?;
     let mut p = p;
     let delayed_until = match p.delayed_until.take() {
-        Some(raw) => {
+        Some(raw) if !is_delayed_none(&raw) => {
             let at = parse_delayed_until(&raw)?;
             p.delayed_until = Some(rfc3339_utc(at));
             Some(at)
         }
-        None => None,
+        _ => None,
     };
 
     // The strategy, order type and every leg (symbol and ratio, in order) are
@@ -2244,6 +2292,8 @@ pub async fn submit_multileg_order(
             "ratio_quantity": leg.ratio_quantity,
         })).collect::<Vec<_>>(),
         "delayed_until": p.delayed_until,
+        "delayed_until_exchange_time": delayed_until
+            .and_then(|at| p.legs.first().and_then(|leg| exchange_time(at, &leg.symbol))),
         "remark": p.remark,
         "client_request_id": p.client_request_id,
     });
@@ -2316,14 +2366,16 @@ pub async fn replace_order(
         .map_err(|e| McpError::invalid_params(format!("invalid quantity: {e}"), None))?;
     let mut p = p;
     let mut opts = ReplaceOrderOptions::new(p.order_id.clone(), quantity);
+    let mut new_delayed_at = None;
     if let Some(raw) = p.delayed_until.take() {
-        if raw.trim().eq_ignore_ascii_case(DELAYED_CLEAR) {
+        if is_delayed_clear(&raw) {
             opts = opts.clear_delayed_until();
             p.delayed_until = Some(DELAYED_CLEAR.to_string());
-        } else {
+        } else if !is_delayed_none(&raw) {
             let at = parse_delayed_until(&raw)?;
             opts = opts.delayed_until(at);
             p.delayed_until = Some(rfc3339_utc(at));
+            new_delayed_at = Some(at);
         }
     }
     if let Some(ref v) = p.price {
@@ -2363,6 +2415,12 @@ pub async fn replace_order(
     // client) or a quoted confirmation code approves it.
     let preview = if confirm.needs_preview(p.execute.is_some()) {
         let existing = preview_existing_order(mctx, &ctx, &p.order_id, false).await;
+        let exchange_time = new_delayed_at.and_then(|at| {
+            existing
+                .get("symbol")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|symbol| exchange_time(at, symbol))
+        });
         serde_json::json!({
                 "action": "replace_order",
                 "order_id": p.order_id,
@@ -2374,6 +2432,7 @@ pub async fn replace_order(
                 "new_trailing_amount": p.trailing_amount,
                 "new_trailing_percent": p.trailing_percent,
                 "new_delayed_until": p.delayed_until,
+                "new_delayed_until_exchange_time": exchange_time,
                 "attached": attached_replace_preview(&p),
         })
     } else {
@@ -4074,7 +4133,42 @@ mod ap_output_tests {
 
 #[cfg(test)]
 mod delayed_until_tests {
-    use super::{SubmitOrderParam, parse_delayed_until, rfc3339_utc, submit_scope};
+    use super::{
+        SubmitOrderParam, delayed_order_types, exchange_time, is_delayed_clear, is_delayed_none,
+        parse_delayed_until, rfc3339_utc, submit_scope,
+    };
+
+    #[test]
+    fn the_openapi_zero_and_one_keep_their_meaning() {
+        assert!(is_delayed_none("0"), "0 is a regular order / keep the time");
+        assert!(is_delayed_clear("1"), "1 clears the time on replace");
+        assert!(is_delayed_clear(" Clear "), "clear is case-insensitive");
+        assert!(!is_delayed_none("1767225600"));
+        assert!(!is_delayed_clear("1767225600"));
+    }
+
+    #[test]
+    fn order_types_follow_the_market() {
+        assert!(delayed_order_types("700.HK").contains(&"ELO"));
+        assert!(!delayed_order_types("AAPL.US").contains(&"ELO"));
+        assert!(delayed_order_types("AAPL.US").contains(&"MIT"));
+        assert_eq!(delayed_order_types("BTCUSD.HAS"), &["LO", "MO"]);
+    }
+
+    #[test]
+    fn the_preview_shows_the_exchange_clock() {
+        let at = time::macros::datetime!(2026-12-16 01:30 UTC);
+        assert_eq!(
+            exchange_time(at, "700.HK").as_deref(),
+            Some("2026-12-16T09:30:00+08:00")
+        );
+        // December is EST (UTC-5) in New York.
+        assert_eq!(
+            exchange_time(at, "AAPL.US").as_deref(),
+            Some("2026-12-15T20:30:00-05:00")
+        );
+        assert_eq!(exchange_time(at, "BTCUSD.HAS"), None);
+    }
 
     fn ahead(days: i64) -> time::OffsetDateTime {
         time::OffsetDateTime::now_utc() + time::Duration::days(days)
