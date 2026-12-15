@@ -259,8 +259,8 @@ pub struct SubmitOrderParam {
     /// and submit it automatically at this time. Unix seconds or an RFC3339
     /// datetime with an offset, e.g. "2026-12-16T09:30:00+08:00"; must be in
     /// the future and at most 90 days ahead. Works with LO, MO, LIT and MIT
-    /// orders, and ELO in Hong Kong (crypto: LO and MO only). Omit (or 0)
-    /// for a regular order.
+    /// orders, and ELO in Hong Kong (crypto: LO and MO only). Buying power is
+    /// checked now, not at that time. Omit (or 0) for a regular order.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub delayed_until: Option<String>,
     /// Order remark (max 255 characters)
@@ -403,8 +403,9 @@ pub struct ReplaceOrderParam {
     /// New submit time of a time-condition order: Unix seconds or an RFC3339
     /// datetime with an offset, in the future and at most 90 days ahead.
     /// `"clear"` (or 1) turns it into a regular order that is submitted now.
-    /// Omit (or 0) to keep the current time condition. Needs `price` too: to
-    /// change only the time, pass the order's current `quantity` and `price`.
+    /// Omit (or 0) to keep the current time condition. Also pass the order's
+    /// price fields (`price` for a limit order, `trigger_price` for MIT, both
+    /// for LIT): to change only the time, pass their current values.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub delayed_until: Option<String>,
     /// Set to true to cancel every attached take-profit / stop-loss leg of this
@@ -1933,6 +1934,32 @@ fn exchange_time(at: time::OffsetDateTime, symbol: &str) -> Option<String> {
         .ok()
 }
 
+/// The price fields a replace of an order of `order_type` must carry when it
+/// changes `delayed_until`, that this request leaves out. Upstream rejects
+/// the replace otherwise with 602001 ("price and quantity should not be
+/// empty" for LO, "quantity and trigger price should not be empty" for MIT;
+/// checked on HK and US accounts). A market order needs neither.
+fn delayed_replace_missing(
+    order_type: &str,
+    has_price: bool,
+    has_trigger: bool,
+) -> Vec<&'static str> {
+    let (price, trigger) = match order_type.to_ascii_uppercase().as_str() {
+        "LO" | "ELO" | "ALO" | "ODD" | "SLO" => (true, false),
+        "MIT" => (false, true),
+        "LIT" => (true, true),
+        _ => (false, false),
+    };
+    let mut missing = Vec::new();
+    if price && !has_price {
+        missing.push("price");
+    }
+    if trigger && !has_trigger {
+        missing.push("trigger_price");
+    }
+    missing
+}
+
 /// A `delayed_until` that means "no time condition" in the OpenAPI: `0` on
 /// submit, and `0` ("keep the current one") on replace.
 fn is_delayed_none(raw: &str) -> bool {
@@ -2393,17 +2420,6 @@ fn replace_options(
         .map_err(|e| McpError::invalid_params(format!("invalid quantity: {e}"), None))?;
     let mut opts = ReplaceOrderOptions::new(p.order_id.clone(), quantity);
     let mut new_delayed_at = None;
-    if p.delayed_until
-        .as_deref()
-        .is_some_and(|raw| !is_delayed_none(raw))
-        && p.price.is_none()
-    {
-        return Err(McpError::invalid_params(
-            "changing delayed_until also needs price (and quantity): pass the order's current \
-             price from current_order to keep it; the API rejects a replace without them",
-            None,
-        ));
-    }
     if let Some(raw) = p.delayed_until.take() {
         if is_delayed_clear(&raw) {
             opts = opts.clear_delayed_until();
@@ -2462,6 +2478,28 @@ pub async fn replace_order(
     // client) or a quoted confirmation code approves it.
     let preview = if confirm.needs_preview(p.execute.is_some()) {
         let existing = preview_existing_order(mctx, &ctx, &p.order_id, false).await;
+        // A time change needs the order's own price fields; checked here, where
+        // the order's type is known, so the user is not asked to confirm a
+        // replace upstream would refuse.
+        if p.delayed_until.is_some()
+            && let Some(order_type) = existing
+                .get("order_type")
+                .and_then(serde_json::Value::as_str)
+        {
+            let missing =
+                delayed_replace_missing(order_type, p.price.is_some(), p.trigger_price.is_some());
+            if !missing.is_empty() {
+                return Err(McpError::invalid_params(
+                    format!(
+                        "changing delayed_until on this {order_type} order also needs {}: pass \
+                         the order's current values (from current_order / order_detail) to \
+                         keep them",
+                        missing.join(" and ")
+                    ),
+                    None,
+                ));
+            }
+        }
         let exchange_time = new_delayed_at.and_then(|at| {
             existing
                 .get("symbol")
@@ -4181,9 +4219,9 @@ mod ap_output_tests {
 #[cfg(test)]
 mod delayed_until_tests {
     use super::{
-        ReplaceOrderParam, SubmitOrderParam, delayed_order_types, exchange_time, is_delayed_clear,
-        is_delayed_none, parse_delayed_until, replace_options, rfc3339_utc, submit_options,
-        submit_scope,
+        ReplaceOrderParam, SubmitOrderParam, delayed_order_types, delayed_replace_missing,
+        exchange_time, is_delayed_clear, is_delayed_none, parse_delayed_until, replace_options,
+        rfc3339_utc, submit_options, submit_scope,
     };
 
     fn in_three_days() -> i64 {
@@ -4215,24 +4253,25 @@ mod delayed_until_tests {
         .expect("the replace must deserialize")
     }
 
-    /// The API answers a replace without a price with 602001 "price and
-    /// quantity should not be empty" (checked on HK and US accounts), so the
-    /// dry run says so first.
+    /// Upstream answers 602001 when a time change leaves out the order's
+    /// price fields (checked on HK and US accounts: LO needs price, MIT needs
+    /// trigger_price); a market order needs neither.
     #[test]
-    fn changing_the_time_needs_the_price() {
-        for delayed in [in_three_days().to_string(), "clear".to_string()] {
-            let mut p = replace(&delayed);
-            p.price = None;
-            let err = replace_options(&mut p).expect_err("a time change without price must fail");
-            assert!(err.message.contains("price"), "{delayed}: {}", err.message);
-        }
-        let mut p = replace("0");
-        p.price = None;
-        replace_options(&mut p).expect("0 changes no time, so no price is needed");
+    fn a_time_change_names_the_price_fields_it_needs() {
+        assert_eq!(delayed_replace_missing("LO", false, false), ["price"]);
+        assert_eq!(
+            delayed_replace_missing("MIT", true, false),
+            ["trigger_price"]
+        );
+        assert_eq!(
+            delayed_replace_missing("LIT", false, false),
+            ["price", "trigger_price"]
+        );
+        assert!(delayed_replace_missing("LO", true, false).is_empty());
+        assert!(delayed_replace_missing("MIT", false, true).is_empty());
+        assert!(delayed_replace_missing("MO", false, false).is_empty());
     }
 
-    /// What the dry run shows is what reaches the API: a regression that
-    /// dropped the time from the request would place the order at once.
     #[test]
     fn submit_sends_the_time_it_previews() {
         let at = in_three_days();

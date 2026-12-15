@@ -230,6 +230,7 @@ pub struct OrderRow {
     /// `Buy`, `Sell` or `Unknown`.
     pub side: String,
     /// Order status, e.g. `Filled`, `NewStatus`, `Canceled`.
+    /// `DelayedNotReported` / `VarietiesNotReported`: a time-condition order held until `delayed_until`, not sent to the exchange yet.
     pub status: String,
     /// Security symbol, e.g. "700.HK". US orders without a symbol carry
     /// `counter_id` instead.
@@ -306,7 +307,8 @@ pub struct OrderRow {
     /// Order remark.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remark: Option<String>,
-    /// AP only: time a delayed order is held until (RFC3339, UTC).
+    /// AP only: time a delayed order is held until (RFC3339, UTC). A US
+    /// account's order does not carry it, even when it is a time-condition order.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delayed_until: Option<String>,
     /// AP only: attached take-profit / stop-loss legs.

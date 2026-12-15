@@ -420,6 +420,7 @@ pub struct OrderDetailResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub order_id: Option<String>,
     /// Status enum (e.g. `Filled`, `WaitToNew`, `Canceled`).
+    /// `DelayedNotReported` / `VarietiesNotReported`: a time-condition order held until `delayed_until`, not sent to the exchange yet.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
     /// Security symbol, e.g. "700.HK".
@@ -523,7 +524,8 @@ pub struct OrderDetailResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub monitor_price: Option<String>,
     /// AP only: time a delayed order is held until (RFC3339, UTC; null when
-    /// unset).
+    /// unset). A US account's order does not carry it, even when it is a
+    /// time-condition order.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub delayed_until: Option<String>,
     /// AP only: commission-free status.
