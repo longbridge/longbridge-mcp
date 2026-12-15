@@ -2058,11 +2058,20 @@ fn missing_order_fields(p: &SubmitOrderParam) -> Vec<&'static str> {
         .collect()
 }
 
-pub async fn submit_order(
-    mctx: &crate::tools::McpContext,
-    confirm: &Confirmer,
-    p: SubmitOrderParam,
-) -> Result<CallToolResult, McpError> {
+/// Validate a `submit_order` request and build what is sent upstream.
+///
+/// Normalizes `p` in place (enum spellings, the time condition as RFC3339
+/// UTC) so the preview and the confirmation scope show what is sent, and
+/// returns the SDK options with the parsed `delayed_until`.
+fn submit_options(
+    p: &mut SubmitOrderParam,
+) -> Result<
+    (
+        longbridge::trade::SubmitOrderOptions,
+        Option<time::OffsetDateTime>,
+    ),
+    McpError,
+> {
     use longbridge::Decimal;
     use longbridge::trade::{
         OrderSide, OrderType, OutsideRTH, SubmitOrderOptions, TimeInForceType,
@@ -2071,7 +2080,6 @@ pub async fn submit_order(
 
     // Normalize the enum spellings up front ("buy" → "Buy", "lo" → "LO") so
     // the preview, the confirmation scope and the order all use one form.
-    let mut p = p;
     p.order_type = canonical_choice("order_type", &p.order_type, ORDER_TYPE_VALUES)?;
     p.side = canonical_choice("side", &p.side, SIDE_VALUES)?;
     p.time_in_force = canonical_choice("time_in_force", &p.time_in_force, TIME_IN_FORCE_VALUES)?;
@@ -2115,7 +2123,7 @@ pub async fn submit_order(
         _ => None,
     };
 
-    let missing = missing_order_fields(&p);
+    let missing = missing_order_fields(p);
     if !missing.is_empty() {
         return Err(McpError::invalid_params(
             format!(
@@ -2173,11 +2181,21 @@ pub async fn submit_order(
         opts = opts.client_request_id(v.clone());
     }
     if let Some(ref v) = p.attached_order_type {
-        opts = opts.attached_params(attached_submit_params(&p, v)?);
+        opts = opts.attached_params(attached_submit_params(p, v)?);
     }
     if let Some(at) = delayed_until {
         opts = opts.delayed_until(at);
     }
+    Ok((opts, delayed_until))
+}
+
+pub async fn submit_order(
+    mctx: &crate::tools::McpContext,
+    confirm: &Confirmer,
+    p: SubmitOrderParam,
+) -> Result<CallToolResult, McpError> {
+    let mut p = p;
+    let (opts, delayed_until) = submit_options(&mut p)?;
 
     let scope = submit_scope(&p);
     // Two-step by design: nothing is placed until the user (through the
@@ -2353,18 +2371,26 @@ pub async fn submit_multileg_order(
     }))
 }
 
-pub async fn replace_order(
-    mctx: &crate::tools::McpContext,
-    confirm: &Confirmer,
-    p: ReplaceOrderParam,
-) -> Result<CallToolResult, McpError> {
+/// Validate a `replace_order` request and build what is sent upstream.
+///
+/// Normalizes `p.delayed_until` in place (RFC3339 UTC, or `clear`) so the
+/// preview and the confirmation scope show what is sent, and returns the SDK
+/// options with the new submit time, if one is set.
+fn replace_options(
+    p: &mut ReplaceOrderParam,
+) -> Result<
+    (
+        longbridge::trade::ReplaceOrderOptions,
+        Option<time::OffsetDateTime>,
+    ),
+    McpError,
+> {
     use longbridge::Decimal;
     use longbridge::trade::ReplaceOrderOptions;
     use std::str::FromStr;
 
     let quantity = Decimal::from_str(&p.quantity)
         .map_err(|e| McpError::invalid_params(format!("invalid quantity: {e}"), None))?;
-    let mut p = p;
     let mut opts = ReplaceOrderOptions::new(p.order_id.clone(), quantity);
     let mut new_delayed_at = None;
     if let Some(raw) = p.delayed_until.take() {
@@ -2407,8 +2433,18 @@ pub async fn replace_order(
         })?);
     }
     if p.has_attached_change() {
-        opts = opts.attached_params(attached_replace_params(&p)?);
+        opts = opts.attached_params(attached_replace_params(p)?);
     }
+    Ok((opts, new_delayed_at))
+}
+
+pub async fn replace_order(
+    mctx: &crate::tools::McpContext,
+    confirm: &Confirmer,
+    p: ReplaceOrderParam,
+) -> Result<CallToolResult, McpError> {
+    let mut p = p;
+    let (opts, new_delayed_at) = replace_options(&mut p)?;
     let (ctx, _) = TradeContext::new(mctx.create_config());
     let scope = replace_scope(&p);
     // Two-step by design: nothing changes until the user (through the
@@ -4134,9 +4170,98 @@ mod ap_output_tests {
 #[cfg(test)]
 mod delayed_until_tests {
     use super::{
-        SubmitOrderParam, delayed_order_types, exchange_time, is_delayed_clear, is_delayed_none,
-        parse_delayed_until, rfc3339_utc, submit_scope,
+        ReplaceOrderParam, SubmitOrderParam, delayed_order_types, exchange_time, is_delayed_clear,
+        is_delayed_none, parse_delayed_until, replace_options, rfc3339_utc, submit_options,
+        submit_scope,
     };
+
+    fn in_three_days() -> i64 {
+        (time::OffsetDateTime::now_utc() + time::Duration::days(3)).unix_timestamp()
+    }
+
+    fn submit(delayed: Option<&str>) -> SubmitOrderParam {
+        let mut v = serde_json::json!({
+            "symbol": "700.HK",
+            "order_type": "lo",
+            "side": "buy",
+            "submitted_quantity": "100",
+            "time_in_force": "day",
+            "submitted_price": "400",
+        });
+        if let Some(d) = delayed {
+            v["delayed_until"] = serde_json::json!(d);
+        }
+        serde_json::from_value(v).expect("the order must deserialize")
+    }
+
+    fn replace(delayed: &str) -> ReplaceOrderParam {
+        serde_json::from_value(serde_json::json!({
+            "order_id": "1",
+            "quantity": "100",
+            "delayed_until": delayed,
+        }))
+        .expect("the replace must deserialize")
+    }
+
+    /// What the dry run shows is what reaches the API: a regression that
+    /// dropped the time from the request would place the order at once.
+    #[test]
+    fn submit_sends_the_time_it_previews() {
+        let at = in_three_days();
+        let mut p = submit(Some(&at.to_string()));
+        let (opts, parsed) = submit_options(&mut p).expect("a delayed LO must build");
+        let sent = serde_json::to_value(&opts).expect("the options must serialize");
+        assert_eq!(sent["delayed_until"], serde_json::json!(at));
+        assert_eq!(parsed.map(|t| t.unix_timestamp()), Some(at));
+        assert_eq!(
+            p.delayed_until.as_deref(),
+            parsed.map(rfc3339_utc).as_deref(),
+            "the preview shows the time that is sent"
+        );
+
+        for regular in [None, Some("0")] {
+            let mut p = submit(regular);
+            let (opts, parsed) = submit_options(&mut p).expect("a regular LO must build");
+            let sent = serde_json::to_value(&opts).expect("the options must serialize");
+            assert!(sent.get("delayed_until").is_none(), "{regular:?}: {sent}");
+            assert!(parsed.is_none() && p.delayed_until.is_none());
+        }
+    }
+
+    #[test]
+    fn submit_refuses_a_type_the_market_cannot_delay() {
+        let mut p = submit(Some(&in_three_days().to_string()));
+        p.order_type = "TSLPAMT".to_string();
+        let err = submit_options(&mut p).expect_err("a trailing order cannot be delayed");
+        assert!(err.message.contains("time-condition"), "{}", err.message);
+    }
+
+    #[test]
+    fn replace_sends_a_new_time_or_the_clear_marker() {
+        let at = in_three_days();
+        let (opts, parsed) =
+            replace_options(&mut replace(&at.to_string())).expect("a new time must build");
+        let sent = serde_json::to_value(&opts).expect("the options must serialize");
+        assert_eq!(sent["delayed_until"], serde_json::json!(at));
+        assert_eq!(parsed.map(|t| t.unix_timestamp()), Some(at));
+
+        for clear in ["clear", "1"] {
+            let mut p = replace(clear);
+            let (opts, parsed) = replace_options(&mut p).expect("clear must build");
+            let sent = serde_json::to_value(&opts).expect("the options must serialize");
+            assert_eq!(sent["delayed_until"], serde_json::json!(1), "{clear}");
+            assert!(parsed.is_none());
+            assert_eq!(p.delayed_until.as_deref(), Some("clear"));
+        }
+
+        let mut p = replace("0");
+        let (opts, _) = replace_options(&mut p).expect("0 must build");
+        let sent = serde_json::to_value(&opts).expect("the options must serialize");
+        assert!(
+            sent.get("delayed_until").is_none(),
+            "0 keeps the time: {sent}"
+        );
+    }
 
     #[test]
     fn the_openapi_zero_and_one_keep_their_meaning() {
