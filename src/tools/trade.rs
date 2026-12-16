@@ -252,7 +252,8 @@ pub struct SubmitOrderParam {
     pub expire_date: Option<String>,
     /// Sessions the order may trade in: `RTH_ONLY` is regular hours only,
     /// `ANY_TIME` adds pre/post market, `OVERNIGHT` is the US overnight
-    /// session, `OPTION_PRE_MARKET` the US option pre-market session.
+    /// session, `OPTION_PRE_MARKET` the US option pre-market session,
+    /// `PRE_MARKET_AND_OVERNIGHT` the US option pre-market plus overnight.
     #[schemars(extend("enum" = OUTSIDE_RTH_VALUES))]
     pub outside_rth: Option<String>,
     /// Time-condition order: hold the order (status `DelayedNotReported`)
@@ -1875,7 +1876,13 @@ pub const SIDE_VALUES: &[&str] = &["Buy", "Sell"];
 pub const TIME_IN_FORCE_VALUES: &[&str] = &["Day", "GTC", "GTD"];
 
 /// `outside_rth` values, as the SDK spells them.
-pub const OUTSIDE_RTH_VALUES: &[&str] = &["RTH_ONLY", "ANY_TIME", "OVERNIGHT", "OPTION_PRE_MARKET"];
+pub const OUTSIDE_RTH_VALUES: &[&str] = &[
+    "RTH_ONLY",
+    "ANY_TIME",
+    "OVERNIGHT",
+    "OPTION_PRE_MARKET",
+    "PRE_MARKET_AND_OVERNIGHT",
+];
 
 /// Attached take-profit / stop-loss leg types, as the SDK spells them.
 pub const ATTACHED_ORDER_TYPE_VALUES: &[&str] = &["BRACKET", "STOP_LOSS", "PROFIT_TAKER"];
@@ -2112,6 +2119,13 @@ fn submit_options(
     p.time_in_force = canonical_choice("time_in_force", &p.time_in_force, TIME_IN_FORCE_VALUES)?;
     if let Some(rth) = p.outside_rth.take() {
         p.outside_rth = Some(canonical_choice("outside_rth", &rth, OUTSIDE_RTH_VALUES)?);
+    }
+    if let Some(rth) = p.attached_outside_rth.take() {
+        p.attached_outside_rth = Some(canonical_choice(
+            "attached_outside_rth",
+            &rth,
+            OUTSIDE_RTH_VALUES,
+        )?);
     }
     let order_type = p
         .order_type
@@ -2416,6 +2430,15 @@ fn replace_options(
     use longbridge::trade::ReplaceOrderOptions;
     use std::str::FromStr;
 
+    // Same spelling as submit_order, so the preview, the confirmation scope
+    // and the order agree however the caller cased the value.
+    if let Some(rth) = p.attached_outside_rth.take() {
+        p.attached_outside_rth = Some(canonical_choice(
+            "attached_outside_rth",
+            &rth,
+            OUTSIDE_RTH_VALUES,
+        )?);
+    }
     let quantity = Decimal::from_str(&p.quantity)
         .map_err(|e| McpError::invalid_params(format!("invalid quantity: {e}"), None))?;
     let mut opts = ReplaceOrderOptions::new(p.order_id.clone(), quantity);
