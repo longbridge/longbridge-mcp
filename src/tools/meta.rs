@@ -45,6 +45,11 @@ use crate::tools::{AP_ONLY_TOOLS, HK_CHANNELS, HK_HIDDEN_TOOLS, US_ONLY_TOOLS};
 /// docs for `requires_account`.
 const ACCOUNT_DOMAINS: &[&str] = &["assets", "trade_query", "trade_execution"];
 
+/// Domains whose tools only touch the signed-in user's own account, so they
+/// set `openWorldHint=false`; every other domain sets `true`.
+#[cfg(test)]
+const PRIVATE_ACCOUNT_DOMAINS: &[&str] = &["assets", "trade_query", "identity", "watchlist_alerts"];
+
 /// One entry of `data/tool_meta.json`.
 #[derive(Debug, Deserialize)]
 struct Label {
@@ -275,6 +280,38 @@ mod tests {
         assert!(
             problems.is_empty(),
             "readOnlyHint disagrees with the risk tier:\n{}",
+            problems.join("\n")
+        );
+    }
+
+    /// `openWorldHint` follows the domain. Tools that only read or change the
+    /// signed-in user's own account (balances, positions, orders, identity,
+    /// watchlist and alerts) work on a bounded private account and say
+    /// `false`; market data, research, community posts and order execution,
+    /// which reach public entities, say `true`. This is how the ChatGPT app
+    /// directory defines the hint (bounded private account, even when hosted
+    /// externally, is not open world).
+    #[test]
+    fn open_world_hint_follows_the_domain() {
+        let mut problems = Vec::new();
+        for tool in crate::tools::list_tools() {
+            let name = tool.name.as_ref();
+            let private = PRIVATE_ACCOUNT_DOMAINS.contains(&LABELS[name].domain.as_str());
+            let open_world = tool
+                .annotations
+                .as_ref()
+                .and_then(|a| a.open_world_hint)
+                .unwrap_or_else(|| panic!("{name} has no openWorldHint"));
+            if open_world == private {
+                problems.push(format!(
+                    "{name} ({}): openWorldHint={open_world}",
+                    LABELS[name].domain
+                ));
+            }
+        }
+        assert!(
+            problems.is_empty(),
+            "openWorldHint disagrees with the domain:\n{}",
             problems.join("\n")
         );
     }

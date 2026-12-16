@@ -3050,7 +3050,7 @@ impl Longbridge {
             read_only_hint = false,
             destructive_hint = false,
             idempotent_hint = false,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::account::AuthenticateResponse>(),
         description = "Authenticate when you have no Longbridge credentials yet (e.g. your client could not complete the browser OAuth flow). The user generates a one-time authorization code at https://open.longbridge.com/connect and pastes it to you; pass it as `auth_code`. On success the server returns an access token to use as the Bearer credential on subsequent requests, unlocking the full tool set. If you are not authenticated and the user has not provided a code, direct them to https://open.longbridge.com/connect to generate one."
@@ -3583,7 +3583,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::quote::WatchlistResponse>(),
         description = "List the user's watchlist: every watched security once, with the groups it is in. Use it to read watchlist contents or find a group id for update_watchlist_group or delete_watchlist_group; community lists are sharelist_list. Returns {groups[]{id, name, all}, securities[]{symbol, name, watched_price, watched_at, is_pinned, group_ids[]}, total, has_more, next_offset}; group_ids omit the all group (all: true), which holds everything. total counts the securities the filters keep. At most 150 per call: while has_more, repeat with offset=next_offset and the same filters."
@@ -3696,7 +3696,7 @@ impl Longbridge {
             read_only_hint = false,
             destructive_hint = false,
             idempotent_hint = false,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::quote::CreateWatchlistGroupResponse>(),
         description = "Create a group in the user's own watchlist, optionally filled with securities (CODE.MARKET symbols). Use update_watchlist_group to rename or refill an existing group, and sharelist_create for a community list other users can see. Group names may repeat, so check watchlist first to avoid a duplicate. Returns {id} of the new group. Runs at once, with no dry run."
@@ -3720,7 +3720,7 @@ impl Longbridge {
             read_only_hint = false,
             destructive_hint = true,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::quote::DeleteWatchlistGroupResponse>(),
         description = "Delete a watchlist group by its numeric id from watchlist. purge=true also removes the group's securities from every other group; purge=false leaves them in the other groups. To drop only some securities use update_watchlist_group with mode=remove. Returns {id, deleted: true}. Runs at once, with no dry run."
@@ -3744,7 +3744,7 @@ impl Longbridge {
             read_only_hint = false,
             destructive_hint = true,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::quote::UpdateWatchlistGroupResponse>(),
         description = "Rename a watchlist group or change its securities, by group id from watchlist. mode applies only with securities: add and remove change just the listed symbols; replace (the default) makes the group hold exactly them and drops the rest. Omit securities to only rename. Use delete_watchlist_group to remove the group itself. Returns {id, updated: true}. Runs at once, with no dry run."
@@ -3792,7 +3792,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<Vec<output::account::AccountBalanceRow>>(),
         description = "Get the account's cash and asset summary per currency: total cash, net assets, buying power, margin and financing figures, and available, withdrawable, frozen and settling cash. Use it for cash or buying-power questions; holdings are in stock_positions, the most one order can buy in estimate_max_purchase_quantity. currency narrows to one currency. Returns a top-level array, one entry per currency. US accounts get a US-specific variant: one entry for the account currency, without the financing and risk fields, with buying-power and margin detail under us."
@@ -3812,7 +3812,7 @@ impl Longbridge {
     /// Get stock positions.
     #[tool(
         title = "Stock Positions",
-        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = schema_for::<output::StockPositionsResponse>(),
         description = "Get current stock holdings across all channels: symbol, quantity, sellable quantity, start-of-day quantity, cost price and currency. Use it for what the account holds; cash is in account_balance, funds in fund_positions. No market value: multiply quantity by last_done from quote. quantity minus available_quantity is frozen or pending (e.g. in open sell orders). No parameters. US accounts get a US-specific variant: no available_quantity, but last price and today's P/L, with cash, options, crypto and buying power under us."
     )]
@@ -3830,7 +3830,7 @@ impl Longbridge {
     /// Get fund positions.
     #[tool(
         title = "Fund Positions",
-        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = schema_for::<output::FundPositionsResponse>(),
         description = "Get current fund positions. Returns list[].fund_info[]{counter_id, symbol_name, currency, holding_units, current_net_asset_value, cost_net_asset_value, net_asset_value_day}. counter_id is the fund id (e.g. UT/FD/HK0000384492); its last /-separated segment is the ISIN."
     )]
@@ -3848,7 +3848,7 @@ impl Longbridge {
     /// Get margin ratio.
     #[tool(
         title = "Margin Ratio",
-        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = schema_for::<output::MarginRatioResponse>(),
         description = "Get margin ratio for a symbol. Returns {im_factor (initial margin), mm_factor (maintenance margin), fm_factor (forced liquidation)} as decimal strings."
     )]
@@ -3867,7 +3867,7 @@ impl Longbridge {
     /// Get the member's risk assessment (suitability) profile.
     #[tool(
         title = "Risk Assessment",
-        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = schema_for::<output::RiskAssessmentResponse>(),
         description = "Get the signed-in member's risk-assessment (suitability) profile: questionnaire risk level, score and date, professional-investor status, qualification approvals, deadlines and strategy risk levels. No parameters. Report values as returned: the server defines no vocabulary or ordering for them, so never judge product eligibility or suitability from them. approvals values are strings (pass, false); pi_end_at and deadlines are raw values in an undocumented unit (0 means not set)."
     )]
@@ -3889,7 +3889,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<Vec<output::account::OrderRow>>(),
         description = "List orders placed today with status, fills and take-profit/stop-loss legs. Use it for open orders and before resending an unconfirmed write; earlier days are in history_orders, fills in today_executions. Filter by symbol, side or order_id (with is_attached=true, an attached leg). Returns a top-level array of every order (US: up to 500) unless page/page_size pick one page (a full page may have more). US accounts get a US-specific variant: today starts 20:00 New York time yesterday, so overnight orders also appear in yesterday's history_orders (dedupe by order_id); is_attached is ignored."
@@ -3909,7 +3909,7 @@ impl Longbridge {
     /// Get order detail.
     #[tool(
         title = "Order Detail",
-        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = schema_for::<output::OrderDetailResponse>(),
         description = "Get one order's full detail by order_id: status, quantities, prices, fills, fees, status history and attached take-profit/stop-loss legs. Use it when the order_id is known; to find orders use today_orders or history_orders. To read an attached leg by its own ID, pass it with is_attached=true; the leg comes back with charge_detail null. Returns one object. US accounts get a US-specific variant: order_id must be alphanumeric, is_attached is ignored, time_in_force and the fee fields are absent and fees come under us_charge_detail."
     )]
@@ -3960,7 +3960,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<Vec<output::account::ExecutionRow>>(),
         description = "Get today's trade executions (fills). Returns a top-level array of {order_id, trade_id, symbol, side, quantity, price, trade_done_at}; side comes from the fill's order and is \"\" when unresolved (US: the order could not be resolved; call order_detail(order_id) for it). Pass symbol or order_id to filter."
@@ -3984,7 +3984,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<Vec<output::account::OrderRow>>(),
         description = "List the account's orders submitted between start_time and end_time, excluding today. Use today_orders for today, order_detail for one order's fills and charges, history_executions for fills. A bare yyyy-mm-dd is a UTC day. Returns a top-level array of {order_id, symbol, side, status, quantity, price, submitted_at}: every order (US: up to 500), or one page with page/page_size (a full page may have more). US accounts get a US-specific variant: a bare date is a New York day, a range covering today includes it, and orders from 20:00 ET yesterday also appear in today_orders (dedupe by order_id)."
@@ -4008,7 +4008,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<Vec<output::account::ExecutionRow>>(),
         description = "List every trade fill between start_time and end_time, all pages joined into one result. Use today_executions for today's fills, history_orders for orders. A bare yyyy-mm-dd is a UTC day, or a New York day for US accounts. Returns a top-level array of {order_id, trade_id, symbol, side, quantity, price, trade_done_at}; trade_id is the dedupe key and side is Unknown when it cannot be resolved. AP accounts filter by fill time; US accounts can lag across days at the range edges, so widen the range by a day each side and filter on trade_done_at."
@@ -4032,7 +4032,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<Vec<output::account::CashFlowRow>>(),
         description = "List the account's cash flow records (deposits, withdrawals, dividends and other cash movements) between start_time and end_time, newest first. For the status of a deposit or withdrawal application use deposits or withdrawals; for trade fills use history_executions. A bare yyyy-mm-dd is a UTC day. Returns a top-level array of {transaction_flow_name, direction, balance, currency, business_time, symbol, description}; use the sign of balance, not direction. US accounts get a US-specific variant: the same array plus quantity and ref_no, at most 2000 records (narrow the range when 2000 come back)."
@@ -4154,7 +4154,7 @@ impl Longbridge {
     /// Estimate max purchase quantity.
     #[tool(
         title = "Estimate Max Purchase Quantity",
-        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = schema_for::<output::EstimateMaxQtyResponse>(),
         description = "Estimate maximum buy/sell quantity for a symbol. Returns {cash_max_qty, margin_max_qty} (decimal strings). Only symbol is required; side (case-insensitive Buy/Sell) defaults to Buy, order_type (case-insensitive) defaults to LO, and price is optional."
     )]
@@ -5190,7 +5190,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::account::FundPositionOverviewResponse>(),
         description = "Get the signed-in user's fund positions overview (all held funds). Requires an authenticated token. No parameters. Returns {account_channel, recent_trading_day, pending_buy_orders, sold_pending_credit_orders, list: [{counter_id, name, currency, holding_units, amount, holding_profit, recent_profit, …}]}."
@@ -5213,7 +5213,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::account::FundPositionResponse>(),
         description = "Get one held fund's position detail. Requires auth. counter_id from fund_position_overview / fund_hot / fund_list; optional start_date / end_date (YYYY-MM-DD). Returns {detail_values: {currency, holding_units, holding_value, holding_cost, holding_profit, holding_profit_rate, recent_profit, recent_unit_value, pending_buy_value, pending_sell_value, …}, sum_profit: [{date, value}], ut_value: [{date, unit_value, total_value, day_increase_rate}]}."
@@ -5237,7 +5237,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<Vec<output::account::FundPositionPerformanceRow>>(),
         description = "Get a held fund's performance figures. Requires auth. counter_id from fund_position_overview / fund_hot / fund_list. Returns a top-level array of {counter_id, fund_name, performance_return_<period> (one_day … ten_years, ytd), annualized_return_<one…ten>, update_time}."
@@ -5261,7 +5261,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::account::FundPositionProfitsResponse>(),
         description = "Get a held fund's cumulative-profit detail (paged). Requires auth. counter_id from fund_position_overview; optional start_date / end_date (YYYY-MM-DD), page / page_size. Returns {currency, sum_profit, last_update_time, history_value: [{date, value}]}."
@@ -5285,7 +5285,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<Vec<output::account::FundPositionNavRow>>(),
         description = "Get a held fund's NAV history over a relative window. Requires auth. counter_id from fund_position_overview; set month_before or year_before. Returns a top-level array of {counter_id, counter_name, value, change, change_percent, last_update_time}."
@@ -5309,7 +5309,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::account::FundPositionDividendsResponse>(),
         description = "Get a held fund's dividend records (paged). Requires auth. counter_id from fund_position_overview; optional currency, start_time / end_time (unix seconds), page / page_size. Returns {currency, total_div_cash, lastest_date, div_cash_infos: [{counter_id, name, amount, currency, date, div_method}]}."
@@ -5333,7 +5333,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<Vec<output::account::FundOrderRow>>(),
         description = "List the user's fund orders / execution records. Requires auth. Optional counter_ids, actions, states, currency, start_time / end_time (unix seconds), page / page_size. Returns a top-level array of {id, counter_id, fund_name, action, state, state_desc, amount, units, net_worth, currency, created_at, is_auto, product_type}."
@@ -5357,7 +5357,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::account::FundOrderResponse>(),
         description = "Get one fund order's detail by order_id (from fund_orders). Requires auth. Returns {order: {id, counter_id, fund_name, action, state, state_desc, amount, units, net_worth, fee, currency, created_at, …}, stages: [{stage, desc, progress, …}], keywords: [{title, content, …}]}."
@@ -5381,7 +5381,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<Vec<output::account::FundTransactionRow>>(),
         description = "List the user's fund cash-flow records. Requires auth. Optional business_type, category, currencies, start_time / end_time (unix seconds), page / page_size. Returns a top-level array of {type_name, tx_type, category, description, amount, currency, stock_quantity, quantity_description, ref_no, created_at, done_at, …}."
@@ -5405,7 +5405,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::account::FundValidateOrderResponse>(),
         description = "Pre-trade validation for a fund buy/sell order. Places NO order — it only checks the request against the fund channel and returns the validation result (fees, limits, estimated units/amount). Requires auth. counter_id from fund_hot / fund_list; action is buy or sell; currency e.g. HKD/USD; give either amount (cash) or units (shares)."
@@ -5527,7 +5527,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::account::ProfitAnalysisResponse>(),
         description = "Get portfolio profit and loss analysis summary. start_date/end_date: optional date range in yyyy-mm-dd format. Both must be provided together — passing only one returns empty results."
@@ -5551,7 +5551,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::account::ProfitAnalysisDetailResponse>(),
         description = "Get detailed profit and loss analysis for a specific symbol. start_date/end_date: optional date range in yyyy-mm-dd format. Both must be provided together — passing only one returns empty results."
@@ -5575,7 +5575,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::us_market::PortfolioRealizedPlResponse>(),
         description = "Get realized P&L for a US account, broken down by category (stock/option/crypto) and period. Returns {realized_pl_list: [{category, currency, metrics: [{period, amount, rate, rate_unit}]}]}; rate is a decimal fraction. US accounts only; errors with DcRegionRestricted for AP accounts."
@@ -5599,7 +5599,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::social::AlertListResponse>(),
         description = "List every price alert on the account, grouped by security. Use it to find the alert_id that alert_delete, alert_enable and alert_disable take: indicators[].id. Returns {lists[]{symbol, name, market, price, chg, indicators[]{id, indicator_id, text, value_map, frequency, enabled, state}}}; text is the condition as a readable label (not always English), value_map holds the threshold (price, or chg for percent alerts). Read-only."
@@ -5619,7 +5619,7 @@ impl Longbridge {
             read_only_hint = false,
             destructive_hint = false,
             idempotent_hint = false,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::social::AlertAddResult>(),
         description = "Create a price alert on one security. price_rise/price_fall compare the last price with price; percent_rise/percent_fall compare the day's change in %. To pause or resume one use alert_disable/alert_enable. Returns the alert with status \"added\" (alert_id when the service gives one, else see alert_list). DRY RUN unless execute is this exact request's confirmation_code: show the preview, call again with it only after the user explicitly confirms, never on your own or in the turn they first ask. A client that can ask shows a form and ignores execute."
@@ -5647,7 +5647,7 @@ impl Longbridge {
             read_only_hint = false,
             destructive_hint = true,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::social::AlertDeleteResult>(),
         description = "Delete one price alert by alert_id (numeric indicators[].id from alert_list). To pause it instead, use alert_disable. Once executed it returns {dry_run: false, alert_id, status: \"deleted\"}; errors if alert_id is invalid. DRY RUN unless execute carries the confirmation_code this exact request's dry run returned: call without execute, show the preview, and call again with execute only after the user explicitly confirms, never on your own initiative or in the turn they first ask. Clients that can ask the user show a confirmation form instead and ignore execute."
@@ -5675,7 +5675,7 @@ impl Longbridge {
             read_only_hint = false,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::social::AlertToggleResponse>(),
         description = "Turn a paused price alert back on by alert_id (indicators[].id from alert_list), keeping its condition and threshold; alert_add creates a new one. Returns {dry_run: false, alert_id, enabled: true}. DRY RUN unless execute carries the confirmation_code this exact request's dry run returned: call without execute, show the preview, and call again with execute only after the user explicitly confirms, never on your own initiative or in the turn they first ask. Clients that can ask the user show a confirmation form instead and ignore execute."
@@ -5703,7 +5703,7 @@ impl Longbridge {
             read_only_hint = false,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::social::AlertToggleResponse>(),
         description = "Pause a price alert by alert_id (indicators[].id from alert_list) without deleting it; alert_enable resumes it. Returns {dry_run: false, alert_id, enabled: false}. DRY RUN unless execute carries the confirmation_code this exact request's dry run returned: call without execute, show the preview, and call again with execute only after the user explicitly confirms, never on your own initiative or in the turn they first ask. Clients that can ask the user show a confirmation form instead and ignore execute."
@@ -5962,7 +5962,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::account::StatementListResponse>(),
         description = "List available account statements (daily/monthly). Returns {list[]{dt (statement date, yyyymmdd), file_key}}. Pass file_key to statement_export to download."
@@ -5982,7 +5982,7 @@ impl Longbridge {
     /// Get the pre-signed download URL for a statement file.
     #[tool(
         title = "Export Statement",
-        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = true),
+        annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = schema_for::<output::StatementUrlResponse>(),
         description = "Get a short-lived pre-signed download URL for one account statement file. file_key comes from statement_list, which lists the daily or monthly statements; call it first. Returns {url}; fetch it promptly to get the statement JSON."
     )]
@@ -6077,7 +6077,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::social::DcaListResponse>(),
         description = "List DCA recurring investment plans. Filter by status (Active/Suspended/Finished) or symbol. Returns plans[]{plan_id, symbol, stock_name, market, status, per_invest_amount, invest_frequency, invest_day_of_week, invest_day_of_month, next_trd_date, cum_amount, cum_profit, average_cost, issue_number, …}. Use plan_id with dca_update / dca_pause / dca_resume / dca_stop."
@@ -6238,7 +6238,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::social::DcaHistoryResponse>(),
         description = "List the executions of one DCA plan by plan_id: time, symbol, order_id, status, executed quantity, price and amount, and any rejection reason. The plans themselves are in dca_list, totals in dca_stats. page counts from 1; limit defaults to 20. Returns {records[], has_more}. AP accounts only."
@@ -6262,7 +6262,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::social::DcaStatsResponse>(),
         description = "Get DCA investment statistics. Returns {total_amount, total_profit, active_count, suspended_count, finished_count, rest_days (days until the next scheduled investment), nearest_plans[] (plans with the nearest upcoming execution, same shape as dca_list plans[]), invested_markets[] (market codes, e.g. [\"US\"])}. Amounts and counts are strings."
@@ -6304,7 +6304,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::grid::GridSymbolInfoResponse>(),
         description = "Pre-trade grid setup info for a security (takes a symbol, not an order_id): security name, last price, board lot sizes (buy/sell), price-step (bid_size) table, and channel/authorization info (strategy grant flag, RTH support, supported settlement currencies). Use before grid_submit to learn the symbol's grid constraints. Returns {name, last_done, lot_size, buy_lot_size, sell_lot_size, bid_sizes: [{str_proceed, end_proceed, bid_size}], channel_info: {strategy_granted, support_rth, currency, settlement_currency: [ … ]}}."
@@ -6328,7 +6328,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::grid::GridListResponse>(),
         description = "List grid trading orders. Filter by symbol or comma-joined status (e.g. \"Performing,Suspended\"); supports page/limit and sort_by/sort_order. Returns grid_order[] summaries + has_more."
@@ -6349,7 +6349,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::grid::GridOrdersResponse>(),
         description = "Fetch specific grid orders by order ID as summaries: symbol, status, grid status, base and bound prices, quantities bought and sold, realized profit and settlement currency. Use it when the IDs are known; to browse or filter use grid_list, for one order's rule and child orders use grid_detail. Returns {grid_orders[]}."
@@ -6373,7 +6373,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::grid::GridOrderDetailResponse>(),
         description = "Full detail for one grid order: rule parameters, status, embedded child orders (grid_sub_orders) and lifecycle history (grid_order_history). Supports history_id cursor + limit paging. Returns {order_id, symbol, stock_name, status, grid_status, suspend_reason, submitted_base_price, current_base_price, upper_limit_price, lower_limit_price, trigger_* rule fields, settlement_currency, expire_time, …, grid_sub_orders: [{id, price, quantity, executed_qty, action, status, submitted_at, …}], sub_has_more, grid_order_history: [{history_id, status, reason, created_at, …}], history_has_more}."
@@ -6397,7 +6397,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::grid::GridTriggerHistoryResponse>(),
         description = "Trigger history for one grid order: each triggered child order with price, quantity, executed price/qty, and trigger time. Supports page/limit. Returns {trigger_orders: [{id, symbol, status, action, price, quantity, executed_price, executed_qty, trigger_price, trigger_at, …}], has_more}."
@@ -6993,7 +6993,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::account::ShortMarginResponse>(),
         description = "Get short margin deposit details for the current account. Returns short positions with margin_amount, margin_rate, interest_rate, symbol, quantity per position."
@@ -7013,7 +7013,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::account::BankCardsResponse>(),
         description = "List the account's linked bank cards with verification, witness and binding state, and each card's payment authorizations (eDDA, bank-securities transfer, FPS) with limits and expiry. Account numbers show the last 4 digits; unlabelled codes stay raw. For eDDA alone use edda_authorizations (same upstream data; do not call both in one turn). Returns {cards[]}. Times are Hong Kong time (+08:00). AP accounts only."
@@ -7033,7 +7033,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::account::WithdrawalsResponse>(),
         description = "List the account's withdrawal applications, newest first, filtered by application time. Use deposits for money in and cash_flow for every booked cash movement. start_time/end_time take yyyy-mm-dd (a Hong Kong day) or RFC3339. Returns {list[]{id, created_at, currency, amount, fee, settlement_amount (paid out), state_label, state_description, status (Pending/Finished/Failed), bank_account (last 4 digits), bank_name, ...}, total, has_more}. No estimated processing time or back-office remark. AP accounts only; times are Hong Kong time."
@@ -7057,7 +7057,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::account::DepositsResponse>(),
         description = "List the account's deposit applications, newest first, filtered by state, currency and application time. Use withdrawals for money out and cash_flow for every booked cash movement. start_time/end_time take yyyy-mm-dd (a Hong Kong day) or RFC3339. Returns {items[]{id, created_at, currency, amount, receivable_amount (0 until received), state_label, status (Pending/Finished/Failed), bank_operation_type_name, ...}, has_more}; there is no total, so page on while has_more is true (at most 20 per page). AP accounts only; times are Hong Kong time."
@@ -7078,7 +7078,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::account::EddaAuthorizationsResponse>(),
         description = "List the current eDDA (electronic direct debit) authorizations across all linked bank cards: bank, card, flow, currency, authorization state, failure reason, limits and expiry. Use it for eDDA status questions; edda_status only lists applications filed for one card. An empty list means no card has an eDDA authorization. Returns {authorizations[]}. Times are Hong Kong time (+08:00). AP accounts only."
@@ -7101,7 +7101,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::account::EddaStatusResponse>(),
         description = "List the eDDA applications filed for one bank card in one currency. Most authorizations (e.g. pushed by the bank) have no application, so this is usually empty: answer eDDA questions from edda_authorizations first. card_id is the numeric id from bank_cards or edda_authorizations. Returns {applications[]}; an empty list means none was filed. Times are Hong Kong time (+08:00). AP accounts only."
@@ -7125,7 +7125,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::account::StockTransfersInResponse>(),
         description = "List the account's stock transfer-in applications (shares moving from another broker into this account), newest first, filtered by market, state and creation time. Use stock_transfers_out for shares leaving. start_time/end_time take yyyy-mm-dd (a Hong Kong day) or RFC3339. Returns {records[]{id, broker, market, state_label, stocks[]{code, name, amount, state_label}, created_at, exec_at, days_in_process, user_notified_broker, remark, reason, ...}, total}; a failure reason is in remark/reason. AP accounts only; times are Hong Kong time."
@@ -7149,7 +7149,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::account::StockTransfersOutResponse>(),
         description = "List the account's stock transfer-out applications (shares moving from this account to another broker), newest first, filtered by market, state and creation time. Use stock_transfers_in for shares arriving. start_time/end_time take yyyy-mm-dd (a Hong Kong day) or RFC3339. Returns {records[]{id, broker, state_label (only submitted can still be cancelled), stocks[]{code, name, amount, state_label}, created_at, exec_at, days_in_process, reason, ...}}; a rejection or cancellation reason is in reason. AP accounts only; times are Hong Kong time."
@@ -7173,7 +7173,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::account::RewardRecordsResponse>(),
         description = "List the account's activity rewards (cash, gifts, coupon cards, task rewards), newest first. Use coupons for the cards themselves and their validity. kind filters by type. start_time/end_time (yyyy-mm-dd as a Hong Kong day, or RFC3339) filter by issue time: the tool then reads up to 300 records itself, ignores page, and returns searched_all instead of total (false: older records were not read). Returns {rewards[]{reward_type_label, activity_title, title, amount, currency, status_label, send_time, ...}, total}. AP accounts only; times are Hong Kong time."
@@ -7197,7 +7197,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::account::CouponsResponse>(),
         description = "List the account's coupon cards (commission-free, platform-fee deduction, stock, quote data, cash and IPO cards), valid ones by default or expired ones with status. Use coupon_orders for the orders a card was applied to and reward_records for the rewards that granted cards. Set with_terms only when the terms of use are needed. Returns {cards[]{card_id, card_type, title, card_status_label, start_time, end_time, amount, currency, ...}, total, expired_count}; a card that never expires has no_expiry: true. AP accounts only; times are Hong Kong time."
@@ -7218,7 +7218,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::account::CouponOrdersResponse>(),
         description = "List the orders a coupon card (e.g. a commission-free or platform-fee deduction card) was applied to. card_id: cards[].card_id from coupons (32 hex characters; a numeric id is a bank card, not a coupon). Returns {card_id, locked[] (orders holding the card, rebate not settled yet), settled[] (rebate settled)}, each {order_id, state, state_val, executed_price, executed_quantity, currency, rebate, rebate_dt, settlement_currency}. Times are Hong Kong time (+08:00)."
@@ -7327,7 +7327,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::discovery::IpoOrdersResponse>(),
         description = "List IPO orders (active+history). Returns orders[]{order_id, symbol, market, quantity, total_amount, status, submitted_at}. Filter by symbol, market, or status."
@@ -7348,7 +7348,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::discovery::IpoOrderDetailResponse>(),
         description = "Show detailed information for a specific IPO order by order_id. Returns {order_id, symbol, market, quantity, allotted_quantity, total_amount, status, submitted_at}."
@@ -7372,7 +7372,7 @@ impl Longbridge {
             read_only_hint = true,
             destructive_hint = false,
             idempotent_hint = true,
-            open_world_hint = true
+            open_world_hint = false
         ),
         output_schema = schema_for::<output::discovery::IpoProfitLossResponse>(),
         description = "Show IPO profit/loss summary and per-stock breakdown. Returns {total_cost, total_value, total_return, items[]{symbol, cost, current_value, return_rate}}. period: all/ytd/1y/3y."
@@ -10355,7 +10355,7 @@ mod quote_cmd_tests {
 
             assert_eq!(annotations.read_only_hint, Some(true));
             assert_eq!(annotations.destructive_hint, Some(false));
-            assert_eq!(annotations.open_world_hint, Some(true));
+            // openWorldHint follows the domain; see meta::open_world_hint_follows_the_domain.
             assert!(
                 super::output_schema_map().contains_key(name),
                 "{name} must provide an unfiltered output schema resource"
