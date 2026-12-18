@@ -1763,7 +1763,7 @@
     },
     "withdrawal_detail": {
       "title": "出金詳情",
-      "description": "按 withdrawals 返回的 id（list[].id）查詢一筆出金申請的詳情：長橋的備註、當前處理環節和預計到賬時間，這些列表裡都沒有。返回 {id, created_at, currency, amount, fee, state_label, state_description, status（Pending/Finished/Failed）, admin_remark, statement_remark, bank_name, bank_account（尾號 4 位）, payee_address, progress[]{title, desc, state, time, estimate_time, estimate_desc}, ...}。兩個備註都是 App 上展示給客戶的內容。僅限 AP 賬戶；時間為香港時間。",
+      "description": "按 withdrawals 返回的 id（list[].id）查詢一筆出金申請的詳情：長橋的備註、當前處理環節和預計到賬時間，這些列表裡都沒有。返回 {id, created_at, currency, amount, fee, state_label, state_description, status（Pending/Finished/Failed）, admin_remark, statement_remark, bank_name, bank_account（尾號 4 位）, progress[]{title, desc, done, time, estimate_time, estimate_desc}, ...}；done=false 的環節尚未發生，請看其預計時間。兩個備註都是 App 上展示給客戶的內容。僅限 AP 賬戶；時間為香港時間。",
       "properties": {
         "id": "出金 id，取自 withdrawals（list[].id）"
       }

@@ -7109,7 +7109,7 @@ impl Longbridge {
             open_world_hint = false
         ),
         output_schema = schema_for::<output::account::WithdrawalDetailResponse>(),
-        description = "Get one withdrawal application's details by its id from withdrawals (list[].id): Longbridge's note, the processing step and the expected arrival, which the list lacks. Returns {id, created_at, currency, amount, fee, state_label, state_description, status (Pending/Finished/Failed), admin_remark, statement_remark, bank_name, bank_account (last 4 digits), payee_address, progress[]{title, desc, state, time, estimate_time, estimate_desc}, ...}. Both remarks are notes the app shows the customer. AP accounts only; times are Hong Kong time."
+        description = "Get one withdrawal application's details by its id from withdrawals (list[].id): Longbridge's note, the processing step and the expected arrival, which the list lacks. Returns {id, created_at, currency, amount, fee, state_label, state_description, status (Pending/Finished/Failed), admin_remark, statement_remark, bank_name, bank_account (last 4 digits), progress[]{title, desc, done, time, estimate_time, estimate_desc}, ...}; a step with done=false has not happened, so read its estimate. Both remarks are notes the app shows the customer. AP accounts only; times are Hong Kong time."
     )]
     async fn withdrawal_detail(
         &self,
@@ -9583,6 +9583,8 @@ mod tests {
             // Money movement / PCI.
             "deposits",
             "withdrawals",
+            "deposit_detail",
+            "withdrawal_detail",
             "bank_cards",
             "edda_authorizations",
             "edda_status",

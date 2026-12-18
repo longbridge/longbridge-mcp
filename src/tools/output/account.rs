@@ -2068,15 +2068,9 @@ pub struct WithdrawalDetailResponse {
     /// Payee bank account, masked.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bank_account: Option<String>,
-    /// Payee account holder name.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub bank_account_name: Option<String>,
     /// Payee bank SWIFT code.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub swift_code: Option<String>,
-    /// Payee postal address.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub payee_address: Option<WithdrawalPayeeAddressRow>,
     /// Whether the payee card can still be changed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub can_edit_card: Option<bool>,
@@ -2088,32 +2082,6 @@ pub struct WithdrawalDetailResponse {
     pub progress: Option<Vec<WithdrawalProgressRow>>,
 }
 
-/// A withdrawal payee's postal address.
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct WithdrawalPayeeAddressRow {
-    /// Full address.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub address: Option<String>,
-    /// Building.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub building: Option<String>,
-    /// Street.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub street: Option<String>,
-    /// City.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub city: Option<String>,
-    /// State or province.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub state: Option<String>,
-    /// Country.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub country: Option<String>,
-    /// Postcode.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub postcode: Option<String>,
-}
-
 /// One step of a withdrawal's progress.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct WithdrawalProgressRow {
@@ -2123,6 +2091,10 @@ pub struct WithdrawalProgressRow {
     /// Step description.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub desc: Option<String>,
+    /// Whether the step has happened (it has a `time`); for one that has
+    /// not, read `estimate_time` / `estimate_desc`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub done: Option<bool>,
     /// Step state code, as upstream sends it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<i64>,

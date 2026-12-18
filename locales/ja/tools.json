@@ -1763,7 +1763,7 @@
     },
     "withdrawal_detail": {
       "title": "出金詳細",
-      "description": "withdrawals が返す id（list[].id）で1件の出金申請の詳細を取得します。Longbridge のメモ、現在の処理段階、着金予定など、一覧にない情報が分かります。{id, created_at, currency, amount, fee, state_label, state_description, status（Pending/Finished/Failed）, admin_remark, statement_remark, bank_name, bank_account（下4桁）, payee_address, progress[]{title, desc, state, time, estimate_time, estimate_desc}, ...} を返します。2つのメモはいずれもアプリで顧客に表示される内容です。AP 口座のみ。時刻は香港時間です。",
+      "description": "withdrawals が返す id（list[].id）で1件の出金申請の詳細を取得します。Longbridge のメモ、現在の処理段階、着金予定など、一覧にない情報が分かります。{id, created_at, currency, amount, fee, state_label, state_description, status（Pending/Finished/Failed）, admin_remark, statement_remark, bank_name, bank_account（下4桁）, progress[]{title, desc, done, time, estimate_time, estimate_desc}, ...} を返します。done=false のステップは未完了なので予定時刻を参照してください。2つのメモはいずれもアプリで顧客に表示される内容です。AP 口座のみ。時刻は香港時間です。",
       "properties": {
         "id": "出金 id（withdrawals の list[].id）"
       }

@@ -13,6 +13,7 @@ use longbridge::asset::{
     StockTransferOut, StockTransferOutState, TransferStock, Withdrawal, WithdrawalDetail,
     WithdrawalProgressStep, WithdrawalsResponse,
 };
+use longbridge::httpclient::{HttpClientError, RECORD_NOT_FOUND_CODE};
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 use rmcp::schemars::JsonSchema;
@@ -27,7 +28,9 @@ use crate::tools::support::account::{
 use crate::tools::support::http_client::{http_get_value, value_result_hong_kong};
 use crate::tools::support::parse;
 use crate::tools::support::parse::MARKET_VALUES;
-use crate::tools::support::tolerant::{tolerant_option_csv, tolerant_option_string};
+use crate::tools::support::tolerant::{
+    tolerant_id_string, tolerant_option_csv, tolerant_option_string,
+};
 
 /// Bank-card fields passed through. This is an allowlist: the upstream card
 /// also carries the holder's name and postal address (`payee_*`), the storage
@@ -284,14 +287,14 @@ pub struct DepositParam {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct DepositDetailParam {
     /// Deposit ID, from `deposits` (`items[].id`)
-    #[serde(alias = "deposit_id")]
+    #[serde(alias = "deposit_id", deserialize_with = "tolerant_id_string")]
     pub id: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct WithdrawalDetailParam {
     /// Withdrawal ID, from `withdrawals` (`list[].id`)
-    #[serde(alias = "withdrawal_id")]
+    #[serde(alias = "withdrawal_id", deserialize_with = "tolerant_id_string")]
     pub id: String,
 }
 
@@ -1209,18 +1212,11 @@ fn record_id(field: &str, id: &str) -> Result<String, McpError> {
     }
 }
 
-/// The deposit `state_code` of a credited deposit.
-const DEPOSIT_CREDITED: i32 = 1;
-
 /// One deposit's details. `remark` (the reviewer's note, e.g. why a deposit
-/// was rejected) follows the app: it is shown only when upstream marks it
-/// customer-visible (`client_to_see_remark`) and the deposit was not
+/// was rejected) follows the app through the SDK's `customer_visible_remark`:
+/// shown only when upstream marks it customer-visible and the deposit was not
 /// credited. Bank account numbers are masked to their last 4 digits.
 fn shape_deposit_detail(item: &DepositDetail) -> Value {
-    let remark = (item.client_to_see_remark
-        && item.state_code_raw != Some(DEPOSIT_CREDITED)
-        && !item.remark.trim().is_empty())
-    .then(|| item.remark.trim().to_string());
     json!({
         "id": item.id,
         "order_id": item.order_id,
@@ -1236,7 +1232,7 @@ fn shape_deposit_detail(item: &DepositDetail) -> Value {
         "state_label": code_name(item.state_code_raw, DEPOSIT_STATE),
         "sub_state_code": item.sub_state_code,
         "status": item.state_code_raw.and_then(deposit_status),
-        "remark": remark,
+        "remark": item.customer_visible_remark(),
         "bank_operation_type_name": item.bank_operation_type_name,
         "reference_no": item.reference_no,
         "can_cancel": item.can_cancel,
@@ -1257,18 +1253,19 @@ fn shape_deposit_detail(item: &DepositDetail) -> Value {
     })
 }
 
-/// One progress step: its title, description, state code and time, or its
-/// estimate when it has not happened. Upstream's internal node keys are left
-/// out.
+/// One progress step: its title, description, `done` (the step has
+/// happened: it has a time), the time it happened or its estimate, and the
+/// upstream state code. Upstream's internal node keys are left out.
 fn shape_progress_step(step: &WithdrawalProgressStep) -> Value {
     let sub_steps: Vec<Value> = step
-        .sub_items
+        .sub_steps
         .iter()
         .map(|sub| json!({ "title": sub.title, "time": hk_time(sub.time) }))
         .collect();
     json!({
         "title": step.title,
         "desc": step.desc,
+        "done": step.time.is_some(),
         "state": step.state,
         "time": hk_time(step.time),
         "estimate_time": hk_time(step.estimate_time),
@@ -1279,19 +1276,9 @@ fn shape_progress_step(step: &WithdrawalProgressStep) -> Value {
 
 /// One withdrawal's details. Both notes the app shows the customer
 /// (`admin_remark`, `statement_remark`) are kept; the payee account is masked
-/// to its last 4 digits.
+/// to its last 4 digits, and the payee's name and address are not given (the
+/// SDK does not model them), as with `bank_cards`.
 fn shape_withdrawal_detail(item: &WithdrawalDetail) -> Value {
-    let address = item.payee_address.as_ref().map(|a| {
-        json!({
-            "address": a.address,
-            "building": a.building,
-            "street": a.street,
-            "city": a.city,
-            "state": a.state,
-            "country": a.country,
-            "postcode": a.postcode,
-        })
-    });
     let progress: Vec<Value> = item.progress.iter().map(shape_progress_step).collect();
     json!({
         "id": item.id,
@@ -1312,13 +1299,25 @@ fn shape_withdrawal_detail(item: &WithdrawalDetail) -> Value {
         "bank_name": item.bank,
         "bank_name_en": item.bank_en,
         "bank_account": masked(&item.account),
-        "bank_account_name": item.bank_account_name,
         "swift_code": item.swift_code,
-        "payee_address": address,
         "can_edit_card": item.can_edit_card,
         "can_edit_address": item.can_edit_address,
         "progress": (!progress.is_empty()).then_some(progress),
     })
+}
+
+/// A detail call's result: an id the account has no record of is a wrong
+/// argument (`fix_params`: use an id from the list), not a server failure;
+/// everything else as [`sdk_call`].
+async fn detail_call<T>(result: longbridge::Result<T>) -> Result<T, McpError> {
+    match result {
+        Err(longbridge::Error::HttpClient(HttpClientError::OpenApi { code, message, .. }))
+            if code == RECORD_NOT_FOUND_CODE =>
+        {
+            Err(McpError::invalid_params(message, None))
+        }
+        other => sdk_call(std::future::ready(other)).await,
+    }
 }
 
 /// One deposit record's details, with the customer-visible reviewer note.
@@ -1327,7 +1326,7 @@ pub async fn deposit_detail(
     p: DepositDetailParam,
 ) -> Result<CallToolResult, McpError> {
     let id = record_id("id", &p.id)?;
-    let detail = sdk_call(mctx.create_asset_context().deposit_detail(id)).await?;
+    let detail = detail_call(mctx.create_asset_context().deposit_detail(id).await).await?;
     finish(shape_deposit_detail(&detail))
 }
 
@@ -1337,7 +1336,7 @@ pub async fn withdrawal_detail(
     p: WithdrawalDetailParam,
 ) -> Result<CallToolResult, McpError> {
     let id = record_id("id", &p.id)?;
-    let detail = sdk_call(mctx.create_asset_context().withdrawal_detail(id)).await?;
+    let detail = detail_call(mctx.create_asset_context().withdrawal_detail(id).await).await?;
     finish(shape_withdrawal_detail(&detail))
 }
 
@@ -1392,7 +1391,8 @@ mod tests {
     fn withdrawal_detail_keeps_both_notes_and_the_progress() {
         let detail: WithdrawalDetail = decode(json!({"id": "88", "state": 1,
             "admin_remark": "需补充资料", "statement_remark": "月结单备注", "account": "012345678901",
-            "name": "CHAN TAI MAN", "payee_address": {"payee_city": "Hong Kong"},
+            "name": "CHAN TAI MAN", "bank_account_name": "CHAN TAI MAN",
+            "payee_address": {"payee_city": "Hong Kong", "payee_street": "1 Queen's Rd"},
             "items": [{"node": "apply", "title": "提交申请", "state": 1, "time": 1785916526,
                 "sub_items": [{"node": "n", "title": "t", "time": 1785916526}]},
                 {"node": "remit", "title": "汇出", "state": 0, "estimate_time": 1786000000}]}));
@@ -1401,8 +1401,9 @@ mod tests {
         assert_eq!(shaped["statement_remark"], "月结单备注", "statement remark");
         assert_eq!(shaped["status"], "Pending", "processing is Pending");
         assert_eq!(shaped["bank_account"], "****8901", "masked");
-        assert!(shaped.get("name").is_none(), "payee name not repeated");
-        assert_eq!(shaped["payee_address"]["city"], "Hong Kong", "address");
+        for personal in ["name", "bank_account_name", "payee_address"] {
+            assert!(shaped.get(personal).is_none(), "{personal} not given");
+        }
         let progress = shaped["progress"].as_array().expect("progress");
         assert_eq!(progress.len(), 2, "two steps");
         assert!(
@@ -1410,7 +1411,29 @@ mod tests {
             "internal node keys left out"
         );
         assert_eq!(progress[0]["sub_steps"][0]["title"], "t", "sub-steps");
+        assert_eq!(progress[0]["done"], true, "a step with a time happened");
+        assert_eq!(progress[1]["done"], false, "a step without one has not");
         assert!(progress[1]["estimate_time"].is_string(), "estimate kept");
+    }
+
+    /// An id the account has no record of is a wrong argument (fix_params),
+    /// pointing at the list, not a server failure.
+    #[tokio::test]
+    async fn an_unknown_detail_id_is_a_parameter_error() {
+        let missing: longbridge::Result<()> = Err(longbridge::Error::HttpClient(
+            HttpClientError::record_not_found("deposit", "42"),
+        ));
+        let err = detail_call(missing).await.expect_err("not found");
+        assert_eq!(
+            err.code,
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            "fix_params"
+        );
+        assert!(
+            err.message.contains("use an id from the deposit list"),
+            "{}",
+            err.message
+        );
     }
 
     #[test]
