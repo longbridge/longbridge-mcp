@@ -511,6 +511,17 @@ fn error_reason_of(name: &str, err: &McpError) -> &'static str {
     }
 }
 
+/// The tool error code of a record-detail lookup upstream failed with an
+/// ambiguous code (an unknown id or an outage): `upstream_unavailable`,
+/// `backoff`, and never `fix_params` or `no_data`, so a model does not report
+/// the record as missing.
+pub(crate) const DETAIL_LOOKUP_FAILED: &str = "detail_lookup_failed";
+
+/// The tool error code in `err`'s data (e.g. `invalid_tech_values`), if any.
+fn tool_error_code_of(err: &McpError) -> Option<&str> {
+    err.data.as_ref()?.get("error_code")?.as_str()
+}
+
 /// The `error_reason` of an error code this server sets itself.
 fn reason_for_code(code: &str) -> Option<&'static str> {
     Some(match code {
@@ -520,7 +531,9 @@ fn reason_for_code(code: &str) -> Option<&'static str> {
         "tool_not_on_endpoint" => "not_available",
         "news_not_found" => "no_data",
         "no_quote_access" => "no_quote_access",
-        "jq_sandbox_busy" | "jq_sandbox_unavailable" => "upstream_unavailable",
+        "jq_sandbox_busy" | "jq_sandbox_unavailable" | DETAIL_LOOKUP_FAILED => {
+            "upstream_unavailable"
+        }
         "invalid_arguments"
         | "invalid_tech_values"
         | "too_many_symbols"
@@ -836,6 +849,9 @@ fn error_hint(err: &McpError) -> Option<&'static str> {
 fn recoverable_of(err: &McpError) -> &'static str {
     if err.code == rmcp::model::ErrorCode::INVALID_PARAMS {
         return "fix_params";
+    }
+    if tool_error_code_of(err) == Some(DETAIL_LOOKUP_FAILED) {
+        return "backoff";
     }
     if history_quota_exhausted(err).is_some() {
         return "none";
@@ -7085,7 +7101,7 @@ impl Longbridge {
             open_world_hint = false
         ),
         output_schema = schema_for::<output::account::DepositDetailResponse>(),
-        description = "Get one deposit's details by its id from deposits (items[].id): why it was rejected or is held, the receiving bank, the fee. Returns {id, created_at, credited_at, amount, receivable_amount, fee, state_label, status (Pending/Finished/Failed), remark, receiving_bank_name, receiving_bank_account (last 4 digits), modify_fields, ...}. remark (reviewer's note) is present only if the customer may see it and the deposit was not credited; without it, never guess a reason: refer to the app or customer service. modify_fields: what the customer must correct. AP accounts only; Hong Kong time."
+        description = "Get one deposit's details by its id from deposits (items[].id): why it was rejected or is held, the receiving bank, the fee. Returns {id, created_at, credited_at, amount, receivable_amount, fee, state_label, status (Pending/Finished/Failed), remark, receiving_bank_name, receiving_bank_account (last 4 digits), modify_fields, ...}. remark (reviewer's note) is present only if the customer may see it and the deposit was not credited; without it, never guess a reason: hand the user over to a human agent. modify_fields: what the customer must correct. AP accounts only; Hong Kong time."
     )]
     async fn deposit_detail(
         &self,
@@ -7109,7 +7125,7 @@ impl Longbridge {
             open_world_hint = false
         ),
         output_schema = schema_for::<output::account::WithdrawalDetailResponse>(),
-        description = "Get one withdrawal's details by its id from withdrawals (list[].id): Longbridge's note, the processing step, the expected arrival. Returns {id, created_at, amount, fee, state_label, state_description, status (Pending/Finished/Failed), admin_remark, statement_remark, bank_name, bank_account (last 4 digits), progress[]{title, desc, reached, time, estimate_time, estimate_desc}, ...}. reached: the step was reached, not finished. estimate_time is an estimate, never a promise. Without a remark, never guess a reason. Both remarks are shown in the app. AP accounts only; Hong Kong time."
+        description = "Get one withdrawal's details by its id from withdrawals (list[].id): Longbridge's note, the processing step, the expected arrival. Returns {id, created_at, amount, fee, state_label, state_description, status (Pending/Finished/Failed), admin_remark, statement_remark, bank_name, bank_account (last 4 digits), progress[]{title, desc, reached, time, estimate_time, estimate_desc}, ...}. reached: the step was reached, not finished. estimate_time is an estimate, never a promise. Without a remark, never guess a reason: hand the user over to a human agent. AP accounts only; Hong Kong time."
     )]
     async fn withdrawal_detail(
         &self,
@@ -9975,7 +9991,11 @@ mod tests {
 
     /// Asserts `value` — a tool's structured output — conforms to that tool's
     /// declared `output_schema`.
-    fn assert_conforms_to_output_schema(tool: &str, label: &str, value: &serde_json::Value) {
+    pub(crate) fn assert_conforms_to_output_schema(
+        tool: &str,
+        label: &str,
+        value: &serde_json::Value,
+    ) {
         let schema = super::output_schema_map()
             .get(tool)
             .unwrap_or_else(|| panic!("tool `{tool}` must declare an output_schema"));

@@ -1756,14 +1756,14 @@
     },
     "deposit_detail": {
       "title": "入金詳細",
-      "description": "deposits が返す id（items[].id）で1件の入金の詳細を取得します。却下・保留の理由、受取銀行、手数料が分かります。{id, created_at, credited_at, amount, receivable_amount, fee, state_label, status（Pending/Finished/Failed）, remark, receiving_bank_name, receiving_bank_account（下4桁）, modify_fields, ...} を返します。remark は審査メモで、顧客への表示が許可され、かつ未着金の場合のみ返ります。remark がない場合は理由を推測せず、アプリまたはカスタマーサービスを案内してください。modify_fields は顧客が修正すべき項目です。AP 口座のみ。時刻は香港時間です。",
+      "description": "deposits が返す id（items[].id）で1件の入金の詳細を取得します。却下・保留の理由、受取銀行、手数料が分かります。{id, created_at, credited_at, amount, receivable_amount, fee, state_label, status（Pending/Finished/Failed）, remark, receiving_bank_name, receiving_bank_account（下4桁）, modify_fields, ...} を返します。remark は審査メモで、顧客への表示が許可され、かつ未着金の場合のみ返ります。remark がない場合は理由を推測せず、有人のカスタマーサポートに引き継いでください。modify_fields は顧客が修正すべき項目です。AP 口座のみ。時刻は香港時間です。",
       "properties": {
         "id": "入金 id（deposits の items[].id）"
       }
     },
     "withdrawal_detail": {
       "title": "出金詳細",
-      "description": "withdrawals が返す id（list[].id）で1件の出金の詳細を取得します。Longbridge のメモ、現在の処理段階、着金予定が分かります。{id, created_at, amount, fee, state_label, state_description, status（Pending/Finished/Failed）, admin_remark, statement_remark, bank_name, bank_account（下4桁）, progress[]{title, desc, reached, time, estimate_time, estimate_desc}, ...} を返します。reached はそのステップに到達したことを示し、完了を意味しません。estimate_time は予定であり、約束ではありません。メモがない場合は理由を推測しないでください。2つのメモはいずれもアプリで顧客に表示される内容です。AP 口座のみ。時刻は香港時間です。",
+      "description": "withdrawals が返す id（list[].id）で1件の出金の詳細を取得します。Longbridge のメモ、現在の処理段階、着金予定が分かります。{id, created_at, amount, fee, state_label, state_description, status（Pending/Finished/Failed）, admin_remark, statement_remark, bank_name, bank_account（下4桁）, progress[]{title, desc, reached, time, estimate_time, estimate_desc}, ...} を返します。reached はそのステップに到達したことを示し、完了を意味しません。estimate_time は予定であり、約束ではありません。メモがない場合は理由を推測せず、有人のカスタマーサポートに引き継いでください。AP 口座のみ。時刻は香港時間です。",
       "properties": {
         "id": "出金 id（withdrawals の list[].id）"
       }

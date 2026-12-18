@@ -22,6 +22,7 @@ use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
 
 use crate::serialize::{convert_unix_paths, drop_keys, strip_empty_strings, strip_nulls};
+use crate::tools::DETAIL_LOOKUP_FAILED;
 use crate::tools::support::account::{
     self, code, code_name, decimal_text, hk_time, labelled, sdk_call,
 };
@@ -1214,9 +1215,9 @@ fn record_id(field: &str, id: &str) -> Result<String, McpError> {
 }
 
 /// One deposit's details. `remark` (the reviewer's note, e.g. why a deposit
-/// was rejected) follows the app through the SDK's `customer_visible_remark`:
-/// shown only when upstream marks it customer-visible and the deposit was not
-/// credited. Bank account numbers are masked to their last 4 digits.
+/// was rejected) is the SDK's, which already follows the app: present only
+/// when upstream marks it customer-visible and the deposit was not credited
+/// (staff-only notes never reach this server). Bank account numbers are masked to their last 4 digits.
 fn shape_deposit_detail(item: &DepositDetail) -> Value {
     json!({
         "id": item.id,
@@ -1233,7 +1234,7 @@ fn shape_deposit_detail(item: &DepositDetail) -> Value {
         "state_label": code_name(item.state_code_raw, DEPOSIT_STATE),
         "sub_state_code": item.sub_state_code,
         "status": item.state_code_raw.and_then(deposit_status),
-        "remark": item.customer_visible_remark(),
+        "remark": item.remark,
         "bank_operation_type_name": item.bank_operation_type_name,
         "reference_no": item.reference_no,
         "can_cancel": item.can_cancel,
@@ -1307,33 +1308,50 @@ fn shape_withdrawal_detail(item: &WithdrawalDetail) -> Value {
     })
 }
 
-/// Upstream's own code for "this account has no record with that id", per
-/// tool: the deposit detail fails such an id with 203501 ("internal server
-/// error"), the withdrawal detail with 2031000 ("系统繁忙") — neither an
-/// outage, though both read like one.
-const DEPOSIT_NOT_FOUND_CODE: i32 = 203_501;
-const WITHDRAWAL_NOT_FOUND_CODE: i32 = 2_031_000;
+/// Upstream's code for a detail lookup that failed, per tool: an id the
+/// account has no record of fails the deposit detail with 203501 ("internal
+/// server error") and the withdrawal detail with 2031000 ("系统繁忙"). A real
+/// outage can return the same codes, so neither proves the record is missing.
+const DEPOSIT_LOOKUP_FAILED_CODE: i32 = 203_501;
+const WITHDRAWAL_LOOKUP_FAILED_CODE: i32 = 2_031_000;
 
-/// A detail call's result: an id the account has no record of — the SDK's
-/// empty-record code or upstream's own not-found code — is a wrong argument
-/// (`fix_params`: use an id from the list), not a server failure; everything
-/// else as [`sdk_call`].
+/// A detail call's result. The SDK's empty-record code means the account has
+/// no such record: a wrong argument (`fix_params`, use an id from the list).
+/// Upstream's lookup-failed code is ambiguous (an unknown id or an outage),
+/// so it is a retryable upstream failure (`backoff`) whose message tells the
+/// model not to report the record as missing. Everything else as
+/// [`sdk_call`].
 async fn detail_call<T>(
     list: &str,
     id: &str,
-    upstream_not_found: i32,
+    lookup_failed: i32,
     result: longbridge::Result<T>,
 ) -> Result<T, McpError> {
     match result {
         Err(longbridge::Error::HttpClient(HttpClientError::OpenApi { code, .. }))
-            if code == RECORD_NOT_FOUND_CODE || code == upstream_not_found =>
+            if code == RECORD_NOT_FOUND_CODE =>
         {
             Err(McpError::invalid_params(
-                format!(
-                    "no record with id {id} on this account (upstream code {code}); use an id \
-                     from {list}. If the id did come from {list}, retry later."
-                ),
+                format!("no record with id {id} on this account; use an id from {list}."),
                 None,
+            ))
+        }
+        Err(longbridge::Error::HttpClient(HttpClientError::OpenApi { code, .. }))
+            if code == lookup_failed =>
+        {
+            let message = format!(
+                "the lookup of id {id} failed (upstream code {code}): the id is not one from \
+                 {list} for this account, or the service is temporarily unavailable. Do not \
+                 tell the user the record does not exist. Check the id against {list}; if it \
+                 is there, retry once later."
+            );
+            Err(McpError::internal_error(
+                message.clone(),
+                Some(json!({
+                    "error_code": DETAIL_LOOKUP_FAILED,
+                    "openapi_error_code": code,
+                    "upstream_message": message,
+                })),
             ))
         }
         other => sdk_call(std::future::ready(other)).await,
@@ -1347,7 +1365,7 @@ pub async fn deposit_detail(
 ) -> Result<CallToolResult, McpError> {
     let id = record_id("id", &p.id)?;
     let result = mctx.create_asset_context().deposit_detail(&id).await;
-    let detail = detail_call("deposits", &id, DEPOSIT_NOT_FOUND_CODE, result).await?;
+    let detail = detail_call("deposits", &id, DEPOSIT_LOOKUP_FAILED_CODE, result).await?;
     finish(shape_deposit_detail(&detail))
 }
 
@@ -1358,7 +1376,7 @@ pub async fn withdrawal_detail(
 ) -> Result<CallToolResult, McpError> {
     let id = record_id("id", &p.id)?;
     let result = mctx.create_asset_context().withdrawal_detail(&id).await;
-    let detail = detail_call("withdrawals", &id, WITHDRAWAL_NOT_FOUND_CODE, result).await?;
+    let detail = detail_call("withdrawals", &id, WITHDRAWAL_LOOKUP_FAILED_CODE, result).await?;
     finish(shape_withdrawal_detail(&detail))
 }
 
@@ -1444,42 +1462,128 @@ mod tests {
 
     /// An id the account has no record of is a wrong argument (fix_params),
     /// pointing at the list, not a server failure.
+    /// A failed SDK call with OpenAPI `code`; the SDK's error type is large.
+    #[allow(clippy::result_large_err)]
+    fn openapi_error(code: i32, message: &str) -> longbridge::Result<()> {
+        Err(longbridge::Error::HttpClient(HttpClientError::OpenApi {
+            code,
+            message: message.into(),
+            trace_id: String::new(),
+        }))
+    }
+
+    /// Only the SDK's empty-record code proves the id is wrong
+    /// (`fix_params`). Upstream's lookup-failed code may be an outage, so it
+    /// is `backoff` / `upstream_unavailable`, never `fix_params` or
+    /// `no_data`, and its message forbids reporting the record as missing.
     #[tokio::test]
-    async fn an_unknown_detail_id_is_a_parameter_error() {
-        for code in [RECORD_NOT_FOUND_CODE, DEPOSIT_NOT_FOUND_CODE] {
-            let missing: longbridge::Result<()> =
-                Err(longbridge::Error::HttpClient(HttpClientError::OpenApi {
-                    code,
-                    message: "internal server error".into(),
-                    trace_id: String::new(),
-                }));
-            let err = detail_call("deposits", "42", DEPOSIT_NOT_FOUND_CODE, missing)
-                .await
-                .expect_err("not found");
-            assert_eq!(
-                err.code,
-                rmcp::model::ErrorCode::INVALID_PARAMS,
-                "fix_params"
-            );
-            assert!(
-                err.message.contains("use an id from deposits"),
-                "{}",
-                err.message
-            );
-        }
-        let other: longbridge::Result<()> =
-            Err(longbridge::Error::HttpClient(HttpClientError::OpenApi {
-                code: WITHDRAWAL_NOT_FOUND_CODE,
-                message: "系统繁忙".into(),
-                trace_id: String::new(),
-            }));
-        let err = detail_call("deposits", "42", DEPOSIT_NOT_FOUND_CODE, other)
-            .await
-            .expect_err("still an error");
-        assert_ne!(
+    async fn only_an_empty_record_is_a_wrong_detail_id() {
+        let err = detail_call(
+            "deposits",
+            "42",
+            DEPOSIT_LOOKUP_FAILED_CODE,
+            openapi_error(RECORD_NOT_FOUND_CODE, "deposit 42 not found"),
+        )
+        .await
+        .expect_err("not found");
+        assert_eq!(
             err.code,
             rmcp::model::ErrorCode::INVALID_PARAMS,
-            "another tool's not-found code is not this one's"
+            "fix_params"
+        );
+        assert!(
+            err.message.contains("use an id from deposits"),
+            "{}",
+            err.message
+        );
+
+        for (tool, list, code, upstream) in [
+            (
+                "deposit_detail",
+                "deposits",
+                DEPOSIT_LOOKUP_FAILED_CODE,
+                "internal server error",
+            ),
+            (
+                "withdrawal_detail",
+                "withdrawals",
+                WITHDRAWAL_LOOKUP_FAILED_CODE,
+                "系统繁忙",
+            ),
+        ] {
+            let err = detail_call(list, "42", code, openapi_error(code, upstream))
+                .await
+                .expect_err("lookup failed");
+            let result = crate::tools::tool_error(tool, &err);
+            let text = &result.content[0].as_text().expect("text envelope").text;
+            let envelope: Value = serde_json::from_str(text).expect("envelope JSON");
+            assert_eq!(envelope["recoverable"], "backoff", "{tool}: {envelope}");
+            assert_eq!(
+                envelope["error_reason"], "upstream_unavailable",
+                "{tool}: {envelope}"
+            );
+            assert_eq!(envelope["error_code"], code, "{tool}: upstream code kept");
+            let message = envelope["message"].as_str().expect("message");
+            assert!(
+                message.contains("Do not tell the user the record does not exist"),
+                "{tool}: {message}"
+            );
+        }
+
+        let other = detail_call(
+            "deposits",
+            "42",
+            DEPOSIT_LOOKUP_FAILED_CODE,
+            openapi_error(WITHDRAWAL_LOOKUP_FAILED_CODE, "系统繁忙"),
+        )
+        .await
+        .expect_err("still an error");
+        assert_ne!(
+            other.code,
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            "another tool's code is not this one's"
+        );
+    }
+
+    /// The hand-built detail shapes match the declared output schemas, after
+    /// the same null / empty stripping [`finish`] applies.
+    #[test]
+    fn detail_shapes_conform_to_their_output_schemas() {
+        let mut deposit = shape_deposit_detail(&decode(json!({"id": "1", "order_id": "D1",
+            "created_at": 1785916526, "updated_at": 1785916600, "account_at": 1785917000,
+            "currency": "HKD", "amount": "1000", "receivable_amount": "0", "fee": "0",
+            "state": "已驳回", "state_code": 5, "sub_state_code": 0, "remark": "r",
+            "client_to_see_remark": true, "bank_operation_type_name": "FPS",
+            "reference_no": "R", "can_cancel": false, "lb_bank_name": "HSBC",
+            "lb_bank_account": "123456789", "lb_bank_user_name": "LB", "fps_account": "123",
+            "user_bank_name": "BOC", "user_bank_account": "012345678901",
+            "user_bank_swift_code": "BKCHHKHH", "modify_fields": ["name"],
+            "vochers": [{"key": "k"}]})));
+        strip_empty_strings(&mut deposit);
+        strip_nulls(&mut deposit);
+        crate::tools::tests::assert_conforms_to_output_schema(
+            "deposit_detail",
+            "deposit detail",
+            &deposit,
+        );
+
+        let mut withdrawal = shape_withdrawal_detail(&decode(json!({"id": "88",
+            "order_id": "W1", "created_at": 1785916526, "updated_at": 1785916600,
+            "currency": "HKD", "amount": "5000", "fee": "0", "mmf_fee": "0", "state": 1,
+            "state_description": "处理中", "admin_remark": "a", "statement_remark": "s",
+            "payment_method": "FPS", "bank": "BOC", "bank_en": "Bank of China",
+            "account": "012345678901", "swift_code": "BKCHHKHH", "can_edit_card": false,
+            "can_edit_address": false,
+            "items": [{"node": "apply", "title": "提交申请", "desc": "d", "state": 1,
+                "time": 1785916526, "sub_items": [{"node": "n", "title": "t", "time": 1785916526}]},
+                {"node": "remit", "title": "汇出", "state": 0, "estimate_time": 1786000000,
+                "estimate_desc": "1 个工作日"}]})));
+        strip_empty_strings(&mut withdrawal);
+        strip_nulls(&mut withdrawal);
+        crate::tools::tests::assert_conforms_to_output_schema(
+            "withdrawal_detail",
+            "withdrawal detail",
+            &withdrawal,
         );
     }
 
