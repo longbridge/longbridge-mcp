@@ -7109,7 +7109,7 @@ impl Longbridge {
             open_world_hint = false
         ),
         output_schema = schema_for::<output::account::WithdrawalDetailResponse>(),
-        description = "Get one withdrawal's details by its id from withdrawals (list[].id): Longbridge's note, the processing step and the expected arrival. Returns {id, created_at, currency, amount, fee, state_label, state_description, status (Pending/Finished/Failed), admin_remark, statement_remark, bank_name, bank_account (last 4 digits), progress[]{title, desc, reached, time, estimate_time, estimate_desc}, ...}. reached=true means the step was reached, not finished; an unreached step has only an estimate. Both remarks are shown to the customer in the app. AP accounts only; Hong Kong time."
+        description = "Get one withdrawal's details by its id from withdrawals (list[].id): Longbridge's note, the processing step, the expected arrival. Returns {id, created_at, amount, fee, state_label, state_description, status (Pending/Finished/Failed), admin_remark, statement_remark, bank_name, bank_account (last 4 digits), progress[]{title, desc, reached, time, estimate_time, estimate_desc}, ...}. reached: the step was reached, not finished. estimate_time is an estimate, never a promise. Without a remark, never guess a reason. Both remarks are shown in the app. AP accounts only; Hong Kong time."
     )]
     async fn withdrawal_detail(
         &self,

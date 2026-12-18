@@ -1763,7 +1763,7 @@
     },
     "withdrawal_detail": {
       "title": "出金詳細",
-      "description": "withdrawals が返す id（list[].id）で1件の出金の詳細を取得します。Longbridge のメモ、現在の処理段階、着金予定が分かります。{id, created_at, currency, amount, fee, state_label, state_description, status（Pending/Finished/Failed）, admin_remark, statement_remark, bank_name, bank_account（下4桁）, progress[]{title, desc, reached, time, estimate_time, estimate_desc}, ...} を返します。reached=true はそのステップに到達したことを示し、完了を意味しません。未到達のステップには予定時刻だけがあります。2つのメモはいずれもアプリで顧客に表示される内容です。AP 口座のみ。時刻は香港時間です。",
+      "description": "withdrawals が返す id（list[].id）で1件の出金の詳細を取得します。Longbridge のメモ、現在の処理段階、着金予定が分かります。{id, created_at, amount, fee, state_label, state_description, status（Pending/Finished/Failed）, admin_remark, statement_remark, bank_name, bank_account（下4桁）, progress[]{title, desc, reached, time, estimate_time, estimate_desc}, ...} を返します。reached はそのステップに到達したことを示し、完了を意味しません。estimate_time は予定であり、約束ではありません。メモがない場合は理由を推測しないでください。2つのメモはいずれもアプリで顧客に表示される内容です。AP 口座のみ。時刻は香港時間です。",
       "properties": {
         "id": "出金 id（withdrawals の list[].id）"
       }

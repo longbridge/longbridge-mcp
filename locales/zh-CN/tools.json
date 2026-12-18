@@ -1763,7 +1763,7 @@
     },
     "withdrawal_detail": {
       "title": "出金详情",
-      "description": "按 withdrawals 返回的 id（list[].id）查询一笔出金的详情：长桥的备注、当前处理环节和预计到账时间。返回 {id, created_at, currency, amount, fee, state_label, state_description, status（Pending/Finished/Failed）, admin_remark, statement_remark, bank_name, bank_account（尾号 4 位）, progress[]{title, desc, reached, time, estimate_time, estimate_desc}, ...}。reached=true 只表示已到达该环节，不代表已完成；未到达的环节只有预计时间。两个备注都是 App 上展示给客户的内容。仅限 AP 账户；时间为香港时间。",
+      "description": "按 withdrawals 返回的 id（list[].id）查询一笔出金的详情：长桥的备注、当前处理环节和预计到账时间。返回 {id, created_at, amount, fee, state_label, state_description, status（Pending/Finished/Failed）, admin_remark, statement_remark, bank_name, bank_account（尾号 4 位）, progress[]{title, desc, reached, time, estimate_time, estimate_desc}, ...}。reached 只表示已到达该环节，不代表已完成。estimate_time 只是预估，不能当作承诺。没有备注时不要推测原因。两个备注都是 App 上展示给客户的内容。仅限 AP 账户；时间为香港时间。",
       "properties": {
         "id": "出金 id，取自 withdrawals（list[].id）"
       }

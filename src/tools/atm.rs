@@ -1202,7 +1202,8 @@ pub async fn deposits(
 /// request is made.
 fn record_id(field: &str, id: &str) -> Result<String, McpError> {
     let id = id.trim();
-    if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) {
+    // At most 19 digits: upstream reads the id as an int64.
+    if !id.is_empty() && id.len() <= 19 && id.bytes().all(|b| b.is_ascii_digit()) {
         Ok(id.to_string())
     } else {
         Err(McpError::invalid_params(
@@ -1306,15 +1307,34 @@ fn shape_withdrawal_detail(item: &WithdrawalDetail) -> Value {
     })
 }
 
-/// A detail call's result: an id the account has no record of is a wrong
-/// argument (`fix_params`: use an id from the list), not a server failure;
-/// everything else as [`sdk_call`].
-async fn detail_call<T>(result: longbridge::Result<T>) -> Result<T, McpError> {
+/// Upstream's own code for "this account has no record with that id", per
+/// tool: the deposit detail fails such an id with 203501 ("internal server
+/// error"), the withdrawal detail with 2031000 ("系统繁忙") — neither an
+/// outage, though both read like one.
+const DEPOSIT_NOT_FOUND_CODE: i32 = 203_501;
+const WITHDRAWAL_NOT_FOUND_CODE: i32 = 2_031_000;
+
+/// A detail call's result: an id the account has no record of — the SDK's
+/// empty-record code or upstream's own not-found code — is a wrong argument
+/// (`fix_params`: use an id from the list), not a server failure; everything
+/// else as [`sdk_call`].
+async fn detail_call<T>(
+    list: &str,
+    id: &str,
+    upstream_not_found: i32,
+    result: longbridge::Result<T>,
+) -> Result<T, McpError> {
     match result {
-        Err(longbridge::Error::HttpClient(HttpClientError::OpenApi { code, message, .. }))
-            if code == RECORD_NOT_FOUND_CODE =>
+        Err(longbridge::Error::HttpClient(HttpClientError::OpenApi { code, .. }))
+            if code == RECORD_NOT_FOUND_CODE || code == upstream_not_found =>
         {
-            Err(McpError::invalid_params(message, None))
+            Err(McpError::invalid_params(
+                format!(
+                    "no record with id {id} on this account (upstream code {code}); use an id \
+                     from {list}. If the id did come from {list}, retry later."
+                ),
+                None,
+            ))
         }
         other => sdk_call(std::future::ready(other)).await,
     }
@@ -1326,7 +1346,8 @@ pub async fn deposit_detail(
     p: DepositDetailParam,
 ) -> Result<CallToolResult, McpError> {
     let id = record_id("id", &p.id)?;
-    let detail = detail_call(mctx.create_asset_context().deposit_detail(id).await).await?;
+    let result = mctx.create_asset_context().deposit_detail(&id).await;
+    let detail = detail_call("deposits", &id, DEPOSIT_NOT_FOUND_CODE, result).await?;
     finish(shape_deposit_detail(&detail))
 }
 
@@ -1336,7 +1357,8 @@ pub async fn withdrawal_detail(
     p: WithdrawalDetailParam,
 ) -> Result<CallToolResult, McpError> {
     let id = record_id("id", &p.id)?;
-    let detail = detail_call(mctx.create_asset_context().withdrawal_detail(id).await).await?;
+    let result = mctx.create_asset_context().withdrawal_detail(&id).await;
+    let detail = detail_call("withdrawals", &id, WITHDRAWAL_NOT_FOUND_CODE, result).await?;
     finish(shape_withdrawal_detail(&detail))
 }
 
@@ -1424,26 +1446,54 @@ mod tests {
     /// pointing at the list, not a server failure.
     #[tokio::test]
     async fn an_unknown_detail_id_is_a_parameter_error() {
-        let missing: longbridge::Result<()> = Err(longbridge::Error::HttpClient(
-            HttpClientError::record_not_found("deposit", "42"),
-        ));
-        let err = detail_call(missing).await.expect_err("not found");
-        assert_eq!(
+        for code in [RECORD_NOT_FOUND_CODE, DEPOSIT_NOT_FOUND_CODE] {
+            let missing: longbridge::Result<()> =
+                Err(longbridge::Error::HttpClient(HttpClientError::OpenApi {
+                    code,
+                    message: "internal server error".into(),
+                    trace_id: String::new(),
+                }));
+            let err = detail_call("deposits", "42", DEPOSIT_NOT_FOUND_CODE, missing)
+                .await
+                .expect_err("not found");
+            assert_eq!(
+                err.code,
+                rmcp::model::ErrorCode::INVALID_PARAMS,
+                "fix_params"
+            );
+            assert!(
+                err.message.contains("use an id from deposits"),
+                "{}",
+                err.message
+            );
+        }
+        let other: longbridge::Result<()> =
+            Err(longbridge::Error::HttpClient(HttpClientError::OpenApi {
+                code: WITHDRAWAL_NOT_FOUND_CODE,
+                message: "系统繁忙".into(),
+                trace_id: String::new(),
+            }));
+        let err = detail_call("deposits", "42", DEPOSIT_NOT_FOUND_CODE, other)
+            .await
+            .expect_err("still an error");
+        assert_ne!(
             err.code,
             rmcp::model::ErrorCode::INVALID_PARAMS,
-            "fix_params"
-        );
-        assert!(
-            err.message.contains("use an id from the deposit list"),
-            "{}",
-            err.message
+            "another tool's not-found code is not this one's"
         );
     }
 
     #[test]
     fn detail_ids_must_be_the_numeric_list_id() {
         assert_eq!(record_id("id", " 2275166 ").expect("digits"), "2275166");
-        for bad in ["", "../withdrawals", "700.HK", "2275166/x", "最新"] {
+        for bad in [
+            "",
+            "../withdrawals",
+            "700.HK",
+            "2275166/x",
+            "最新",
+            "12345678901234567890",
+        ] {
             let err = record_id("id", bad).expect_err("rejected");
             assert!(
                 err.message.contains("expected the numeric id"),
