@@ -1268,7 +1268,6 @@ fn shape_progress_step(step: &WithdrawalProgressStep) -> Value {
         "title": step.title,
         "desc": step.desc,
         "reached": step.time.is_some(),
-        "state": step.state,
         "time": hk_time(step.time),
         "estimate_time": hk_time(step.estimate_time),
         "estimate_desc": step.estimate_desc,
@@ -1315,12 +1314,12 @@ fn shape_withdrawal_detail(item: &WithdrawalDetail) -> Value {
 const DEPOSIT_LOOKUP_FAILED_CODE: i32 = 203_501;
 const WITHDRAWAL_LOOKUP_FAILED_CODE: i32 = 2_031_000;
 
-/// A detail call's result. The SDK's empty-record code means the account has
-/// no such record: a wrong argument (`fix_params`, use an id from the list).
-/// Upstream's lookup-failed code is ambiguous (an unknown id or an outage),
-/// so it is a retryable upstream failure (`backoff`) whose message tells the
-/// model not to report the record as missing. Everything else as
-/// [`sdk_call`].
+/// A detail call's result. Upstream's lookup-failed code is ambiguous (an
+/// unknown id or an outage), and the SDK's empty-record code has never been
+/// seen from the real routes (it could also mean a payload this server does
+/// not understand), so both are a retryable upstream failure (`backoff`)
+/// whose message tells the model not to report the record as missing.
+/// Everything else as [`sdk_call`].
 async fn detail_call<T>(
     list: &str,
     id: &str,
@@ -1329,15 +1328,7 @@ async fn detail_call<T>(
 ) -> Result<T, McpError> {
     match result {
         Err(longbridge::Error::HttpClient(HttpClientError::OpenApi { code, .. }))
-            if code == RECORD_NOT_FOUND_CODE =>
-        {
-            Err(McpError::invalid_params(
-                format!("no record with id {id} on this account; use an id from {list}."),
-                None,
-            ))
-        }
-        Err(longbridge::Error::HttpClient(HttpClientError::OpenApi { code, .. }))
-            if code == lookup_failed =>
+            if code == lookup_failed || code == RECORD_NOT_FOUND_CODE =>
         {
             let message = format!(
                 "the lookup of id {id} failed (upstream code {code}): the id is not one from \
@@ -1460,8 +1451,6 @@ mod tests {
         assert!(progress[1]["estimate_time"].is_string(), "estimate kept");
     }
 
-    /// An id the account has no record of is a wrong argument (fix_params),
-    /// pointing at the list, not a server failure.
     /// A failed SDK call with OpenAPI `code`; the SDK's error type is large.
     #[allow(clippy::result_large_err)]
     fn openapi_error(code: i32, message: &str) -> longbridge::Result<()> {
@@ -1472,35 +1461,24 @@ mod tests {
         }))
     }
 
-    /// Only the SDK's empty-record code proves the id is wrong
-    /// (`fix_params`). Upstream's lookup-failed code may be an outage, so it
-    /// is `backoff` / `upstream_unavailable`, never `fix_params` or
-    /// `no_data`, and its message forbids reporting the record as missing.
+    /// A detail lookup that failed, whether with upstream's lookup-failed
+    /// code or the SDK's empty-record code, may be an outage, so it is
+    /// `backoff` / `upstream_unavailable`, never `fix_params` or `no_data`,
+    /// and its message forbids reporting the record as missing.
     #[tokio::test]
-    async fn only_an_empty_record_is_a_wrong_detail_id() {
-        let err = detail_call(
-            "deposits",
-            "42",
-            DEPOSIT_LOOKUP_FAILED_CODE,
-            openapi_error(RECORD_NOT_FOUND_CODE, "deposit 42 not found"),
-        )
-        .await
-        .expect_err("not found");
-        assert_eq!(
-            err.code,
-            rmcp::model::ErrorCode::INVALID_PARAMS,
-            "fix_params"
-        );
-        assert!(
-            err.message.contains("use an id from deposits"),
-            "{}",
-            err.message
-        );
-
-        for (tool, list, code, upstream) in [
+    async fn a_failed_detail_lookup_is_never_reported_as_missing() {
+        let cases = [
             (
                 "deposit_detail",
                 "deposits",
+                DEPOSIT_LOOKUP_FAILED_CODE,
+                RECORD_NOT_FOUND_CODE,
+                "deposit 42 not found",
+            ),
+            (
+                "deposit_detail",
+                "deposits",
+                DEPOSIT_LOOKUP_FAILED_CODE,
                 DEPOSIT_LOOKUP_FAILED_CODE,
                 "internal server error",
             ),
@@ -1508,10 +1486,12 @@ mod tests {
                 "withdrawal_detail",
                 "withdrawals",
                 WITHDRAWAL_LOOKUP_FAILED_CODE,
+                WITHDRAWAL_LOOKUP_FAILED_CODE,
                 "系统繁忙",
             ),
-        ] {
-            let err = detail_call(list, "42", code, openapi_error(code, upstream))
+        ];
+        for (tool, list, lookup_failed, code, upstream) in cases {
+            let err = detail_call(list, "42", lookup_failed, openapi_error(code, upstream))
                 .await
                 .expect_err("lookup failed");
             let result = crate::tools::tool_error(tool, &err);

@@ -2093,9 +2093,6 @@ pub struct WithdrawalProgressRow {
     /// `estimate_time` / `estimate_desc`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reached: Option<bool>,
-    /// Step state code, as upstream sends it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub state: Option<i64>,
     /// Time the step happened (RFC3339, +08:00).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time: Option<String>,
