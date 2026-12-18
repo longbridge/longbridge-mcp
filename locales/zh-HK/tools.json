@@ -1191,7 +1191,7 @@
     },
     "withdrawals": {
       "title": "提款記錄",
-      "description": "列出賬戶的出金申請，按時間倒序，可按申請時間篩選。入金用 deposits，所有已入賬的資金變動用 cash_flow。start_time/end_time 可傳 yyyy-mm-dd（香港日期）或 RFC3339。返回 {list[]{id, created_at, currency, amount, fee, settlement_amount（實際匯出金額）, state_label, state_description, status（Pending/Finished/Failed）, bank_account（尾號 4 位）, bank_name, ...}, total, has_more}。不含預計處理時間和後台備註。僅限 AP 賬戶；時間為香港時間。",
+      "description": "列出賬戶的出金申請，按時間倒序，可按申請時間篩選。入金用 deposits，所有已入賬的資金變動用 cash_flow。start_time/end_time 可傳 yyyy-mm-dd（香港日期）或 RFC3339。返回 {list[]{id, created_at, currency, amount, fee, settlement_amount（實際匯出金額）, state_label, state_description, status（Pending/Finished/Failed）, bank_account（尾號 4 位）, bank_name, ...}, total, has_more}。單筆出金的備註、進度和預計到賬時間用 withdrawal_detail。僅限 AP 賬戶；時間為香港時間。",
       "properties": {
         "page": "頁碼（預設 1）",
         "page_size": "每頁條數（預設 20）",
@@ -1201,7 +1201,7 @@
     },
     "deposits": {
       "title": "入款記錄",
-      "description": "列出賬戶的入金申請，按時間倒序，可按狀態、幣種和申請時間篩選。出金用 withdrawals，所有已入賬的資金變動用 cash_flow。start_time/end_time 可傳 yyyy-mm-dd（香港日期）或 RFC3339。返回 {items[]{id, created_at, currency, amount, receivable_amount（未到賬時為 0）, state_label, status（Pending/Finished/Failed）, bank_operation_type_name, ...}, has_more}；沒有總條數，has_more 為 true 時繼續翻頁（每頁最多 20 條）。僅限 AP 賬戶；時間為香港時間。",
+      "description": "列出賬戶的入金申請，按時間倒序，可按狀態、幣種和申請時間篩選。出金用 withdrawals，所有已入賬的資金變動用 cash_flow。start_time/end_time 可傳 yyyy-mm-dd（香港日期）或 RFC3339。返回 {items[]{id, created_at, currency, amount, receivable_amount（未到賬時為 0）, state_label, status（Pending/Finished/Failed）, bank_operation_type_name, ...}, has_more}；沒有總條數，has_more 為 true 時繼續翻頁（每頁最多 20 條）。單筆入金被駁回或卡住的原因用 deposit_detail。僅限 AP 賬戶；時間為香港時間。",
       "properties": {
         "page": "頁碼（預設 1）",
         "page_size": "每頁條數（預設 20，最多 20）",
@@ -1752,6 +1752,20 @@
       "properties": {
         "order_id": "要撤銷的基金訂單 id（來自 fund_orders）",
         "execute": "本次試運行返回的 confirmation_code。省略（預設）表示 DRY RUN：只校驗並回顯請求，同時返回一個三位確認碼，不會發往基金通道。必須先不帶該參數調用一次，把預覽展示給用戶，待用戶明確確認後才可再次調用並回填該碼。確認碼由訂單本身推導而來，只對這一筆完全相同的請求生效——改動任何欄位即失效。不可自行決定回填。"
+      }
+    },
+    "deposit_detail": {
+      "title": "入金詳情",
+      "description": "按 deposits 返回的 id（items[].id）查詢一筆入金申請的詳情：被駁回或卡住的原因、收款銀行和手續費，這些列表裡都沒有。返回 {id, created_at, credited_at, currency, amount, receivable_amount, fee, state_label, status（Pending/Finished/Failed）, remark, receiving_bank_name, receiving_bank_account（尾號 4 位）, paying_bank_name, modify_fields, ...}。remark 是審核備註，僅在允許客戶查看且入金未到賬時返回。僅限 AP 賬戶；時間為香港時間。",
+      "properties": {
+        "id": "入金 id，取自 deposits（items[].id）"
+      }
+    },
+    "withdrawal_detail": {
+      "title": "出金詳情",
+      "description": "按 withdrawals 返回的 id（list[].id）查詢一筆出金申請的詳情：長橋的備註、當前處理環節和預計到賬時間，這些列表裡都沒有。返回 {id, created_at, currency, amount, fee, state_label, state_description, status（Pending/Finished/Failed）, admin_remark, statement_remark, bank_name, bank_account（尾號 4 位）, payee_address, progress[]{title, desc, state, time, estimate_time, estimate_desc}, ...}。兩個備註都是 App 上展示給客戶的內容。僅限 AP 賬戶；時間為香港時間。",
+      "properties": {
+        "id": "出金 id，取自 withdrawals（list[].id）"
       }
     }
   }

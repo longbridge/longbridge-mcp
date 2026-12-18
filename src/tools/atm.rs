@@ -8,9 +8,10 @@
 //! reads).
 
 use longbridge::asset::{
-    BankCard, BankCardAuthorization, Deposit, DepositState, DepositsResponse, EddaApplication,
-    GetDepositsOptions, GetStockTransfersOutOptions, GetWithdrawalsOptions, StockTransferOut,
-    StockTransferOutState, TransferStock, Withdrawal, WithdrawalsResponse,
+    BankCard, BankCardAuthorization, Deposit, DepositDetail, DepositState, DepositsResponse,
+    EddaApplication, GetDepositsOptions, GetStockTransfersOutOptions, GetWithdrawalsOptions,
+    StockTransferOut, StockTransferOutState, TransferStock, Withdrawal, WithdrawalDetail,
+    WithdrawalProgressStep, WithdrawalsResponse,
 };
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
@@ -278,6 +279,20 @@ pub struct DepositParam {
     /// Applied on or before this date (yyyy-mm-dd or RFC3339)
     #[serde(alias = "end")]
     pub end_time: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DepositDetailParam {
+    /// Deposit ID, from `deposits` (`items[].id`)
+    #[serde(alias = "deposit_id")]
+    pub id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct WithdrawalDetailParam {
+    /// Withdrawal ID, from `withdrawals` (`list[].id`)
+    #[serde(alias = "withdrawal_id")]
+    pub id: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1179,6 +1194,153 @@ pub async fn deposits(
     finish(shape_deposits(&resp))
 }
 
+/// A record ID from `deposits` / `withdrawals`: digits only. Anything else
+/// (a symbol, a description, a path) is a wrong argument, answered before a
+/// request is made.
+fn record_id(field: &str, id: &str) -> Result<String, McpError> {
+    let id = id.trim();
+    if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) {
+        Ok(id.to_string())
+    } else {
+        Err(McpError::invalid_params(
+            format!("invalid {field}: '{id}', expected the numeric id from the list tool"),
+            None,
+        ))
+    }
+}
+
+/// The deposit `state_code` of a credited deposit.
+const DEPOSIT_CREDITED: i32 = 1;
+
+/// One deposit's details. `remark` (the reviewer's note, e.g. why a deposit
+/// was rejected) follows the app: it is shown only when upstream marks it
+/// customer-visible (`client_to_see_remark`) and the deposit was not
+/// credited. Bank account numbers are masked to their last 4 digits.
+fn shape_deposit_detail(item: &DepositDetail) -> Value {
+    let remark = (item.client_to_see_remark
+        && item.state_code_raw != Some(DEPOSIT_CREDITED)
+        && !item.remark.trim().is_empty())
+    .then(|| item.remark.trim().to_string());
+    json!({
+        "id": item.id,
+        "order_id": item.order_id,
+        "created_at": hk_time(item.created_at),
+        "updated_at": hk_time(item.updated_at),
+        "credited_at": hk_time(item.account_at),
+        "currency": item.currency,
+        "amount": decimal_text(item.amount),
+        "receivable_amount": decimal_text(item.receivable_amount),
+        "fee": decimal_text(item.fee),
+        "state": item.state,
+        "state_code": code(item.state_code_raw),
+        "state_label": code_name(item.state_code_raw, DEPOSIT_STATE),
+        "sub_state_code": item.sub_state_code,
+        "status": item.state_code_raw.and_then(deposit_status),
+        "remark": remark,
+        "bank_operation_type_name": item.bank_operation_type_name,
+        "reference_no": item.reference_no,
+        "can_cancel": item.can_cancel,
+        "receiving_bank_name": item.lb_bank_name,
+        "receiving_bank_account": masked(&item.lb_bank_account),
+        "receiving_account_name": item.lb_bank_user_name,
+        "fps_account": item.fps_account,
+        "paying_bank_name": if item.user_bank_name.is_empty() {
+            item.ant_user_bank_name.as_str()
+        } else {
+            item.user_bank_name.as_str()
+        },
+        "paying_bank_account": masked(&item.user_bank_account),
+        "paying_bank_swift_code": item.user_bank_swift_code,
+        "voucher_count": item.voucher_count,
+        "modify_fields": (!item.modify_fields.is_empty()).then_some(&item.modify_fields),
+        "modify_template": item.modify_template,
+    })
+}
+
+/// One progress step: its title, description, state code and time, or its
+/// estimate when it has not happened. Upstream's internal node keys are left
+/// out.
+fn shape_progress_step(step: &WithdrawalProgressStep) -> Value {
+    let sub_steps: Vec<Value> = step
+        .sub_items
+        .iter()
+        .map(|sub| json!({ "title": sub.title, "time": hk_time(sub.time) }))
+        .collect();
+    json!({
+        "title": step.title,
+        "desc": step.desc,
+        "state": step.state,
+        "time": hk_time(step.time),
+        "estimate_time": hk_time(step.estimate_time),
+        "estimate_desc": step.estimate_desc,
+        "sub_steps": (!sub_steps.is_empty()).then_some(sub_steps),
+    })
+}
+
+/// One withdrawal's details. Both notes the app shows the customer
+/// (`admin_remark`, `statement_remark`) are kept; the payee account is masked
+/// to its last 4 digits.
+fn shape_withdrawal_detail(item: &WithdrawalDetail) -> Value {
+    let address = item.payee_address.as_ref().map(|a| {
+        json!({
+            "address": a.address,
+            "building": a.building,
+            "street": a.street,
+            "city": a.city,
+            "state": a.state,
+            "country": a.country,
+            "postcode": a.postcode,
+        })
+    });
+    let progress: Vec<Value> = item.progress.iter().map(shape_progress_step).collect();
+    json!({
+        "id": item.id,
+        "order_id": item.order_id,
+        "created_at": hk_time(item.created_at),
+        "updated_at": hk_time(item.updated_at),
+        "currency": item.currency,
+        "amount": decimal_text(item.amount),
+        "fee": decimal_text(item.fee),
+        "mmf_fee": decimal_text(item.mmf_fee),
+        "state": code(item.state_code_raw),
+        "state_label": code_name(item.state_code_raw, WITHDRAWAL_STATE),
+        "state_description": item.state_description,
+        "status": item.state_code_raw.and_then(withdrawal_status),
+        "admin_remark": item.admin_remark.trim(),
+        "statement_remark": item.statement_remark.trim(),
+        "payment_method": item.payment_method,
+        "bank_name": item.bank,
+        "bank_name_en": item.bank_en,
+        "bank_account": masked(&item.account),
+        "bank_account_name": item.bank_account_name,
+        "swift_code": item.swift_code,
+        "payee_address": address,
+        "can_edit_card": item.can_edit_card,
+        "can_edit_address": item.can_edit_address,
+        "progress": (!progress.is_empty()).then_some(progress),
+    })
+}
+
+/// One deposit record's details, with the customer-visible reviewer note.
+pub async fn deposit_detail(
+    mctx: &crate::tools::McpContext,
+    p: DepositDetailParam,
+) -> Result<CallToolResult, McpError> {
+    let id = record_id("id", &p.id)?;
+    let detail = sdk_call(mctx.create_asset_context().deposit_detail(id)).await?;
+    finish(shape_deposit_detail(&detail))
+}
+
+/// One withdrawal record's details, with its notes and progress.
+pub async fn withdrawal_detail(
+    mctx: &crate::tools::McpContext,
+    p: WithdrawalDetailParam,
+) -> Result<CallToolResult, McpError> {
+    let id = record_id("id", &p.id)?;
+    let detail = sdk_call(mctx.create_asset_context().withdrawal_detail(id)).await?;
+    finish(shape_withdrawal_detail(&detail))
+}
+
 /// Final pass shared by the SDK-backed account tools: drop unset (`null`)
 /// and empty values, and return the result.
 fn finish(mut value: Value) -> Result<CallToolResult, McpError> {
@@ -1190,6 +1352,79 @@ fn finish(mut value: Value) -> Result<CallToolResult, McpError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The reviewer's note on a deposit follows the app: shown only when
+    /// upstream marks it customer-visible and the deposit was not credited.
+    #[test]
+    fn deposit_detail_shows_the_remark_only_when_the_app_would() {
+        let base = json!({"id": "2275166", "state_code": 5, "remark": " 名字不符 ",
+            "client_to_see_remark": true, "lb_bank_account": "123456789",
+            "user_bank_account": "012345678901", "modify_fields": [], "vochers": [{"key": "k"}]});
+        let shaped = shape_deposit_detail(&decode(base.clone()));
+        assert_eq!(
+            shaped["remark"], "名字不符",
+            "visible note on a rejected deposit"
+        );
+        assert_eq!(shaped["status"], "Failed", "rejected is Failed");
+        assert_eq!(shaped["receiving_bank_account"], "****6789", "masked");
+        assert_eq!(shaped["paying_bank_account"], "****8901", "masked");
+        assert_eq!(shaped["voucher_count"], 1, "receipts counted");
+        assert!(
+            shaped["modify_fields"].is_null(),
+            "empty corrections left out"
+        );
+
+        let mut hidden = base.clone();
+        hidden["client_to_see_remark"] = json!(false);
+        assert!(
+            shape_deposit_detail(&decode(hidden))["remark"].is_null(),
+            "an internal note is not shown"
+        );
+        let mut credited = base;
+        credited["state_code"] = json!(1);
+        assert!(
+            shape_deposit_detail(&decode(credited))["remark"].is_null(),
+            "no note once credited, as in the app"
+        );
+    }
+
+    #[test]
+    fn withdrawal_detail_keeps_both_notes_and_the_progress() {
+        let detail: WithdrawalDetail = decode(json!({"id": "88", "state": 1,
+            "admin_remark": "需补充资料", "statement_remark": "月结单备注", "account": "012345678901",
+            "name": "CHAN TAI MAN", "payee_address": {"payee_city": "Hong Kong"},
+            "items": [{"node": "apply", "title": "提交申请", "state": 1, "time": 1785916526,
+                "sub_items": [{"node": "n", "title": "t", "time": 1785916526}]},
+                {"node": "remit", "title": "汇出", "state": 0, "estimate_time": 1786000000}]}));
+        let shaped = shape_withdrawal_detail(&detail);
+        assert_eq!(shaped["admin_remark"], "需补充资料", "admin remark");
+        assert_eq!(shaped["statement_remark"], "月结单备注", "statement remark");
+        assert_eq!(shaped["status"], "Pending", "processing is Pending");
+        assert_eq!(shaped["bank_account"], "****8901", "masked");
+        assert!(shaped.get("name").is_none(), "payee name not repeated");
+        assert_eq!(shaped["payee_address"]["city"], "Hong Kong", "address");
+        let progress = shaped["progress"].as_array().expect("progress");
+        assert_eq!(progress.len(), 2, "two steps");
+        assert!(
+            progress[0].get("node").is_none(),
+            "internal node keys left out"
+        );
+        assert_eq!(progress[0]["sub_steps"][0]["title"], "t", "sub-steps");
+        assert!(progress[1]["estimate_time"].is_string(), "estimate kept");
+    }
+
+    #[test]
+    fn detail_ids_must_be_the_numeric_list_id() {
+        assert_eq!(record_id("id", " 2275166 ").expect("digits"), "2275166");
+        for bad in ["", "../withdrawals", "700.HK", "2275166/x", "最新"] {
+            let err = record_id("id", bad).expect_err("rejected");
+            assert!(
+                err.message.contains("expected the numeric id"),
+                "{bad}: {}",
+                err.message
+            );
+        }
+    }
 
     /// Decode an SDK type from JSON, as the SDK does upstream replies.
     fn decode<T>(value: Value) -> T

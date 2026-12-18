@@ -165,6 +165,7 @@
         "cash_flow",
         "coupon_orders",
         "coupons",
+        "deposit_detail",
         "deposits",
         "edda_authorizations",
         "edda_status",
@@ -189,6 +190,7 @@
         "stock_positions",
         "stock_transfers_in",
         "stock_transfers_out",
+        "withdrawal_detail",
         "withdrawals"
       ]
     },

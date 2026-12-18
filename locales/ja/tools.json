@@ -1191,7 +1191,7 @@
     },
     "withdrawals": {
       "title": "出金履歴",
-      "description": "口座の出金申請を新しい順に一覧表示し、申請時刻で絞り込めます。入金は deposits、計上済みのすべての資金移動は cash_flow を使います。start_time/end_time には yyyy-mm-dd（香港の日付）または RFC3339 を指定します。{list[]{id, created_at, currency, amount, fee, settlement_amount（実際の送金額）, state_label, state_description, status（Pending/Finished/Failed）, bank_account（下4桁）, bank_name, ...}, total, has_more} を返します。処理予定時間と社内備考は含まれません。AP 口座のみ。時刻は香港時間です。",
+      "description": "口座の出金申請を新しい順に一覧表示し、申請時刻で絞り込めます。入金は deposits、計上済みのすべての資金移動は cash_flow を使います。start_time/end_time には yyyy-mm-dd（香港の日付）または RFC3339 を指定します。{list[]{id, created_at, currency, amount, fee, settlement_amount（実際の送金額）, state_label, state_description, status（Pending/Finished/Failed）, bank_account（下4桁）, bank_name, ...}, total, has_more} を返します。1件の出金のメモ、進捗、着金予定は withdrawal_detail を使います。AP 口座のみ。時刻は香港時間です。",
       "properties": {
         "page": "ページ番号（デフォルト 1）",
         "page_size": "1 ページあたりの件数（デフォルト 20）",
@@ -1201,7 +1201,7 @@
     },
     "deposits": {
       "title": "入金履歴",
-      "description": "口座の入金申請を新しい順に一覧表示し、状態・通貨・申請時刻で絞り込めます。出金は withdrawals、計上済みのすべての資金移動は cash_flow を使います。start_time/end_time には yyyy-mm-dd（香港の日付）または RFC3339 を指定します。{items[]{id, created_at, currency, amount, receivable_amount（未着金は 0）, state_label, status（Pending/Finished/Failed）, bank_operation_type_name, ...}, has_more} を返します。総件数はないため、has_more が true の間はページを進めてください（1ページ最大 20 件）。AP 口座のみ。時刻は香港時間です。",
+      "description": "口座の入金申請を新しい順に一覧表示し、状態・通貨・申請時刻で絞り込めます。出金は withdrawals、計上済みのすべての資金移動は cash_flow を使います。start_time/end_time には yyyy-mm-dd（香港の日付）または RFC3339 を指定します。{items[]{id, created_at, currency, amount, receivable_amount（未着金は 0）, state_label, status（Pending/Finished/Failed）, bank_operation_type_name, ...}, has_more} を返します。総件数はないため、has_more が true の間はページを進めてください（1ページ最大 20 件）。1件の入金が却下・保留された理由は deposit_detail を使います。AP 口座のみ。時刻は香港時間です。",
       "properties": {
         "page": "ページ番号（デフォルト 1）",
         "page_size": "1 ページあたりの件数（デフォルト 20、最大 20）",
@@ -1752,6 +1752,20 @@
       "properties": {
         "order_id": "取り消すファンド注文 id（fund_orders から取得）",
         "execute": "今回のドライランで返された confirmation_code。省略（デフォルト）すると ドライラン となり、リクエストの検証とエコーのみを行い、3 桁の確認コードを返します。ファンドチャネルには送信されません。必ず先にこのパラメータなしで一度呼び出し、プレビューをユーザーに提示し、ユーザーが明確に確認した後に限り、再度呼び出してそのコードを指定できます。確認コードは注文内容そのものから導出され、完全に同一のこの 1 件のリクエストにのみ有効です——いずれかのフィールドを変更すると無効になります。独断でコードを指定してはいけません。"
+      }
+    },
+    "deposit_detail": {
+      "title": "入金詳細",
+      "description": "deposits が返す id（items[].id）で1件の入金申請の詳細を取得します。却下・保留の理由、受取銀行、手数料など、一覧にない情報が分かります。{id, created_at, credited_at, currency, amount, receivable_amount, fee, state_label, status（Pending/Finished/Failed）, remark, receiving_bank_name, receiving_bank_account（下4桁）, paying_bank_name, modify_fields, ...} を返します。remark は審査メモで、顧客への表示が許可され、かつ入金が未着金の場合のみ返ります。AP 口座のみ。時刻は香港時間です。",
+      "properties": {
+        "id": "入金 id（deposits の items[].id）"
+      }
+    },
+    "withdrawal_detail": {
+      "title": "出金詳細",
+      "description": "withdrawals が返す id（list[].id）で1件の出金申請の詳細を取得します。Longbridge のメモ、現在の処理段階、着金予定など、一覧にない情報が分かります。{id, created_at, currency, amount, fee, state_label, state_description, status（Pending/Finished/Failed）, admin_remark, statement_remark, bank_name, bank_account（下4桁）, payee_address, progress[]{title, desc, state, time, estimate_time, estimate_desc}, ...} を返します。2つのメモはいずれもアプリで顧客に表示される内容です。AP 口座のみ。時刻は香港時間です。",
+      "properties": {
+        "id": "出金 id（withdrawals の list[].id）"
       }
     }
   }
