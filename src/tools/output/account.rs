@@ -2006,9 +2006,6 @@ pub struct DepositDetailResponse {
     /// Fields the customer is asked to correct.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub modify_fields: Option<Vec<String>>,
-    /// Message of the correction request.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub modify_template: Option<String>,
 }
 
 /// Returned by `withdrawal_detail`. Amounts are decimal strings in `currency`.
@@ -2091,10 +2088,11 @@ pub struct WithdrawalProgressRow {
     /// Step description.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub desc: Option<String>,
-    /// Whether the step has happened (it has a `time`); for one that has
-    /// not, read `estimate_time` / `estimate_desc`.
+    /// Whether the withdrawal got to this step (it has a `time`); this does
+    /// not mean the step finished. For a step not reached, read
+    /// `estimate_time` / `estimate_desc`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub done: Option<bool>,
+    pub reached: Option<bool>,
     /// Step state code, as upstream sends it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<i64>,

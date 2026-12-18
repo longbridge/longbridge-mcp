@@ -1756,14 +1756,14 @@
     },
     "deposit_detail": {
       "title": "入金详情",
-      "description": "按 deposits 返回的 id（items[].id）查询一笔入金申请的详情：被驳回或卡住的原因、收款银行和手续费，这些列表里都没有。返回 {id, created_at, credited_at, currency, amount, receivable_amount, fee, state_label, status（Pending/Finished/Failed）, remark, receiving_bank_name, receiving_bank_account（尾号 4 位）, paying_bank_name, modify_fields, ...}。remark 是审核备注，仅在允许客户查看且入金未到账时返回。仅限 AP 账户；时间为香港时间。",
+      "description": "按 deposits 返回的 id（items[].id）查询一笔入金的详情：被驳回或卡住的原因、收款银行和手续费。返回 {id, created_at, credited_at, amount, receivable_amount, fee, state_label, status（Pending/Finished/Failed）, remark, receiving_bank_name, receiving_bank_account（尾号 4 位）, modify_fields, ...}。remark 是审核备注，仅在允许客户查看且入金未到账时返回；没有 remark 时不要推测原因，请引导客户查看 App 或联系客服。modify_fields 是需要客户修改的字段。仅限 AP 账户；时间为香港时间。",
       "properties": {
         "id": "入金 id，取自 deposits（items[].id）"
       }
     },
     "withdrawal_detail": {
       "title": "出金详情",
-      "description": "按 withdrawals 返回的 id（list[].id）查询一笔出金申请的详情：长桥的备注、当前处理环节和预计到账时间，这些列表里都没有。返回 {id, created_at, currency, amount, fee, state_label, state_description, status（Pending/Finished/Failed）, admin_remark, statement_remark, bank_name, bank_account（尾号 4 位）, progress[]{title, desc, done, time, estimate_time, estimate_desc}, ...}；done=false 的环节尚未发生，请看其预计时间。两个备注都是 App 上展示给客户的内容。仅限 AP 账户；时间为香港时间。",
+      "description": "按 withdrawals 返回的 id（list[].id）查询一笔出金的详情：长桥的备注、当前处理环节和预计到账时间。返回 {id, created_at, currency, amount, fee, state_label, state_description, status（Pending/Finished/Failed）, admin_remark, statement_remark, bank_name, bank_account（尾号 4 位）, progress[]{title, desc, reached, time, estimate_time, estimate_desc}, ...}。reached=true 只表示已到达该环节，不代表已完成；未到达的环节只有预计时间。两个备注都是 App 上展示给客户的内容。仅限 AP 账户；时间为香港时间。",
       "properties": {
         "id": "出金 id，取自 withdrawals（list[].id）"
       }

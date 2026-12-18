@@ -7085,7 +7085,7 @@ impl Longbridge {
             open_world_hint = false
         ),
         output_schema = schema_for::<output::account::DepositDetailResponse>(),
-        description = "Get one deposit application's details by its id from deposits (items[].id): why it was rejected or is held, the receiving bank and the fee, which the list lacks. Returns {id, created_at, credited_at, currency, amount, receivable_amount, fee, state_label, status (Pending/Finished/Failed), remark, receiving_bank_name, receiving_bank_account (last 4 digits), paying_bank_name, modify_fields, ...}. remark is the reviewer's note, present only when the customer may see it and the deposit was not credited. AP accounts only; times are Hong Kong time."
+        description = "Get one deposit's details by its id from deposits (items[].id): why it was rejected or is held, the receiving bank, the fee. Returns {id, created_at, credited_at, amount, receivable_amount, fee, state_label, status (Pending/Finished/Failed), remark, receiving_bank_name, receiving_bank_account (last 4 digits), modify_fields, ...}. remark (reviewer's note) is present only if the customer may see it and the deposit was not credited; without it, never guess a reason: refer to the app or customer service. modify_fields: what the customer must correct. AP accounts only; Hong Kong time."
     )]
     async fn deposit_detail(
         &self,
@@ -7109,7 +7109,7 @@ impl Longbridge {
             open_world_hint = false
         ),
         output_schema = schema_for::<output::account::WithdrawalDetailResponse>(),
-        description = "Get one withdrawal application's details by its id from withdrawals (list[].id): Longbridge's note, the processing step and the expected arrival, which the list lacks. Returns {id, created_at, currency, amount, fee, state_label, state_description, status (Pending/Finished/Failed), admin_remark, statement_remark, bank_name, bank_account (last 4 digits), progress[]{title, desc, done, time, estimate_time, estimate_desc}, ...}; a step with done=false has not happened, so read its estimate. Both remarks are notes the app shows the customer. AP accounts only; times are Hong Kong time."
+        description = "Get one withdrawal's details by its id from withdrawals (list[].id): Longbridge's note, the processing step and the expected arrival. Returns {id, created_at, currency, amount, fee, state_label, state_description, status (Pending/Finished/Failed), admin_remark, statement_remark, bank_name, bank_account (last 4 digits), progress[]{title, desc, reached, time, estimate_time, estimate_desc}, ...}. reached=true means the step was reached, not finished; an unreached step has only an estimate. Both remarks are shown to the customer in the app. AP accounts only; Hong Kong time."
     )]
     async fn withdrawal_detail(
         &self,

@@ -1249,13 +1249,13 @@ fn shape_deposit_detail(item: &DepositDetail) -> Value {
         "paying_bank_swift_code": item.user_bank_swift_code,
         "voucher_count": item.voucher_count,
         "modify_fields": (!item.modify_fields.is_empty()).then_some(&item.modify_fields),
-        "modify_template": item.modify_template,
     })
 }
 
-/// One progress step: its title, description, `done` (the step has
-/// happened: it has a time), the time it happened or its estimate, and the
-/// upstream state code. Upstream's internal node keys are left out.
+/// One progress step: its title, description, `reached` (the withdrawal got
+/// to this step: it has a time; that does not mean the step finished), the
+/// time or, for a step not reached yet, its estimate, and the upstream state
+/// code. Upstream's internal node keys are left out.
 fn shape_progress_step(step: &WithdrawalProgressStep) -> Value {
     let sub_steps: Vec<Value> = step
         .sub_steps
@@ -1265,7 +1265,7 @@ fn shape_progress_step(step: &WithdrawalProgressStep) -> Value {
     json!({
         "title": step.title,
         "desc": step.desc,
-        "done": step.time.is_some(),
+        "reached": step.time.is_some(),
         "state": step.state,
         "time": hk_time(step.time),
         "estimate_time": hk_time(step.estimate_time),
@@ -1358,7 +1358,8 @@ mod tests {
     fn deposit_detail_shows_the_remark_only_when_the_app_would() {
         let base = json!({"id": "2275166", "state_code": 5, "remark": " 名字不符 ",
             "client_to_see_remark": true, "lb_bank_account": "123456789",
-            "user_bank_account": "012345678901", "modify_fields": [], "vochers": [{"key": "k"}]});
+            "user_bank_account": "012345678901", "modify_fields": [],
+            "modify_template": "Dear CHAN TAI MAN", "vochers": [{"key": "k"}]});
         let shaped = shape_deposit_detail(&decode(base.clone()));
         assert_eq!(
             shaped["remark"], "名字不符",
@@ -1411,8 +1412,11 @@ mod tests {
             "internal node keys left out"
         );
         assert_eq!(progress[0]["sub_steps"][0]["title"], "t", "sub-steps");
-        assert_eq!(progress[0]["done"], true, "a step with a time happened");
-        assert_eq!(progress[1]["done"], false, "a step without one has not");
+        assert_eq!(
+            progress[0]["reached"], true,
+            "a step with a time was reached"
+        );
+        assert_eq!(progress[1]["reached"], false, "a step without one was not");
         assert!(progress[1]["estimate_time"].is_string(), "estimate kept");
     }
 
