@@ -511,6 +511,17 @@ fn error_reason_of(name: &str, err: &McpError) -> &'static str {
     }
 }
 
+/// The tool error code of a record-detail lookup upstream failed with an
+/// ambiguous code (an unknown id or an outage): `upstream_unavailable`,
+/// `backoff`, and never `fix_params` or `no_data`, so a model does not report
+/// the record as missing.
+pub(crate) const DETAIL_LOOKUP_FAILED: &str = "detail_lookup_failed";
+
+/// The tool error code in `err`'s data (e.g. `invalid_tech_values`), if any.
+fn tool_error_code_of(err: &McpError) -> Option<&str> {
+    err.data.as_ref()?.get("error_code")?.as_str()
+}
+
 /// The `error_reason` of an error code this server sets itself.
 fn reason_for_code(code: &str) -> Option<&'static str> {
     Some(match code {
@@ -520,7 +531,9 @@ fn reason_for_code(code: &str) -> Option<&'static str> {
         "tool_not_on_endpoint" => "not_available",
         "news_not_found" => "no_data",
         "no_quote_access" => "no_quote_access",
-        "jq_sandbox_busy" | "jq_sandbox_unavailable" => "upstream_unavailable",
+        "jq_sandbox_busy" | "jq_sandbox_unavailable" | DETAIL_LOOKUP_FAILED => {
+            "upstream_unavailable"
+        }
         "invalid_arguments"
         | "invalid_tech_values"
         | "too_many_symbols"
@@ -836,6 +849,9 @@ fn error_hint(err: &McpError) -> Option<&'static str> {
 fn recoverable_of(err: &McpError) -> &'static str {
     if err.code == rmcp::model::ErrorCode::INVALID_PARAMS {
         return "fix_params";
+    }
+    if tool_error_code_of(err) == Some(DETAIL_LOOKUP_FAILED) {
+        return "backoff";
     }
     if history_quota_exhausted(err).is_some() {
         return "none";
@@ -1662,7 +1678,9 @@ const AP_ONLY_TOOLS: &[&str] = &[
     // server error from them).
     "bank_cards",
     "deposits",
+    "deposit_detail",
     "withdrawals",
+    "withdrawal_detail",
     "edda_authorizations",
     "edda_status",
     "stock_transfers_in",
@@ -2741,6 +2759,7 @@ const TOOL_ENDPOINTS: &[(&str, u8)] = &[
     ("dca_stats", 0),
     ("dca_stop", 0),
     ("dca_update", 0),
+    ("deposit_detail", 0),
     ("deposits", 0),
     ("edda_authorizations", 0),
     ("edda_status", 0),
@@ -2765,6 +2784,7 @@ const TOOL_ENDPOINTS: &[(&str, u8)] = &[
     ("stock_transfers_out", 0),
     ("submit_multileg_order", 0),
     ("submit_order", 0),
+    ("withdrawal_detail", 0),
     ("withdrawals", 0),
     // Reverse-auth tool — only surfaced on the unauthenticated `/agent`
     // endpoint, never on a restricted endpoint.
@@ -7036,7 +7056,7 @@ impl Longbridge {
             open_world_hint = false
         ),
         output_schema = schema_for::<output::account::WithdrawalsResponse>(),
-        description = "List the account's withdrawal applications, newest first, filtered by application time. Use deposits for money in and cash_flow for every booked cash movement. start_time/end_time take yyyy-mm-dd (a Hong Kong day) or RFC3339. Returns {list[]{id, created_at, currency, amount, fee, settlement_amount (paid out), state_label, state_description, status (Pending/Finished/Failed), bank_account (last 4 digits), bank_name, ...}, total, has_more}. No estimated processing time or back-office remark. AP accounts only; times are Hong Kong time."
+        description = "List the account's withdrawal applications, newest first, filtered by application time. Use deposits for money in and cash_flow for every booked cash movement. start_time/end_time take yyyy-mm-dd (a Hong Kong day) or RFC3339. Returns {list[]{id, created_at, currency, amount, fee, settlement_amount (paid out), state_label, state_description, status (Pending/Finished/Failed), bank_account (last 4 digits), bank_name, ...}, total, has_more}. For the notes, progress and expected arrival of one withdrawal use withdrawal_detail. AP accounts only; times are Hong Kong time."
     )]
     async fn withdrawals(
         &self,
@@ -7060,7 +7080,7 @@ impl Longbridge {
             open_world_hint = false
         ),
         output_schema = schema_for::<output::account::DepositsResponse>(),
-        description = "List the account's deposit applications, newest first, filtered by state, currency and application time. Use withdrawals for money out and cash_flow for every booked cash movement. start_time/end_time take yyyy-mm-dd (a Hong Kong day) or RFC3339. Returns {items[]{id, created_at, currency, amount, receivable_amount (0 until received), state_label, status (Pending/Finished/Failed), bank_operation_type_name, ...}, has_more}; there is no total, so page on while has_more is true (at most 20 per page). AP accounts only; times are Hong Kong time."
+        description = "List the account's deposit applications, newest first, filtered by state, currency and application time. Use withdrawals for money out and cash_flow for every booked cash movement. start_time/end_time take yyyy-mm-dd (a Hong Kong day) or RFC3339. Returns {items[]{id, created_at, currency, amount, receivable_amount (0 until received), state_label, status (Pending/Finished/Failed), bank_operation_type_name, ...}, has_more}; there is no total, so page on while has_more is true (at most 20 per page). Why one was rejected or held: deposit_detail. AP accounts only; times are Hong Kong time."
     )]
     async fn deposits(
         &self,
@@ -7069,6 +7089,54 @@ impl Longbridge {
     ) -> Result<CallToolResult, McpError> {
         let mctx = extract_context(&ctx)?;
         measured_tool_call("deposits", format!("{p:?}"), || atm::deposits(&mctx, p)).await
+    }
+
+    /// Get one deposit's details.
+    #[tool(
+        title = "Deposit Detail",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        ),
+        output_schema = schema_for::<output::account::DepositDetailResponse>(),
+        description = "Get one deposit's details by its id from deposits (items[].id): why it was rejected or is held, the receiving bank, the fee. Returns {id, created_at, credited_at, amount, receivable_amount, fee, state_label, status (Pending/Finished/Failed), remark, receiving_bank_name, receiving_bank_account (last 4 digits), modify_fields, ...}. remark (reviewer's note) is present only if the customer may see it and the deposit was not credited; if it failed or is stuck without one, don't guess why: suggest customer service. modify_fields: what the customer must correct. AP accounts only; Hong Kong time."
+    )]
+    async fn deposit_detail(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(p): Parameters<atm::DepositDetailParam>,
+    ) -> Result<CallToolResult, McpError> {
+        let mctx = extract_context(&ctx)?;
+        measured_tool_call("deposit_detail", format!("{p:?}"), || {
+            atm::deposit_detail(&mctx, p)
+        })
+        .await
+    }
+
+    /// Get one withdrawal's details.
+    #[tool(
+        title = "Withdrawal Detail",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        ),
+        output_schema = schema_for::<output::account::WithdrawalDetailResponse>(),
+        description = "Get one withdrawal's details by its id from withdrawals (list[].id): Longbridge's note, the processing step, the expected arrival. Returns {id, created_at, amount, fee, state_label, state_description, status (Pending/Finished/Failed), admin_remark, statement_remark, bank_name, bank_account (last 4 digits), progress[]{title, desc, reached, time, estimate_time, estimate_desc}, ...}. reached: the step was reached, not finished. estimate_time is an estimate, never a promise. If it failed or is stuck without a remark, don't guess why: suggest customer service. AP accounts only; Hong Kong time."
+    )]
+    async fn withdrawal_detail(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(p): Parameters<atm::WithdrawalDetailParam>,
+    ) -> Result<CallToolResult, McpError> {
+        let mctx = extract_context(&ctx)?;
+        measured_tool_call("withdrawal_detail", format!("{p:?}"), || {
+            atm::withdrawal_detail(&mctx, p)
+        })
+        .await
     }
 
     /// List eDDA authorizations across linked bank cards.
@@ -9531,6 +9599,8 @@ mod tests {
             // Money movement / PCI.
             "deposits",
             "withdrawals",
+            "deposit_detail",
+            "withdrawal_detail",
             "bank_cards",
             "edda_authorizations",
             "edda_status",
@@ -9921,7 +9991,11 @@ mod tests {
 
     /// Asserts `value` — a tool's structured output — conforms to that tool's
     /// declared `output_schema`.
-    fn assert_conforms_to_output_schema(tool: &str, label: &str, value: &serde_json::Value) {
+    pub(crate) fn assert_conforms_to_output_schema(
+        tool: &str,
+        label: &str,
+        value: &serde_json::Value,
+    ) {
         let schema = super::output_schema_map()
             .get(tool)
             .unwrap_or_else(|| panic!("tool `{tool}` must declare an output_schema"));

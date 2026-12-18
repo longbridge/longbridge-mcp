@@ -1191,7 +1191,7 @@
     },
     "withdrawals": {
       "title": "提款记录",
-      "description": "列出账户的出金申请，按时间倒序，可按申请时间筛选。入金用 deposits，所有已入账的资金变动用 cash_flow。start_time/end_time 可传 yyyy-mm-dd（香港日期）或 RFC3339。返回 {list[]{id, created_at, currency, amount, fee, settlement_amount（实际汇出金额）, state_label, state_description, status（Pending/Finished/Failed）, bank_account（尾号 4 位）, bank_name, ...}, total, has_more}。不含预计处理时间和后台备注。仅限 AP 账户；时间为香港时间。",
+      "description": "列出账户的出金申请，按时间倒序，可按申请时间筛选。入金用 deposits，所有已入账的资金变动用 cash_flow。start_time/end_time 可传 yyyy-mm-dd（香港日期）或 RFC3339。返回 {list[]{id, created_at, currency, amount, fee, settlement_amount（实际汇出金额）, state_label, state_description, status（Pending/Finished/Failed）, bank_account（尾号 4 位）, bank_name, ...}, total, has_more}。单笔出金的备注、进度和预计到账时间用 withdrawal_detail。仅限 AP 账户；时间为香港时间。",
       "properties": {
         "page": "页码（默认 1）",
         "page_size": "每页条数（默认 20）",
@@ -1201,7 +1201,7 @@
     },
     "deposits": {
       "title": "入款记录",
-      "description": "列出账户的入金申请，按时间倒序，可按状态、币种和申请时间筛选。出金用 withdrawals，所有已入账的资金变动用 cash_flow。start_time/end_time 可传 yyyy-mm-dd（香港日期）或 RFC3339。返回 {items[]{id, created_at, currency, amount, receivable_amount（未到账时为 0）, state_label, status（Pending/Finished/Failed）, bank_operation_type_name, ...}, has_more}；没有总条数，has_more 为 true 时继续翻页（每页最多 20 条）。仅限 AP 账户；时间为香港时间。",
+      "description": "列出账户的入金申请，按时间倒序，可按状态、币种和申请时间筛选。出金用 withdrawals，所有已入账的资金变动用 cash_flow。start_time/end_time 可传 yyyy-mm-dd（香港日期）或 RFC3339。返回 {items[]{id, created_at, currency, amount, receivable_amount（未到账时为 0）, state_label, status（Pending/Finished/Failed）, bank_operation_type_name, ...}, has_more}；没有总条数，has_more 为 true 时继续翻页（每页最多 20 条）。单笔入金被驳回或卡住的原因用 deposit_detail。仅限 AP 账户；时间为香港时间。",
       "properties": {
         "page": "页码（默认 1）",
         "page_size": "每页条数（默认 20，最多 20）",
@@ -1752,6 +1752,20 @@
       "properties": {
         "order_id": "要撤销的基金订单 id（来自 fund_orders）",
         "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会发往基金通道。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由订单本身推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"
+      }
+    },
+    "deposit_detail": {
+      "title": "入金详情",
+      "description": "按 deposits 返回的 id（items[].id）查询一笔入金的详情：被驳回或卡住的原因、收款银行和手续费。返回 {id, created_at, credited_at, amount, receivable_amount, fee, state_label, status（Pending/Finished/Failed）, remark, receiving_bank_name, receiving_bank_account（尾号 4 位）, modify_fields, ...}。remark 是审核备注，仅在允许客户查看且入金未到账时返回；入金失败或长时间未到账且没有 remark 时，不要推测原因，建议联系长桥客服。modify_fields 是需要客户修改的字段。仅限 AP 账户；时间为香港时间。",
+      "properties": {
+        "id": "入金 id，取自 deposits（items[].id）"
+      }
+    },
+    "withdrawal_detail": {
+      "title": "出金详情",
+      "description": "按 withdrawals 返回的 id（list[].id）查询一笔出金的详情：长桥的备注、当前处理环节和预计到账时间。返回 {id, created_at, amount, fee, state_label, state_description, status（Pending/Finished/Failed）, admin_remark, statement_remark, bank_name, bank_account（尾号 4 位）, progress[]{title, desc, reached, time, estimate_time, estimate_desc}, ...}。reached 只表示已到达该环节，不代表已完成。estimate_time 只是预估，不能当作承诺。出金失败或长时间未到账且没有备注时，不要推测原因，建议联系长桥客服。仅限 AP 账户；时间为香港时间。",
+      "properties": {
+        "id": "出金 id，取自 withdrawals（list[].id）"
       }
     }
   }

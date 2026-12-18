@@ -127,7 +127,7 @@
           "name": "Hong Kong"
         }
       ],
-      "toolCount": 203,
+      "toolCount": 205,
       "toolCategories": {
         "quote": 32,
         "fundamental": 32,
@@ -141,7 +141,7 @@
         "content": 7,
         "sharelist": 8,
         "alert": 5,
-        "atm": 7,
+        "atm": 9,
         "portfolio": 4,
         "reward": 3,
         "signal": 3,
