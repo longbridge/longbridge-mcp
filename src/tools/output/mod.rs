@@ -489,7 +489,8 @@ pub struct OrderDetailResponse {
     /// Settlement currency.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub currency: Option<String>,
-    /// Outside-RTH setting: `RTH_ONLY` / `ANY_TIME` / `OVERNIGHT`.
+    /// Outside-RTH setting: `RTH_ONLY` / `ANY_TIME` / `OVERNIGHT` /
+    /// `OPTION_PRE_MARKET` / `PRE_MARKET_AND_OVERNIGHT`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outside_rth: Option<String>,
     /// Attached take-profit / stop-loss legs of this order. Absent when it has

@@ -292,7 +292,8 @@ pub struct OrderRow {
     /// Currency.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub currency: Option<String>,
-    /// AP only: outside-RTH setting, e.g. `RTH_ONLY` / `ANY_TIME`.
+    /// AP only: outside-RTH setting: `RTH_ONLY` / `ANY_TIME` / `OVERNIGHT` /
+    /// `OPTION_PRE_MARKET` / `PRE_MARKET_AND_OVERNIGHT`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outside_rth: Option<String>,
     /// Depth level of a depth-pegged limit order.
