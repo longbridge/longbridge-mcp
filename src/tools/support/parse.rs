@@ -135,8 +135,12 @@ pub fn parse_market(s: &str) -> Result<Market, McpError> {
 }
 
 pub fn parse_date(s: &str) -> Result<Date, McpError> {
-    Date::parse(s, DATE_FORMAT)
-        .map_err(|e| McpError::invalid_params(format!("invalid date '{s}': {e}"), None))
+    Date::parse(s, DATE_FORMAT).map_err(|e| {
+        McpError::invalid_params(
+            format!("invalid date '{s}': {e}; expected yyyy-mm-dd, e.g. 2026-12-18"),
+            None,
+        )
+    })
 }
 
 /// Parse the start of a time range: an RFC3339 datetime, or a bare
@@ -213,11 +217,20 @@ where
         })
 }
 
+/// `yyyy-mm-ddTHH:MM`, the seconds-less form models often send.
+const PRIMITIVE_DATETIME_NO_SECONDS_FORMAT: &[time::format_description::BorrowedFormatItem<'_>] =
+    time::macros::format_description!("[year]-[month]-[day]T[hour]:[minute]");
+
 /// Parse a reference time in the local time of the exchange `symbol` trades
-/// on: `yyyy-mm-ddTHH:MM:SS` (a space instead of `T` is accepted), a bare
-/// `yyyy-mm-dd` (midnight), or an RFC3339 instant such as the `timestamp` the
-/// candlestick tools return (`2026-12-18T00:00:00-05:00`), which is converted
-/// to the exchange's clock.
+/// on: `yyyy-mm-ddTHH:MM:SS` or `yyyy-mm-ddTHH:MM` (a space instead of `T` is
+/// accepted), a bare `yyyy-mm-dd` (midnight), or an RFC3339 time carrying the
+/// exchange's own UTC offset, such as the `timestamp` the candlestick tools
+/// return (`2026-12-18T00:00:00-05:00`).
+///
+/// Any other offset (a trailing `Z` on a Hong Kong time, say) is rejected
+/// rather than converted: models append one to a wall-clock time they mean
+/// in exchange time, and a silent conversion would answer for a different
+/// hour. The error names the exchange time it would have meant.
 pub fn parse_exchange_local_datetime(
     s: &str,
     symbol: &str,
@@ -227,9 +240,29 @@ pub fn parse_exchange_local_datetime(
         time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339)
     {
         let local = to_exchange_time(instant, symbol);
-        return Ok(time::PrimitiveDateTime::new(local.date(), local.time()));
+        if local.offset() != instant.offset() {
+            return Err(McpError::invalid_params(
+                format!(
+                    "time '{s}' has UTC offset {}, but {symbol} trades at UTC offset {}; that \
+                     instant is {}T{} exchange time. Pass the exchange local time without an \
+                     offset (yyyy-mm-ddTHH:MM:SS), e.g. {}T{}",
+                    instant.offset(),
+                    local.offset(),
+                    local.date(),
+                    local.time(),
+                    instant.date(),
+                    instant.time(),
+                ),
+                None,
+            ));
+        }
+        return Ok(time::PrimitiveDateTime::new(instant.date(), instant.time()));
     }
-    time::PrimitiveDateTime::parse(&s.replacen(' ', "T", 1), PRIMITIVE_DATETIME_FORMAT)
+    let normalized = s.replacen(' ', "T", 1);
+    time::PrimitiveDateTime::parse(&normalized, PRIMITIVE_DATETIME_FORMAT)
+        .or_else(|_| {
+            time::PrimitiveDateTime::parse(&normalized, PRIMITIVE_DATETIME_NO_SECONDS_FORMAT)
+        })
         .or_else(|e| {
             Date::parse(s, DATE_FORMAT)
                 .map(|d| d.with_time(time::Time::MIDNIGHT))
@@ -245,6 +278,16 @@ pub fn parse_exchange_local_datetime(
                 None,
             )
         })
+}
+
+/// Parse a trading date of the exchange `symbol` trades on: `yyyy-mm-dd`, or
+/// anything [`parse_exchange_local_datetime`] accepts (such as a bar
+/// `timestamp`), whose date part is taken.
+pub fn parse_exchange_local_date(s: &str, symbol: &str) -> Result<Date, McpError> {
+    match Date::parse(s.trim(), DATE_FORMAT) {
+        Ok(date) => Ok(date),
+        Err(_) => parse_exchange_local_datetime(s, symbol).map(|dt| dt.date()),
+    }
 }
 
 pub fn parse_adjust_type(forward_adjust: bool) -> AdjustType {
@@ -896,17 +939,13 @@ mod tests {
                 "700.HK",
                 datetime!(2026-05-21 00:00:00),
             ),
-            // An instant in another zone is moved onto the exchange's clock.
+            // Daylight saving: the US offset is -04:00 in summer, -05:00 in winter.
             (
-                "2026-12-18T14:30:00Z",
-                "NVDA.US",
-                datetime!(2026-12-18 09:30:00),
-            ),
-            (
-                "2026-05-21T00:00:00+08:00",
+                "2026-03-09T09:30:00-04:00",
                 "AAPL.US",
-                datetime!(2026-05-20 12:00:00),
+                datetime!(2026-03-09 09:30:00),
             ),
+            ("2026-12-22T09:30", "700.HK", datetime!(2026-12-22 09:30:00)),
             ("2026-12-22", "700.HK", datetime!(2026-12-22 00:00:00)),
             (
                 "2026-12-22T10:15:00",
@@ -927,5 +966,50 @@ mod tests {
             );
         }
         assert!(parse_exchange_local_datetime("yesterday", "700.HK").is_err());
+    }
+
+    #[test]
+    fn exchange_local_datetime_rejects_a_foreign_offset() {
+        for (input, symbol, local) in [
+            ("2026-12-18T09:30:00Z", "700.HK", "2026-12-18T17:30:00"),
+            (
+                "2026-05-21T00:00:00+08:00",
+                "AAPL.US",
+                "2026-05-20T12:00:00",
+            ),
+            // -05:00 is winter time; 2026-07-01 is in daylight saving (-04:00).
+            (
+                "2026-07-01T09:30:00-05:00",
+                "AAPL.US",
+                "2026-07-01T10:30:00",
+            ),
+        ] {
+            let err = parse_exchange_local_datetime(input, symbol)
+                .expect_err("an offset other than the exchange's must be rejected");
+            assert!(
+                err.message.contains(local),
+                "{input} on {symbol} should name exchange time {local}: {}",
+                err.message
+            );
+        }
+    }
+
+    #[test]
+    fn exchange_local_date_takes_the_date_of_a_bar_timestamp() {
+        use time::macros::date;
+        for (input, want) in [
+            ("2026-12-18", date!(2026 - 12 - 18)),
+            ("2026-12-18T00:00:00-05:00", date!(2026 - 12 - 18)),
+            ("2026-12-18T16:00:00", date!(2026 - 12 - 18)),
+        ] {
+            assert_eq!(
+                parse_exchange_local_date(input, "NVDA.US").ok(),
+                Some(want),
+                "{input}"
+            );
+        }
+        assert!(parse_exchange_local_date("2026-12-18T00:00:00Z", "NVDA.US").is_err());
+        let err = parse_date("2026/12/18").expect_err("slashes are not a date");
+        assert!(err.message.contains("yyyy-mm-dd"), "{}", err.message);
     }
 }

@@ -309,7 +309,9 @@ fn tool_error(name: &str, err: &McpError) -> CallToolResult {
         } else {
             (
                 recoverable,
-                us_ap_only_hint(name, err).or_else(|| error_hint(err)),
+                us_ap_only_hint(name, err)
+                    .or_else(|| news_keyword_hint(name, err))
+                    .or_else(|| error_hint(err)),
             )
         };
     let envelope = serde_json::json!({
@@ -1825,6 +1827,20 @@ fn dc_region_rejection(name: &str, region: longbridge::DcRegion) -> (String, ser
 /// The US alternative for `name` when `err` is a DC-region restriction of an
 /// AP-only tool for a US account — the specific guidance that replaces the
 /// generic "use the equivalent tool" DC-region hint.
+/// `news` takes a security symbol; a keyword or company name passed in its
+/// place comes back as an unknown symbol. Point the model at `news_search`
+/// instead of the generic hint, which tells it to give up.
+fn news_keyword_hint(name: &str, err: &McpError) -> Option<&'static str> {
+    let msg = err.message.to_lowercase();
+    let unknown_symbol = msg.contains("symbol not found") || msg.contains("invalid symbol");
+    (name == "news" && unknown_symbol).then_some(
+        "Hint: news takes one security symbol in <CODE>.<MARKET> form, e.g. AAPL.US or 700.HK. \
+         If you passed a keyword, topic or company name, call news_search with it instead; if it \
+         is a real symbol, its market is not covered: tell the user rather than retrying \
+         spellings.",
+    )
+}
+
 fn us_ap_only_hint(name: &str, err: &McpError) -> Option<&'static str> {
     let current = err
         .data
@@ -3399,7 +3415,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get up to count OHLCV candlesticks of one symbol before (default) or after (forward=true) a reference time. Use it to page through history from a known bar or read bars around an event; for the latest bars use candlesticks, for a date range history_candlesticks_by_date. Omit time to start from the newest bar. Returns the same bar array as candlesticks; fewer than count if the entitlement caps it. Fails once the history-candlestick symbol quota shared with candlesticks is used up for new symbols; without quote or history access it returns an error_code placeholder."
+        description = "Get up to count OHLCV candlesticks of one symbol ending at (default) or starting from (forward=true) a reference time, that bar included. Use it to page through history from a known bar or read bars around an event; for the latest bars use candlesticks, for a date range history_candlesticks_by_date. Omit time to start from the newest bar. Returns the same bar array as candlesticks; fewer than count if the entitlement caps it. Fails once the history-candlestick symbol quota shared with candlesticks is used up for new symbols; without quote or history access it returns an error_code placeholder."
     )]
     async fn history_candlesticks_by_offset(
         &self,
@@ -10976,6 +10992,30 @@ mod tool_error_tests {
         let result = tool_error("quote", &err);
         let v: serde_json::Value = serde_json::from_str(&text_of(&result)).unwrap();
         assert_eq!(v["message"], "some raw failure");
+    }
+
+    #[test]
+    fn news_unknown_symbol_points_at_news_search() {
+        let err = McpError::internal_error(
+            "openapi error: code=400: symbol not found".to_string(),
+            None,
+        );
+        let result = tool_error("news", &err);
+        let v: serde_json::Value = serde_json::from_str(&text_of(&result)).unwrap();
+        assert!(
+            v["hint"]
+                .as_str()
+                .is_some_and(|h| h.contains("news_search")),
+            "news should suggest news_search: {v}"
+        );
+        let result = tool_error("quote", &err);
+        let v: serde_json::Value = serde_json::from_str(&text_of(&result)).unwrap();
+        assert!(
+            v["hint"]
+                .as_str()
+                .is_some_and(|h| !h.contains("news_search")),
+            "other tools keep the generic symbol hint: {v}"
+        );
     }
 
     #[test]
