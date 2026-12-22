@@ -73,6 +73,15 @@ pub fn normalize(value: &mut Value, order: YearLast) -> bool {
     }
 }
 
+/// Whether JSON `text` could hold a field [`normalize`] rewrites: a key
+/// naming a date (`date`, `dt`), ending in `_at`, or a fiscal period bound.
+/// A cheap test on the raw text, so a large result without one is not parsed.
+pub fn may_hold_dates(text: &str) -> bool {
+    ["date", "dt\"", "dt_", "_dt", "_at\"", "fp_start", "fp_end"]
+        .iter()
+        .any(|needle| text.contains(needle))
+}
+
 /// Whether serializing `value` again could change a number: an integer too
 /// large for `u64`/`i64` (or written with an exponent) is held as `f64`, exact
 /// only up to 2^53.
@@ -333,6 +342,26 @@ mod tests {
         assert_eq!(value["report_date"], "2026-06-01");
         assert_eq!(value["submitted_at"], "2026-12-01T09:30:00Z");
         assert_eq!(value["period"], "20261231", "only date-named fields");
+    }
+
+    #[test]
+    fn date_keys_are_spotted_in_raw_text() {
+        use super::may_hold_dates;
+        for text in [
+            r#"{"date":"x"}"#,
+            r#"{"dt":1}"#,
+            r#"{"ipo_dt":1}"#,
+            r#"{"dt_x":1}"#,
+            r#"{"updated_at":"x"}"#,
+            r#"{"fp_start":"x"}"#,
+            r#"{"ex_date":"x"}"#,
+        ] {
+            assert!(may_hold_dates(text), "{text}");
+        }
+        assert!(
+            !may_hold_dates(r#"[{"open":"1","close":"2","timestamp":"t"}]"#),
+            "no date key in candlesticks"
+        );
     }
 
     #[test]

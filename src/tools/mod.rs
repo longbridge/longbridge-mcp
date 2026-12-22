@@ -1418,20 +1418,29 @@ fn names_a_language(value: &str) -> bool {
 /// The preferred tag of an `accept-language` value: the highest `q`, the
 /// first of equals (`en-US,en;q=0.9,zh-CN;q=0.8` → `en-US`,
 /// `zh-CN;q=0.5,en;q=0.9` → `en`). A tag with `q=0` is refused, not
-/// preferred.
+/// preferred, and `*` ("any") yields to a named language
+/// (`*, zh-CN;q=0.9` → `zh-CN`); it is the answer only when nothing is named.
 fn preferred_language_tag(value: &str) -> &str {
     let mut best = ("", 0.0_f32);
+    let mut any = "";
     for entry in value.split(',') {
         let mut parts = entry.split(';');
         let tag = parts.next().unwrap_or_default().trim();
         let weight = parts
-            .find_map(|param| param.trim().strip_prefix("q="))
-            .map_or(1.0, |q| q.trim().parse::<f32>().unwrap_or(0.0));
-        if !tag.is_empty() && weight > best.1 {
+            .find_map(|param| {
+                let (name, q) = param.split_once('=')?;
+                name.trim().eq_ignore_ascii_case("q").then(|| q.trim())
+            })
+            .map_or(1.0, |q| q.parse::<f32>().unwrap_or(0.0));
+        if tag == "*" {
+            if weight > 0.0 {
+                any = tag;
+            }
+        } else if !tag.is_empty() && weight > best.1 {
             best = (tag, weight);
         }
     }
-    best.0
+    if best.0.is_empty() { any } else { best.0 }
 }
 
 /// The one tag sent upstream for an SDK language.
@@ -1450,19 +1459,26 @@ fn language_tag(language: Language) -> &'static str {
 fn sdk_language(value: &str) -> Language {
     let tag = preferred_language_tag(value).to_ascii_lowercase();
     let mut subtags = tag.split(['-', '_']);
-    if subtags.next() != Some("zh") {
-        return Language::EN;
+    match subtags.next() {
+        Some("zh") => {}
+        // Cantonese is written in Traditional characters.
+        Some("yue") => return Language::ZH_HK,
+        _ => return Language::EN,
     }
     // The script decides when given (`zh-Hans-HK` is Simplified); otherwise
     // the regions that write Traditional. Any other Chinese, a bare `zh`
     // included, is Simplified, upstream's own default.
     let subtags: Vec<&str> = subtags.collect();
-    let traditional = if subtags.contains(&"hans") {
+    // `chs` / `cht` are the legacy Windows tags for the two scripts.
+    let traditional = if subtags
+        .iter()
+        .any(|subtag| matches!(*subtag, "hans" | "chs"))
+    {
         false
     } else {
         subtags
             .iter()
-            .any(|subtag| matches!(*subtag, "hant" | "hk" | "tw" | "mo"))
+            .any(|subtag| matches!(*subtag, "hant" | "cht" | "hk" | "tw" | "mo"))
     };
     if traditional {
         Language::ZH_HK
@@ -2146,12 +2162,15 @@ fn iso_dates(mut result: CallToolResult, order: YearLast) -> CallToolResult {
     if result.is_error == Some(true) {
         return result;
     }
+    // Text with no date-like key cannot change; skip parsing it (a large
+    // candlestick or fund list has none).
     let mut blocks: Vec<Option<serde_json::Value>> = result
         .content
         .iter()
         .map(|block| {
             block
                 .as_text()
+                .filter(|text| support::iso_date::may_hold_dates(&text.text))
                 .and_then(|text| serde_json::from_str(&text.text).ok())
         })
         .collect();
@@ -8706,6 +8725,10 @@ mod tests {
             ("zh-Hant-TW", Language::ZH_HK),
             ("zh_TW", Language::ZH_HK),
             ("zhx", Language::EN),
+            ("zh-CHT", Language::ZH_HK),
+            ("zh-CHS", Language::ZH_CN),
+            ("yue-HK", Language::ZH_HK),
+            ("yue", Language::ZH_HK),
         ] {
             assert_eq!(super::sdk_language(header), expected, "{header}");
         }
@@ -8720,6 +8743,11 @@ mod tests {
             ("zh-CN, en", "zh-CN"),
             ("zh-CN;q=0, en;q=0.1", "en"),
             ("de;q=abc, en;q=0.5", "en"),
+            ("zh-CN;Q=0.1, en", "en"),
+            ("zh-CN;q = 0.1, en", "en"),
+            ("*, zh-CN;q=0.9", "zh-CN"),
+            ("*", "*"),
+            ("*;q=0, en;q=0", ""),
         ] {
             assert_eq!(super::preferred_language_tag(header), tag, "{header}");
         }
