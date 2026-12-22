@@ -27,9 +27,8 @@ use crate::tools::output::AttachedOrderDetailResponse;
 /// Returned by `statement_list`.
 ///
 /// Wraps a `list` array of statement entries. The SDK's `StatementItem`
-/// (`{ dt: i32, file_key: String }`) is emitted unchanged by the transform
-/// pipeline: `dt` is a plain integer date (`yyyymmdd`, e.g. `20240115`) that is
-/// not a `*_at` field and so is left as a number.
+/// (`{ dt: i32, file_key: String }`) carries `dt` as a `yyyymmdd` integer;
+/// like every date-only field it is returned as ISO `yyyy-mm-dd`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct StatementListResponse {
     /// Available statements in the requested range.
@@ -39,8 +38,8 @@ pub struct StatementListResponse {
 /// One available account statement.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct StatementItem {
-    /// Statement date as a `yyyymmdd` integer (e.g. `20240115`).
-    pub dt: i32,
+    /// Statement date, `yyyy-mm-dd` (e.g. "2024-01-15").
+    pub dt: String,
     /// Opaque file key identifying this statement. Pass to `statement_export`
     /// to obtain a pre-signed download URL.
     pub file_key: String,
@@ -2523,7 +2522,7 @@ pub struct CouponOrderRow {
     /// Rebate amount (decimal string).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rebate: Option<String>,
-    /// Rebate date, as upstream sends it.
+    /// Rebate date, `yyyy-mm-dd` when upstream sends a date.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rebate_dt: Option<String>,
 }

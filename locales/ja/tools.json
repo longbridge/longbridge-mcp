@@ -113,7 +113,7 @@
     },
     "statement_list": {
       "title": "取引報告書一覧",
-      "description": "取得可能な口座の取引報告書（日次/月次）を一覧表示し、{list[]{dt（報告書日付、yyyymmdd）, file_key}} を返します。file_key を使って statement_export を呼び出してダウンロードします",
+      "description": "取得可能な口座の取引報告書（日次/月次）を一覧表示し、{list[]{dt（報告書日付、yyyy-mm-dd）, file_key}} を返します。file_key を使って statement_export を呼び出してダウンロードします",
       "properties": {
         "statement_type": "報告書の種類：`\"daily\"`（デフォルト、日次）または `\"monthly\"`（月次）",
         "start_date": "開始日（`yyyy-mm-dd`）。`daily` はデフォルトで 30 日前、`monthly` はデフォルトで 12 か月前",
@@ -496,7 +496,7 @@
     },
     "corp_action": {
       "title": "コーポレートアクション",
-      "description": "銘柄のコーポレートイベント（決算発表日、配当、株式分割、自社株買い、社名変更など）を取得します。items[]{id, date（YYYYMMDD）, date_type, act_type, act_desc, action（種類コード。例：ReportDate、DividendExDate）, recent, is_delay, delay_content, live} を返します。date_type / act_type / act_desc はローカライズされたテキストで、live は関連するライブ配信（例：決算説明会：{name, started_at, symbols[]}）または null です",
+      "description": "銘柄のコーポレートイベント（決算発表日、配当、株式分割、自社株買い、社名変更など）を取得します。items[]{id, date（yyyy-mm-dd）, date_type, act_type, act_desc, action（種類コード。例：ReportDate、DividendExDate）, recent, is_delay, delay_content, live} を返します。date_type / act_type / act_desc はローカライズされたテキストで、live は関連するライブ配信（例：決算説明会：{name, started_at, symbols[]}）または null です",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
@@ -1091,7 +1091,7 @@
     },
     "warrant_list": {
       "title": "ワラント一覧",
-      "description": "条件を指定して原資産のワラント/CBBC（牛熊証）一覧を絞り込みます。トップレベル配列 {symbol, name, warrant_type, status, last_done, change_rate, volume, expiry_date（yyyymmdd）, strike_price, implied_volatility, delta, premium, leverage_ratio, effective_leverage, outstanding_ratio, conversion_ratio, …} を返します",
+      "description": "条件を指定して原資産のワラント/CBBC（牛熊証）一覧を絞り込みます。トップレベル配列 {symbol, name, warrant_type, status, last_done, change_rate, volume, expiry_date（yyyy-mm-dd）, strike_price, implied_volatility, delta, premium, leverage_ratio, effective_leverage, outstanding_ratio, conversion_ratio, …} を返します",
       "properties": {
         "symbol": "原資産コード。例：`\"700.HK\"`",
         "sort_by": "並べ替えフィールド（デフォルト `Volume`）：`LastDone`、`ChangeRate`、`ChangeValue`、`Volume`、`Turnover`、`ExpiryDate`、`StrikePrice`、`UpperStrikePrice`、`LowerStrikePrice`、`OutstandingQuantity`、`OutstandingRatio`、`Premium`、`ItmOtm`、`ImpliedVolatility`、`Delta`",
@@ -1158,11 +1158,11 @@
     },
     "valuation_rank": {
       "title": "バリュエーション・パーセンタイル",
-      "description": "指定期間における銘柄の日次バリュエーション・パーセンタイル（PE/PB/PS/配当利回りの業界内パーセンタイル）を取得します。start_date/end_date の形式は yyyymmdd で、デフォルトは直近 30 日です。{kline_type, max_num, pe, pb, ps, dvd} を返し、各系列は {timestamp, rank} のリストです（rank は max_num を満点とします）",
+      "description": "指定期間における銘柄の日次バリュエーション・パーセンタイル（PE/PB/PS/配当利回りの業界内パーセンタイル）を取得します。start_date/end_date の形式は yyyy-mm-dd で、デフォルトは直近 30 日です。{kline_type, max_num, pe, pb, ps, dvd} を返し、各系列は {timestamp, rank} のリストです（rank は max_num を満点とします）",
       "properties": {
         "symbol": "銘柄コード。例：`\"AAPL.US\"`",
-        "start_date": "開始日。yyyymmdd（または yyyy-mm-dd）形式（デフォルトは end_date の 30 日前）",
-        "end_date": "終了日。yyyymmdd（または yyyy-mm-dd）形式（デフォルトは本日）"
+        "start_date": "開始日。yyyy-mm-dd 形式（yyyymmdd も可）（デフォルトは end_date の 30 日前）",
+        "end_date": "終了日。yyyy-mm-dd 形式（yyyymmdd も可）（デフォルトは本日）"
       }
     },
     "institution_rating_history": {

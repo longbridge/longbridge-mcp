@@ -11,7 +11,7 @@ use crate::serialize::convert_unix_paths;
 use crate::tools::support::exchange_time::{localize_result, localize_tool_output};
 use crate::tools::support::http_client::{
     http_get_tool, http_get_tool_dropping, http_get_tool_unix, http_get_tool_unix_dropping,
-    http_get_tool_unix_rounding, http_get_value, iso_dates, value_result,
+    http_get_tool_unix_rounding,
 };
 use crate::tools::support::tolerant::{tolerant_i64, tolerant_option_bool, tolerant_option_usize};
 
@@ -350,28 +350,20 @@ pub async fn dividend(
             .map_err(crate::error::Error::longbridge)?;
         let mut value = serde_json::to_value(&result).map_err(crate::error::Error::Serialize)?;
         crate::tools::support::us_normalize::normalize_pct_fields(&mut value, PCT_KEYS);
-        iso_dates(&mut value, DIVIDEND_DATE_KEYS);
         return crate::tools::tool_json(&value);
     }
     let client = mctx.create_http_client();
-    let mut value = http_get_value(
-        &client,
-        "/v1/quote/dividends",
-        &[("symbol", p.symbol.as_str())],
-    )
-    .await?;
     // Each row's `symbol` echoes the queried security, and `dividend_summary` is
     // an always-empty `{title:"", desc:""}` object (verified across HK and US
     // histories back to the 1980s).
-    crate::serialize::drop_keys(&mut value, &["symbol", "dividend_summary"]);
-    // Upstream sends `2026.12.01`; read it as ISO `2026-12-01`, as
-    // `dividend_detail` does.
-    iso_dates(&mut value, DIVIDEND_DATE_KEYS);
-    value_result(&value)
+    http_get_tool_dropping(
+        &client,
+        "/v1/quote/dividends",
+        &[("symbol", p.symbol.as_str())],
+        &["symbol", "dividend_summary"],
+    )
+    .await
 }
-
-/// The dividend dates [`dividend`] rewrites to ISO `yyyy-mm-dd`.
-const DIVIDEND_DATE_KEYS: &[&str] = &["record_date", "ex_date", "payment_date"];
 
 pub async fn dividend_detail(
     mctx: &crate::tools::McpContext,
@@ -670,7 +662,10 @@ pub async fn corp_action(
     p: SymbolParam,
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
-    let mut value = http_get_value(
+    // `date_str` is `date` reformatted ("20260812" → "08.12"), `date_zone` is a
+    // constant display label ("北京时间"), `security` is null on every row, and
+    // `icon` (inside `live`) is a constant replay-badge image URL.
+    http_get_tool_dropping(
         &client,
         "/v1/quote/company-act",
         &[
@@ -678,15 +673,9 @@ pub async fn corp_action(
             ("req_type", "1"),
             ("version", "3"),
         ],
+        &["date_str", "date_zone", "security", "icon"],
     )
-    .await?;
-    // `date_str` is `date` reformatted ("20260812" → "08.12"), `date_zone` is a
-    // constant display label ("北京时间"), `security` is null on every row, and
-    // `icon` (inside `live`) is a constant replay-badge image URL.
-    crate::serialize::drop_keys(&mut value, &["date_str", "date_zone", "security", "icon"]);
-    // Upstream sends `20261203`; read it as ISO `2026-12-03`, like `dividend`.
-    iso_dates(&mut value, &["date"]);
-    value_result(&value)
+    .await
 }
 
 pub async fn invest_relation(
@@ -830,11 +819,11 @@ fn limit_statement_periods(value: &mut serde_json::Value, periods: usize) {
 pub struct ValuationRankParam {
     /// Security symbol, e.g. "AAPL.US"
     pub symbol: String,
-    /// Start date in yyyymmdd (or yyyy-mm-dd) format (default: 30 days before end_date)
+    /// Start date, yyyy-mm-dd (yyyymmdd also accepted; default: 30 days before end_date)
     // Published as `start` before the parameter dictionary.
     #[serde(alias = "start")]
     pub start_date: Option<String>,
-    /// End date in yyyymmdd (or yyyy-mm-dd) format (default: today)
+    /// End date, yyyy-mm-dd (yyyymmdd also accepted; default: today)
     // Published as `end` before the parameter dictionary.
     #[serde(alias = "end")]
     pub end_date: Option<String>,

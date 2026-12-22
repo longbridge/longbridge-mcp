@@ -376,7 +376,7 @@ pub struct ConstituentStock {
 /// One ETF asset allocation group in `constituent`'s `info[]`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct AssetAllocationGroup {
-    /// Report date, yyyymmdd (e.g. "20260601").
+    /// Report date, `yyyy-mm-dd` (e.g. "2026-06-01").
     pub report_date: String,
     /// Group kind: 1 holdings, 2 regions, 3 asset classes, 4 industries.
     pub asset_type: i64,

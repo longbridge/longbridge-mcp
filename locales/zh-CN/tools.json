@@ -113,7 +113,7 @@
     },
     "statement_list": {
       "title": "对账单列表",
-      "description": "列出可获取的账户对账单（日报/月报），返回 {list[]{dt（对账单日期，yyyymmdd）, file_key}}，用 file_key 调用 statement_export 下载",
+      "description": "列出可获取的账户对账单（日报/月报），返回 {list[]{dt（对账单日期，yyyy-mm-dd）, file_key}}，用 file_key 调用 statement_export 下载",
       "properties": {
         "statement_type": "对账单类型：`\"daily\"`（默认，日报）或 `\"monthly\"`（月报）",
         "start_date": "起始日期（`yyyy-mm-dd`）。`daily` 默认 30 天前，`monthly` 默认 12 个月前",
@@ -496,7 +496,7 @@
     },
     "corp_action": {
       "title": "公司行动",
-      "description": "获取证券的公司事件：财报日期、派息、拆股、回购、更名等。返回 items[]{id, date（YYYYMMDD）, date_type, act_type, act_desc, action（类型代码，如 ReportDate、DividendExDate）, recent, is_delay, delay_content, live}；date_type / act_type / act_desc 为本地化文本，live 为关联的直播（如业绩电话会：{name, started_at, symbols[]}）或 null",
+      "description": "获取证券的公司事件：财报日期、派息、拆股、回购、更名等。返回 items[]{id, date（yyyy-mm-dd）, date_type, act_type, act_desc, action（类型代码，如 ReportDate、DividendExDate）, recent, is_delay, delay_content, live}；date_type / act_type / act_desc 为本地化文本，live 为关联的直播（如业绩电话会：{name, started_at, symbols[]}）或 null",
       "properties": {
         "symbol": "证券代码，例如 `\"700.HK\"`"
       }
@@ -1091,7 +1091,7 @@
     },
     "warrant_list": {
       "title": "权证列表",
-      "description": "按条件筛选标的的窝轮/牛熊证列表，返回顶层数组 {symbol, name, warrant_type, status, last_done, change_rate, volume, expiry_date（yyyymmdd）, strike_price, implied_volatility, delta, premium, leverage_ratio, effective_leverage, outstanding_ratio, conversion_ratio, …}",
+      "description": "按条件筛选标的的窝轮/牛熊证列表，返回顶层数组 {symbol, name, warrant_type, status, last_done, change_rate, volume, expiry_date（yyyy-mm-dd）, strike_price, implied_volatility, delta, premium, leverage_ratio, effective_leverage, outstanding_ratio, conversion_ratio, …}",
       "properties": {
         "symbol": "标的代码，例如 `\"700.HK\"`",
         "sort_by": "排序字段（默认 `Volume`）：`LastDone`、`ChangeRate`、`ChangeValue`、`Volume`、`Turnover`、`ExpiryDate`、`StrikePrice`、`UpperStrikePrice`、`LowerStrikePrice`、`OutstandingQuantity`、`OutstandingRatio`、`Premium`、`ItmOtm`、`ImpliedVolatility`、`Delta`",
@@ -1158,11 +1158,11 @@
     },
     "valuation_rank": {
       "title": "估值分位",
-      "description": "获取证券在指定日期区间内的每日估值分位（PE/PB/PS/股息率的行业百分位）。start_date/end_date 格式为 yyyymmdd，默认近 30 天。返回 {kline_type, max_num, pe, pb, ps, dvd}，每个序列为 {timestamp, rank} 列表（rank 以 max_num 为满分）时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
+      "description": "获取证券在指定日期区间内的每日估值分位（PE/PB/PS/股息率的行业百分位）。start_date/end_date 格式为 yyyy-mm-dd，默认近 30 天。返回 {kline_type, max_num, pe, pb, ps, dvd}，每个序列为 {timestamp, rank} 列表（rank 以 max_num 为满分）时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
       "properties": {
         "symbol": "证券代码，例如 `\"AAPL.US\"`",
-        "start_date": "起始日期，yyyymmdd（或 yyyy-mm-dd）格式（默认 end_date 之前 30 天）",
-        "end_date": "结束日期，yyyymmdd（或 yyyy-mm-dd）格式（默认今日）"
+        "start_date": "起始日期，yyyy-mm-dd 格式（也接受 yyyymmdd）（默认 end_date 之前 30 天）",
+        "end_date": "结束日期，yyyy-mm-dd 格式（也接受 yyyymmdd）（默认今日）"
       }
     },
     "institution_rating_history": {

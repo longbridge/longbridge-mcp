@@ -2070,11 +2070,36 @@ const ARGUMENT_ERROR_PREFIX: &str = "failed to deserialize parameters:";
 /// Unwraps a router response. This server runs every tool synchronously; the
 /// only other outcome, `input_required` from a confirmation-gated write, is
 /// taken out before this is called.
+///
+/// A successful result's date-only fields are rewritten to ISO `yyyy-mm-dd`
+/// here (see `support::iso_date`), before `_jq`, the size limit and the
+/// output contract see it.
 fn complete_result(response: CallToolResponse) -> CallToolResult {
     match response {
-        CallToolResponse::Complete(result) => result,
+        CallToolResponse::Complete(result) => iso_dates(result),
         other => unreachable!("tools in this server always complete synchronously: {other:?}"),
     }
+}
+
+/// Rewrite the date-only fields of a successful result's JSON text to ISO.
+/// An error, or text that is not JSON, is returned as it is.
+fn iso_dates(mut result: CallToolResult) -> CallToolResult {
+    if result.is_error == Some(true) {
+        return result;
+    }
+    let Some(text) = result.content.first().and_then(|block| block.as_text()) else {
+        return result;
+    };
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&text.text) else {
+        return result;
+    };
+    if support::iso_date::normalize(&mut value) {
+        result.content[0] = ContentBlock::text(value.to_string());
+        if let Some(structured) = result.structured_content.as_mut() {
+            support::iso_date::normalize(structured);
+        }
+    }
+    result
 }
 
 /// Replace rmcp's plain-text argument-deserialization error with the standard
@@ -3698,7 +3723,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get filtered warrant list for an underlying symbol. Returns a top-level array of {symbol, name, warrant_type, status, last_done, change_rate, volume, expiry_date (yyyymmdd), strike_price, implied_volatility, delta, premium, leverage_ratio, effective_leverage, outstanding_ratio, conversion_ratio, …}."
+        description = "Get filtered warrant list for an underlying symbol. Returns a top-level array of {symbol, name, warrant_type, status, last_done, change_rate, volume, expiry_date (yyyy-mm-dd), strike_price, implied_volatility, delta, premium, leverage_ratio, effective_leverage, outstanding_ratio, conversion_ratio, …}."
     )]
     async fn warrant_list(
         &self,
@@ -6012,7 +6037,7 @@ impl Longbridge {
             open_world_hint = false
         ),
         output_schema = schema_for::<output::account::StatementListResponse>(),
-        description = "List available account statements (daily/monthly). Returns {list[]{dt (statement date, yyyymmdd), file_key}}. Pass file_key to statement_export to download."
+        description = "List available account statements (daily/monthly). Returns {list[]{dt (statement date, yyyy-mm-dd), file_key}}. Pass file_key to statement_export to download."
     )]
     async fn statement_list(
         &self,
@@ -6971,7 +6996,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get daily valuation rank (PE/PB/PS/dividend yield industry percentile) for a security over a date range. start_date/end_date in yyyymmdd format; defaults to the last 30 days. Returns {kline_type, max_num, pe, pb, ps, dvd}, each series a list of {timestamp, rank} (rank out of max_num). Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
+        description = "Get daily valuation rank (PE/PB/PS/dividend yield industry percentile) for a security over a date range. start_date/end_date as yyyy-mm-dd; defaults to the last 30 days. Returns {kline_type, max_num, pe, pb, ps, dvd}, each series a list of {timestamp, rank} (rank out of max_num). Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
     )]
     async fn valuation_rank(
         &self,
@@ -8490,6 +8515,34 @@ mod tests {
                 && value
                     == "192.0.2.1, 192.0.2.2, 192.0.2.3, 192.0.2.4, 192.0.2.5, 192.0.2.6, 192.0.2.7, 192.0.2.8, 192.0.2.9, 192.0.2.10"
         }));
+    }
+
+    /// Every successful result reaches `_jq` and the client with ISO dates; an
+    /// error envelope is left as it is.
+    #[test]
+    fn results_carry_iso_dates() {
+        use rmcp::model::{CallToolResult, ContentBlock as Content};
+        let body = r#"{"list":[{"ex_date":"2026.12.01","dt":20240115,"desc":"20261201"}]}"#;
+        let mut ok = CallToolResult::success(vec![Content::text(body)]);
+        ok.structured_content = Some(serde_json::from_str(body).expect("valid json"));
+        let ok = super::complete_result(rmcp::model::CallToolResponse::Complete(ok));
+        let text: serde_json::Value =
+            serde_json::from_str(&ok.content[0].as_text().expect("a text block").text)
+                .expect("still json");
+        assert_eq!(text["list"][0]["ex_date"], "2026-12-01");
+        assert_eq!(text["list"][0]["dt"], "2024-01-15");
+        assert_eq!(text["list"][0]["desc"], "20261201", "not a date field");
+        assert_eq!(
+            ok.structured_content.expect("kept")["list"][0]["ex_date"],
+            "2026-12-01"
+        );
+
+        let error = CallToolResult::error(vec![Content::text(r#"{"date":"20261201"}"#)]);
+        let error = super::complete_result(rmcp::model::CallToolResponse::Complete(error));
+        assert_eq!(
+            error.content[0].as_text().expect("a text block").text,
+            r#"{"date":"20261201"}"#
+        );
     }
 
     fn ctx_with_language(language: Option<&str>) -> super::McpContext {

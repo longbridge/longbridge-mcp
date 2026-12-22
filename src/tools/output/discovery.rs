@@ -486,7 +486,7 @@ pub struct IpoProfitLossItem {
     /// Market code, e.g. "HK".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub market: Option<String>,
-    /// Subscription date (yyyymmdd).
+    /// Subscription date, `yyyy-mm-dd`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ipo_dt: Option<String>,
     /// Whether shares were allotted.

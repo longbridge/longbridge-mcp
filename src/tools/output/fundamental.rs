@@ -1582,7 +1582,7 @@ pub struct BusinessSegmentsHistoryResponse {
 /// One period snapshot in `business_segments_history`'s `historical`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct BusinessSegmentsHistoryPeriod {
-    /// Period end date, `YYYYMMDD`.
+    /// Period end date, `yyyy-mm-dd`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
     /// Report type, e.g. "qf".
