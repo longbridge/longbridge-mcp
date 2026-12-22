@@ -1831,10 +1831,9 @@ fn news_keyword_hint(name: &str, err: &McpError) -> Option<&'static str> {
     let msg = err.message.to_lowercase();
     let unknown_symbol = msg.contains("symbol not found") || msg.contains("invalid symbol");
     (name == "news" && unknown_symbol).then_some(
-        "Hint: news takes one security symbol in <CODE>.<MARKET> form, e.g. AAPL.US or 700.HK. \
-         If you passed a keyword, topic or company name, call news_search with it instead; if it \
-         is a real symbol, its market is not covered: tell the user rather than retrying \
-         spellings.",
+        "Hint: news takes one security symbol with its market suffix, e.g. AAPL.US or 700.HK. \
+         A bare ticker needs the suffix (TSLA -> TSLA.US); for a keyword, topic or company \
+         name, call news_search instead.",
     )
 }
 
@@ -3415,7 +3414,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get up to count OHLCV candlesticks of one symbol ending at (default) or starting from (forward=true) a reference time, that bar included. Use it to page through history from a known bar or read bars around an event; for the latest bars use candlesticks, for a date range history_candlesticks_by_date. Omit time to start from the newest bar. Returns the same bar array as candlesticks; fewer than count if the entitlement caps it. Fails once the history-candlestick symbol quota shared with candlesticks is used up for new symbols; without quote or history access it returns an error_code placeholder."
+        description = "Get up to count OHLCV candlesticks of one symbol ending at (default) or starting from (forward=true) a reference time. Use it to page through history from a known bar or read bars around an event; for the latest bars use candlesticks, for a date range history_candlesticks_by_date. Omit time to start from the newest bar. Returns the same bar array as candlesticks; fewer than count if the entitlement caps it. Fails once the history-candlestick symbol quota shared with candlesticks is used up for new symbols; without quote or history access it returns an error_code placeholder."
     )]
     async fn history_candlesticks_by_offset(
         &self,

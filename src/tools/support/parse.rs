@@ -53,15 +53,14 @@ fn canonical_minutes(lower: &str) -> Option<String> {
 
 pub fn parse_period(s: &str) -> Result<Period, McpError> {
     let trimmed = s.trim();
-    // An uppercase `M` after digits means minutes here but months in other
-    // APIs (`1M` on Binance/TradingView); refuse rather than guess.
-    if let Some(digits) = trimmed.strip_suffix('M')
-        && !digits.is_empty()
-        && digits.chars().all(|c| c.is_ascii_digit())
-    {
+    // `1M`–`3M` mean minutes here but months in other APIs (`1M` on
+    // Binance/TradingView, `3M` a quarter); refuse rather than guess. Larger
+    // counts such as `5M` or `60M` can only be minutes.
+    if matches!(trimmed, "1M" | "2M" | "3M") {
+        let n = &trimmed[..1];
         return Err(McpError::invalid_params(
             format!(
-                "ambiguous period: '{s}'; use '{digits}m' for {digits}-minute bars, or 'month' / \
+                "ambiguous period: '{s}'; use '{n}m' for {n}-minute bars, or 'month' / \
                  'quarter' / 'year' for monthly or longer bars"
             ),
             None,
@@ -256,18 +255,34 @@ fn format_offset(offset: time::UtcOffset) -> String {
         .unwrap_or_else(|_| offset.to_string())
 }
 
-/// Trim `s`, join a date and a time separated by whitespace with `T`, and
-/// write a colon-less trailing offset (`+0800`) as `+08:00`.
+/// Trim `s`; when it starts with a `yyyy-mm-dd` date, join the date and a
+/// time separated by whitespace with `T`, upper-case a lowercase `t`
+/// separator and trailing `z`, and write a colon-less trailing offset
+/// (`+0800`) as `+08:00`. Anything else is only trimmed.
 fn normalize_datetime(s: &str) -> String {
-    let parts: Vec<&str> = s.split_whitespace().collect();
+    let trimmed = s.trim();
+    let starts_with_date = trimmed
+        .get(..10)
+        .is_some_and(|prefix| Date::parse(prefix, DATE_FORMAT).is_ok());
+    if !starts_with_date {
+        return trimmed.to_owned();
+    }
+    let parts: Vec<&str> = trimmed.split_whitespace().collect();
     let mut out = match parts.as_slice() {
         [date, time] => format!("{date}T{time}"),
-        _ => s.trim().to_owned(),
+        _ => trimmed.to_owned(),
     };
+    if out.as_bytes().get(10) == Some(&b't') {
+        out.replace_range(10..11, "T");
+    }
+    if out.len() > 10 && out.ends_with('z') {
+        out.pop();
+        out.push('Z');
+    }
     let bytes = out.as_bytes();
     let n = bytes.len();
-    if n > 5
-        && out[..n - 5].contains('T')
+    if n > 15
+        && bytes[10] == b'T'
         && matches!(bytes[n - 5], b'+' | b'-')
         && bytes[n - 4..].iter().all(u8::is_ascii_digit)
     {
@@ -330,17 +345,18 @@ fn exchange_local_from_rfc3339(
 /// market whose clock is unknown, is rejected (see
 /// [`exchange_local_from_rfc3339`]); the error names both readings.
 pub fn parse_exchange_local_datetime(
-    s: &str,
+    raw: &str,
     symbol: &str,
 ) -> Result<time::PrimitiveDateTime, McpError> {
-    let s = normalize_datetime(s);
+    let s = normalize_datetime(raw);
+    let raw = raw.trim();
     match exchange_local_from_rfc3339(&s, symbol) {
         Ok(Some(local)) => return Ok(local),
         Ok(None) => {}
         Err(OffsetProblem::UnknownZone) => {
             return Err(McpError::invalid_params(
                 format!(
-                    "time '{s}' carries a UTC offset, but the exchange clock of {symbol} is \
+                    "time '{raw}' carries a UTC offset, but the exchange clock of {symbol} is \
                      unknown, so it cannot be checked. Pass the exchange local time without \
                      an offset, as yyyy-mm-ddTHH:MM:SS"
                 ),
@@ -355,7 +371,7 @@ pub fn parse_exchange_local_datetime(
         }) => {
             return Err(McpError::invalid_params(
                 format!(
-                    "time '{s}' has UTC offset {}, but {symbol} trades at UTC offset {}; \
+                    "time '{raw}' has UTC offset {}, but {symbol} trades at UTC offset {}; \
                      offsets are not converted. Pass exchange local time without an offset: \
                      {} if you meant that wall-clock time at the exchange, or {} for that \
                      instant",
@@ -379,7 +395,7 @@ pub fn parse_exchange_local_datetime(
         .map_err(|e| {
             McpError::invalid_params(
                 format!(
-                    "invalid datetime '{s}': {e}; expected exchange local time such as \
+                    "invalid datetime '{raw}': {e}; expected exchange local time such as \
                      2026-12-18T09:30:00, a date such as 2026-12-18, or a bar timestamp \
                      such as 2026-12-18T00:00:00-05:00"
                 ),
@@ -388,48 +404,27 @@ pub fn parse_exchange_local_datetime(
         })
 }
 
-/// Parse a trading date of the exchange `symbol` trades on: `yyyy-mm-dd`, or
-/// a datetime [`parse_exchange_local_datetime`] accepts (such as a bar
-/// `timestamp`), whose date part is taken. Errors ask for a date.
-pub fn parse_exchange_local_date(s: &str, symbol: &str) -> Result<Date, McpError> {
-    let s = normalize_datetime(s);
-    if let Ok(date) = Date::parse(&s, DATE_FORMAT) {
-        return Ok(date);
-    }
-    let invalid = |reason: String| McpError::invalid_params(reason, None);
-    match exchange_local_from_rfc3339(&s, symbol) {
-        Ok(Some(local)) => return Ok(local.date()),
-        Ok(None) => {}
-        Err(OffsetProblem::UnknownZone) => {
-            return Err(invalid(format!(
-                "date '{s}' carries a UTC offset, but the exchange clock of {symbol} is \
-                 unknown; pass the trading date as yyyy-mm-dd"
-            )));
-        }
-        Err(OffsetProblem::Mismatch {
-            given,
-            exchange,
-            local,
-            wall,
-        }) => {
-            return Err(invalid(format!(
-                "date '{s}' has UTC offset {}, but {symbol} trades at UTC offset {}; pass the \
-                 exchange trading date as yyyy-mm-dd: {} as written, or {} for that instant",
-                format_offset(given),
-                format_offset(exchange),
-                wall.date(),
-                local.date(),
-            )));
-        }
-    }
-    parse_exchange_local_datetime(&s, symbol)
-        .map(|dt| dt.date())
-        .map_err(|_| {
-            invalid(format!(
-                "invalid date '{s}'; expected the exchange trading date as yyyy-mm-dd, e.g. \
-                 2026-12-18 (a bar timestamp is also accepted)"
-            ))
-        })
+/// Parse a trading date: `yyyy-mm-dd`, or a datetime starting with one
+/// (such as a bar `timestamp`, or a midnight `...T00:00:00Z` a client
+/// produced), whose date is taken as written. A date parameter names a day,
+/// so the offset is ignored rather than converted: a model that sends a
+/// timestamp means the date it wrote.
+pub fn parse_exchange_local_date(raw: &str) -> Result<Date, McpError> {
+    let s = normalize_datetime(raw);
+    let date = s
+        .get(..10)
+        .filter(|_| s.len() == 10 || s.as_bytes().get(10) == Some(&b'T'))
+        .and_then(|prefix| Date::parse(prefix, DATE_FORMAT).ok());
+    date.ok_or_else(|| {
+        McpError::invalid_params(
+            format!(
+                "invalid date '{}'; expected the exchange trading date as yyyy-mm-dd, e.g. \
+                 2026-12-18 (a bar timestamp is also accepted)",
+                raw.trim()
+            ),
+            None,
+        )
+    })
 }
 
 pub fn parse_adjust_type(forward_adjust: bool) -> AdjustType {
@@ -919,9 +914,11 @@ mod tests {
     fn period_is_case_insensitive_and_trims() {
         assert!(matches!(parse_period("Day").unwrap(), Period::Day));
         assert!(matches!(
-            parse_period(" 15MIN ").unwrap(),
+            parse_period(" 15M ").unwrap(),
             Period::FifteenMinute
         ));
+        assert!(matches!(parse_period("5M").unwrap(), Period::FiveMinute));
+        assert!(matches!(parse_period("60M").unwrap(), Period::SixtyMinute));
         assert!(matches!(parse_period("YEAR").unwrap(), Period::Year));
     }
 
@@ -1057,7 +1054,7 @@ mod tests {
         ] {
             assert_eq!(parse_period(alias).ok(), Some(want), "alias {alias}");
         }
-        for ambiguous in ["1M", "3M", " 15M "] {
+        for ambiguous in ["1M", " 2M ", "3M"] {
             let err = parse_period(ambiguous).expect_err("uppercase M is ambiguous");
             assert!(err.message.contains("ambiguous"), "{}", err.message);
         }
@@ -1160,6 +1157,26 @@ mod tests {
     }
 
     #[test]
+    fn exchange_local_datetime_handles_case_echo_and_dst_overlap() {
+        use time::macros::datetime;
+        assert_eq!(
+            parse_exchange_local_datetime("2026-12-18t09:30:00", "700.HK").ok(),
+            Some(datetime!(2026-12-18 09:30:00))
+        );
+        assert!(parse_exchange_local_datetime("2026-12-18t09:30:00z", "700.HK").is_err());
+        let err = parse_exchange_local_datetime("last friday", "700.HK").expect_err("not a time");
+        assert!(err.message.contains("'last friday'"), "{}", err.message);
+        // 2026-11-01 01:30 happens twice in New York (EDT, then EST).
+        for input in ["2026-11-01T01:30:00-04:00", "2026-11-01T01:30:00-05:00"] {
+            assert_eq!(
+                parse_exchange_local_datetime(input, "AAPL.US").ok(),
+                Some(datetime!(2026-11-01 01:30:00)),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
     fn exchange_local_datetime_rejects_offsets_for_an_unknown_clock() {
         for input in ["2026-12-18T09:30:00Z", "2026-12-18T09:30:00+08:00"] {
             let err = parse_exchange_local_datetime(input, "BTCUSD.HAS")
@@ -1207,30 +1224,31 @@ mod tests {
     }
 
     #[test]
-    fn exchange_local_date_takes_the_date_of_a_bar_timestamp() {
+    fn exchange_local_date_takes_the_date_as_written() {
         use time::macros::date;
-        for (input, want) in [
-            ("2026-12-18", date!(2026 - 12 - 18)),
-            ("2026-12-18T00:00:00-05:00", date!(2026 - 12 - 18)),
-            ("2026-12-18T16:00:00", date!(2026 - 12 - 18)),
+        for input in [
+            "2026-12-18",
+            "2026-12-18T00:00:00-05:00",
+            "2026-12-18T16:00:00",
+            // A client's midnight UTC: the date written, not the HK/NY instant.
+            "2026-12-18T00:00:00Z",
+            "2026-12-18T00:00:00.000Z",
+            "2026-12-18 09:30",
         ] {
             assert_eq!(
-                parse_exchange_local_date(input, "NVDA.US").ok(),
-                Some(want),
+                parse_exchange_local_date(input).ok(),
+                Some(date!(2026 - 12 - 18)),
                 "{input}"
             );
         }
-        let err = parse_exchange_local_date("2026-12-18T00:00:00Z", "NVDA.US")
-            .expect_err("a foreign offset is rejected");
-        assert!(
-            err.message.contains("yyyy-mm-dd")
-                && err.message.contains("2026-12-18")
-                && err.message.contains("2026-12-17"),
-            "a date error should ask for a date and name both readings: {}",
-            err.message
-        );
-        let err = parse_exchange_local_date("last friday", "NVDA.US").expect_err("not a date");
-        assert!(err.message.contains("yyyy-mm-dd"), "{}", err.message);
+        for bad in ["last friday", "2026/12/18", "2026-12-18X", ""] {
+            let err = parse_exchange_local_date(bad).expect_err("not a date");
+            assert!(
+                err.message.contains("yyyy-mm-dd") && err.message.contains(&format!("'{bad}'")),
+                "the error should echo the input as given: {}",
+                err.message
+            );
+        }
         let err = parse_date("2026/12/18").expect_err("slashes are not a date");
         assert!(err.message.contains("yyyy-mm-dd"), "{}", err.message);
     }
