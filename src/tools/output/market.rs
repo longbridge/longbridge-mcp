@@ -114,7 +114,7 @@ pub struct BrokerHoldingResponse {
     /// Participants with the largest net decrease in holding.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sell: Option<Vec<BrokerHoldingItem>>,
-    /// Disclosure date of the data, e.g. "2026.01.02" (not RFC3339).
+    /// Disclosure date of the data, `yyyy-mm-dd` (e.g. "2026-01-02").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
 }
@@ -145,7 +145,7 @@ pub struct BrokerHoldingDetailResponse {
     /// One row per participant.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub list: Option<Vec<BrokerHoldingDetailItem>>,
-    /// Disclosure date of the data, e.g. "2026.01.02" (not RFC3339).
+    /// Disclosure date of the data, `yyyy-mm-dd` (e.g. "2026-01-02").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
 }
@@ -202,7 +202,7 @@ pub struct BrokerHoldingDailyResponse {
 /// One day in `broker_holding_daily`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct BrokerHoldingDailyItem {
-    /// Disclosure date, e.g. "2026.10.15".
+    /// Disclosure date, `yyyy-mm-dd` (e.g. "2026-10-15").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
     /// Shares held by this broker on that date.
@@ -607,7 +607,8 @@ pub struct FinanceCalendarEvent {
     /// Event headline text.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
-    /// Event date, as upstream formats it.
+    /// Event date as display text (e.g. "Today 2026.12.22 (EST)"); a plain
+    /// date comes back as `yyyy-mm-dd`. Compare `datetime`, not this.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
     /// Event time, RFC3339. For `report`, `macrodata` and `closed` it is in the

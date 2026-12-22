@@ -150,8 +150,8 @@ pub struct InstitutionRatingTargetRange {
 /// `instratings` block of `institution_rating`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct InstitutionRatingSummary {
-    /// Last update date, as a localized display string (e.g. "2026 年 10
-    /// 月 14 日").
+    /// Last update date, `yyyy-mm-dd` (e.g. "2026-10-14"); upstream's
+    /// localized forms ("Oct 14, 2026", "2026 年 10 月 14 日") are rewritten.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
     /// Consensus recommendation, e.g. `"strong_buy"`.
@@ -206,7 +206,7 @@ pub struct InstitutionRatingDetailEvaluateItem {
     /// Number of "sell" ratings.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sell: Option<i64>,
-    /// Snapshot date, e.g. "2021/10/31".
+    /// Snapshot date, `yyyy-mm-dd` (e.g. "2021-10-31").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
 }
@@ -214,7 +214,7 @@ pub struct InstitutionRatingDetailEvaluateItem {
 /// `target` block of `institution_rating_detail`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct InstitutionRatingDetailTarget {
-    /// Last update date, as a localized display string.
+    /// Last update date, `yyyy-mm-dd` when upstream sends a date.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
     /// Historical accuracy of the consensus target, in percent.
@@ -234,7 +234,8 @@ pub struct InstitutionRatingDetailItem {
     /// Sample time (RFC3339, UTC).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timestamp: Option<String>,
-    /// Sample date in the exchange's local calendar, e.g. "2021/10/17".
+    /// Sample date in the exchange's local calendar, `yyyy-mm-dd` (e.g.
+    /// "2021-10-17").
     /// Can differ from `timestamp`'s UTC date.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
@@ -377,13 +378,14 @@ pub struct UsDividendPayout {
     /// Dividend currency.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub currency: Option<String>,
-    /// Ex-dividend date, as upstream formats it (may be empty).
+    /// Ex-dividend date, `yyyy-mm-dd` when upstream sends a date (may be
+    /// empty).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ex_date: Option<String>,
-    /// Payment date, as upstream formats it (may be empty).
+    /// Payment date, `yyyy-mm-dd` when upstream sends a date (may be empty).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub payment_date: Option<String>,
-    /// Record date, as upstream formats it (may be empty).
+    /// Record date, `yyyy-mm-dd` when upstream sends a date (may be empty).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub record_date: Option<String>,
     /// Display title of the payout event (may be empty).
@@ -407,13 +409,13 @@ pub struct DividendItem {
     /// Upstream counter id of the security, e.g. "ST/US/NVDA".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub counter_id: Option<String>,
-    /// Record date, `yyyy.mm.dd` (e.g. "2026.09.10").
+    /// Record date, `yyyy-mm-dd` (e.g. "2026-09-10").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub record_date: Option<String>,
-    /// Ex-dividend date, `yyyy.mm.dd` (e.g. "2026.09.10").
+    /// Ex-dividend date, `yyyy-mm-dd` (e.g. "2026-09-10").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ex_date: Option<String>,
-    /// Payment date, `yyyy.mm.dd` (e.g. "2026.10.01").
+    /// Payment date, `yyyy-mm-dd` (e.g. "2026-10-01").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub payment_date: Option<String>,
 }
@@ -630,7 +632,7 @@ pub struct ValuationResponse {
     /// e.g. "pe".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indicator: Option<String>,
-    /// US-account variant only: as-of date, e.g. "Jul 7, 2026".
+    /// US-account variant only: as-of date, `yyyy-mm-dd` (e.g. "2026-07-07").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
     /// US-account variant only: currency symbol, e.g. "$".
@@ -727,7 +729,7 @@ pub struct ValuationHistoryOverview {
     /// Lookback window in years.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub range: Option<i64>,
-    /// As-of date, as a localized display string.
+    /// As-of date, `yyyy-mm-dd` when upstream sends a date.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
     /// Currency symbol, e.g. "$" or "HK$".
@@ -1239,7 +1241,7 @@ pub struct FundHolderItem {
     /// Weight of the symbol in the fund's portfolio, in percent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub position_ratio: Option<String>,
-    /// Holding report date, e.g. "2026.10.12".
+    /// Holding report date, `yyyy-mm-dd` (e.g. "2026-10-12").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report_date: Option<String>,
 }
@@ -1258,7 +1260,7 @@ pub struct CorpActionItem {
     /// Upstream event id.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
-    /// Event date, `YYYYMMDD`.
+    /// Event date, `yyyy-mm-dd`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
     /// Localized meaning of `date`, e.g. "派息日".
@@ -1581,7 +1583,7 @@ pub struct BusinessSegmentsHistoryResponse {
 /// One period snapshot in `business_segments_history`'s `historical`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct BusinessSegmentsHistoryPeriod {
-    /// Period end date, `YYYYMMDD`.
+    /// Period end date, `yyyy-mm-dd`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
     /// Report type, e.g. "qf".
@@ -1590,7 +1592,7 @@ pub struct BusinessSegmentsHistoryPeriod {
     /// Period label, e.g. "2017.Q1".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report_txt: Option<String>,
-    /// Fiscal period start, e.g. "2016.12.31".
+    /// Fiscal period start, `yyyy-mm-dd` (e.g. "2016-12-31").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fp_start: Option<String>,
     /// Fiscal period end.
@@ -1790,7 +1792,7 @@ pub struct FinancialReportSnapshotResponse {
     /// Fiscal period within the year.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fiscal_period: Option<String>,
-    /// Fiscal period start, e.g. "2026.04.26".
+    /// Fiscal period start, `yyyy-mm-dd` (e.g. "2026-04-26").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fp_start: Option<String>,
     /// Fiscal period end.
@@ -1920,7 +1922,7 @@ pub struct ShareholderTopHolder {
     /// Holder name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// Filing date, e.g. "2026/06/30".
+    /// Filing date, `yyyy-mm-dd` (e.g. "2026-06-30").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub filing_date: Option<String>,
     /// Shares held.
@@ -1985,7 +1987,7 @@ pub struct ShareholderHolding {
     /// Reporting period label.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub period: Option<String>,
-    /// Filing date, as upstream formats it.
+    /// Filing date, `yyyy-mm-dd` when upstream sends a date.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub filing_date: Option<String>,
     /// Shares held, as a string.
@@ -2055,7 +2057,7 @@ pub struct ShareholderTradingDetail {
     /// Holder's title or role.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// Trade date, as upstream formats it.
+    /// Trade date, `yyyy-mm-dd` when upstream sends a date.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trading_date: Option<String>,
     /// Trade type, as upstream labels it (buy / sell).
@@ -2073,7 +2075,7 @@ pub struct ShareholderTradingDetail {
     /// Security type, as upstream labels it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub security_type: Option<String>,
-    /// Filing date, as upstream formats it.
+    /// Filing date, `yyyy-mm-dd` when upstream sends a date.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub filing_date: Option<String>,
 }
@@ -2165,16 +2167,16 @@ pub struct BusinessSegmentsResponse {
     /// Period label, e.g. "2026 Q3".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report_txt: Option<String>,
-    /// Period date, as upstream formats it.
+    /// Period date, `yyyy-mm-dd` when upstream sends a date.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
-    /// Fiscal period start, as upstream formats it.
+    /// Fiscal period start, `yyyy-mm-dd` when upstream sends a date.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fp_start: Option<String>,
-    /// Fiscal period end, as upstream formats it.
+    /// Fiscal period end, `yyyy-mm-dd` when upstream sends a date.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fp_end: Option<String>,
-    /// Report release date, as upstream formats it.
+    /// Report release date, `yyyy-mm-dd` when upstream sends a date.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rpt_date: Option<String>,
     /// Year-over-year change of `total`, decimal string as upstream sends

@@ -25,7 +25,7 @@ pub struct ProfitAnalysisParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ProfitAnalysisDetailParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// Start date (yyyy-mm-dd). Must be paired with `end_date`; passing only one returns empty results.
     #[serde(alias = "start")]

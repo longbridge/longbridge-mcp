@@ -205,7 +205,7 @@ pub struct TodayExecutionsParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SubmitOrderParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// Order type. HK supports every type; US supports LO, MO, LIT, MIT,
     /// TSLPAMT and TSLPPCT only.
@@ -563,7 +563,7 @@ pub struct CashFlowParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct EstimateMaxQtyParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// Order side.
     #[serde(default = "default_order_side")]

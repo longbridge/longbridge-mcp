@@ -4,7 +4,9 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 use rmcp::schemars::JsonSchema;
 use rmcp::serde::Deserialize;
-use time::OffsetDateTime;
+use serde_json::Value;
+use time::macros::format_description;
+use time::{Date, OffsetDateTime};
 
 use crate::error::Error;
 use crate::tools::support::tolerant::tolerant_option_i32;
@@ -15,7 +17,7 @@ pub struct StatementListParam {
     /// Statement type.
     #[schemars(extend("enum" = STATEMENT_TYPE_VALUES, "default" = "daily"))]
     pub statement_type: Option<String>,
-    /// Start date (yyyy-mm-dd). Defaults to 30 days ago for daily statements or 12 months ago for monthly ones.
+    /// Start date (yyyy-mm-dd, or a yyyy-mm month as monthly statements' dt reads). Defaults to 30 days ago for daily statements or 12 months ago for monthly ones.
     pub start_date: Option<String>,
     /// Number of records to return. Defaults to 30 for daily statements or 12 for monthly ones.
     ///
@@ -56,15 +58,7 @@ pub async fn statement_list(
     };
 
     let start_date: i32 = if let Some(ref s) = p.start_date {
-        let parts: Vec<&str> = s.split('-').collect();
-        if parts.len() == 3 {
-            let y: i32 = parts[0].parse().unwrap_or(2024);
-            let m: i32 = parts[1].parse().unwrap_or(1);
-            let d: i32 = parts[2].parse().unwrap_or(1);
-            y * 10000 + m * 100 + d
-        } else {
-            1
-        }
+        statement_start(s)?
     } else {
         let now = OffsetDateTime::now_utc();
         if is_monthly {
@@ -85,7 +79,46 @@ pub async fn statement_list(
 
     let ctx = AssetContext::new(mctx.create_config());
     let result = ctx.statements(options).await.map_err(Error::longbridge)?;
-    tool_json(&result)
+    let mut value = serde_json::to_value(&result).map_err(Error::from)?;
+    if let Some(list) = value.get_mut("list").and_then(Value::as_array_mut) {
+        for item in list {
+            if let Some(dt) = item.get("dt").and_then(Value::as_i64) {
+                item["dt"] = statement_dt(dt).into();
+            }
+        }
+    }
+    tool_json(&value)
+}
+
+/// `start_date` as the `yyyymmdd` upstream takes: a `yyyy-mm-dd` day, or a
+/// `yyyy-mm` month (as `statement_list` returns a monthly statement's `dt`)
+/// from its first day.
+fn statement_start(text: &str) -> Result<i32, McpError> {
+    let text = text.trim();
+    let day = if text.len() == 7 {
+        format!("{text}-01")
+    } else {
+        text.to_string()
+    };
+    let date = Date::parse(&day, format_description!("[year]-[month]-[day]")).map_err(|e| {
+        McpError::invalid_params(
+            format!("invalid start_date '{text}': {e}; expected yyyy-mm-dd or yyyy-mm"),
+            None,
+        )
+    })?;
+    Ok(date.year() * 10000 + i32::from(date.month() as u8) * 100 + i32::from(date.day()))
+}
+
+/// A statement date as text: a daily statement's `yyyymmdd` as
+/// `yyyy-mm-dd`, a monthly statement's `yyyymm` as `yyyy-mm`; anything else
+/// as its digits.
+fn statement_dt(dt: i64) -> String {
+    let digits = dt.to_string();
+    match digits.len() {
+        8 => format!("{}-{}-{}", &digits[0..4], &digits[4..6], &digits[6..8]),
+        6 => format!("{}-{}", &digits[0..4], &digits[4..6]),
+        _ => digits,
+    }
 }
 
 pub async fn statement_export(
@@ -104,6 +137,22 @@ pub async fn statement_export(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_date_takes_a_day_or_a_month() {
+        assert_eq!(statement_start("2026-10-20").expect("a day"), 20261020);
+        assert_eq!(statement_start("2025-12").expect("a month"), 20251201);
+        for bad in ["2025/12/01", "20251201", "2025-13", "Dec 2025", ""] {
+            assert!(statement_start(bad).is_err(), "{bad:?} is refused");
+        }
+    }
+
+    #[test]
+    fn statement_dates_are_iso() {
+        assert_eq!(statement_dt(20261020), "2026-10-20", "daily");
+        assert_eq!(statement_dt(202512), "2025-12", "monthly");
+        assert_eq!(statement_dt(0), "0");
+    }
 
     #[test]
     fn every_advertised_statement_type_maps() {

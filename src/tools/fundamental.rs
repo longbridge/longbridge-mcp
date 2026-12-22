@@ -17,7 +17,7 @@ use crate::tools::support::tolerant::{tolerant_i64, tolerant_option_bool, tolera
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SymbolParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
 }
 
@@ -698,7 +698,7 @@ pub async fn invest_relation(
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct OperatingParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// Number of reports to return, newest first. Defaults to 8 (~1.6KB
     /// each); the upstream returns up to 50.
@@ -819,11 +819,11 @@ fn limit_statement_periods(value: &mut serde_json::Value, periods: usize) {
 pub struct ValuationRankParam {
     /// Security symbol, e.g. "AAPL.US"
     pub symbol: String,
-    /// Start date in yyyymmdd (or yyyy-mm-dd) format (default: 30 days before end_date)
+    /// Start date, yyyy-mm-dd (yyyymmdd also accepted; default: 30 days before end_date)
     // Published as `start` before the parameter dictionary.
     #[serde(alias = "start")]
     pub start_date: Option<String>,
-    /// End date in yyyymmdd (or yyyy-mm-dd) format (default: today)
+    /// End date, yyyy-mm-dd (yyyymmdd also accepted; default: today)
     // Published as `end` before the parameter dictionary.
     #[serde(alias = "end")]
     pub end_date: Option<String>,
@@ -1011,7 +1011,8 @@ pub async fn financial_report_latest(
 /// Days `valuation_rank` covers when `start_date` is omitted.
 const DEFAULT_VALUATION_RANK_DAYS: i64 = 30;
 
-/// Resolve `valuation_rank`'s range as `yyyymmdd` strings. The upstream
+/// Resolve `valuation_rank`'s range (`yyyy-mm-dd` or `yyyymmdd` in) as the
+/// `yyyymmdd` strings upstream takes. The upstream
 /// ignores a lone `start_date` or `end_date` and returns its own one-year
 /// default, so both are always sent: `end` defaults to today (UTC) and
 /// `start` to 30 days before `end`.
@@ -1023,7 +1024,7 @@ fn valuation_rank_range(
         let compact: String = s.trim().chars().filter(|c| *c != '-').collect();
         time::Date::parse(&compact, YYYYMMDD).map_err(|e| {
             McpError::invalid_params(
-                format!("invalid date '{s}': {e}; expected yyyymmdd, e.g. 20260915"),
+                format!("invalid date '{s}': {e}; expected yyyy-mm-dd, e.g. 2026-09-15"),
                 None,
             )
         })

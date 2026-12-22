@@ -72,7 +72,7 @@
       "title": "証拠金率",
       "description": "銘柄の証拠金率を照会し、{im_factor（当初証拠金）, mm_factor（維持証拠金）, fm_factor（強制決済証拠金）} を返します",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "risk_assessment": {
@@ -91,7 +91,7 @@
       "title": "損益分析明細",
       "description": "指定銘柄の詳細な損益分析を取得します。start_date/end_date（yyyy-mm-dd）はペアで渡す必要があり、片方のみの場合は空の結果を返します",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します",
+        "symbol": "銘柄コード。例：`\"700.HK\"`",
         "start_date": "開始日（`yyyy-mm-dd`）。`end_date` とペアで渡す必要があり、片方のみの場合は空の結果を返します",
         "end_date": "終了日（`yyyy-mm-dd`）。`start_date` とペアで渡す必要があり、片方のみの場合は空の結果を返します"
       }
@@ -113,10 +113,10 @@
     },
     "statement_list": {
       "title": "取引報告書一覧",
-      "description": "取得可能な口座の取引報告書（日次/月次）を一覧表示し、{list[]{dt（報告書日付、yyyymmdd）, file_key}} を返します。file_key を使って statement_export を呼び出してダウンロードします",
+      "description": "取得可能な口座の取引報告書（日次/月次）を一覧表示し、{list[]{dt（報告書日付：日次は yyyy-mm-dd、月次は yyyy-mm）, file_key}} を返します。file_key を使って statement_export を呼び出してダウンロードします",
       "properties": {
         "statement_type": "報告書の種類：`\"daily\"`（デフォルト、日次）または `\"monthly\"`（月次）",
-        "start_date": "開始日（`yyyy-mm-dd`）。`daily` はデフォルトで 30 日前、`monthly` はデフォルトで 12 か月前",
+        "start_date": "開始日（`yyyy-mm-dd`、または月次報告書の dt と同じ `yyyy-mm` の月）。`daily` はデフォルトで 30 日前、`monthly` は 12 か月前",
         "limit": "返却件数。`daily` はデフォルト 30、`monthly` はデフォルト 12"
       }
     },
@@ -349,7 +349,7 @@
       "title": "A/H プレミアム",
       "description": "A株・H株の重複上場銘柄（例：939.HK）の A/H 株プレミアム履歴を取得し、{klines[]{timestamp, aprice, apreclose, hprice, hpreclose, currency_rate, ahpremium_rate}} を返します。ahpremium_rate は比率です（-0.27 は H 株が A 株より 27% 安いことを示します）",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します",
+        "symbol": "銘柄コード。例：`\"700.HK\"`",
         "period": "ローソク足の周期：`1m`、`5m`、`15m`、`30m`、`60m`、`day`（デフォルト）、`week`、`month`、`year`",
         "count": "返すローソク足の本数（デフォルト 100）"
       }
@@ -358,14 +358,14 @@
       "title": "A/H プレミアム（日中）",
       "description": "A株・H株の重複上場銘柄（例：939.HK）の当日 1 分ごとの A/H 株プレミアムを取得し、{klines[]{timestamp, aprice, hprice, ahpremium_rate, currency_rate}, apreclose, hpreclose} を返します。ahpremium_rate は比率です",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "alert_add": {
       "title": "価格アラートを追加",
       "description": "1 銘柄に価格アラートを作成します。price_rise/price_fall は直近価格と price を、percent_rise/percent_fall は当日の騰落率（%）を比較します。既存アラートの停止・再開は alert_disable/alert_enable を使います。実行後はアラートを status \"added\" で返します（alert_id はサービスが返した場合のみ。なければ alert_list で確認）。execute に同一リクエストのドライランが返した confirmation_code を渡さない限り DRY RUN（ドライラン）で、何も実行しません：まず execute なしで呼び出してプレビューをユーザーに示し、ユーザーが明示的に確認した後でのみ execute 付きで再度呼び出してください。自分の判断で渡したり、ユーザーが最初に依頼したターンで渡したりしてはいけません。クライアントがユーザーに直接確認できる場合は確認フォームが表示され、execute は無視されます。",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します",
+        "symbol": "銘柄コード。例：`\"700.HK\"`",
         "condition": "アラート条件：`price_rise`、`price_fall`、`percent_rise`、`percent_fall`",
         "price": "しきい値となる価格またはパーセント値",
         "frequency": "アラート頻度：`once`（1 回発動後に無効化）、`daily`（1 日 1 回）、`every`（条件を満たすたびに発動）",
@@ -411,9 +411,9 @@
     },
     "broker_holding": {
       "title": "証券会社別保有状況",
-      "description": "指定銘柄の主要証券会社による保有変動を取得します（香港株のみ。データは香港取引所の CCASS 参加者開示に基づきます）。period パラメータで集計期間を選択します：直近 1 日（デフォルト）、5 日、20 日、60 日。{updated_at（開示日。例：\"2026.01.02\"）, buy[], sell[]} を返します：期間内に純増・純減が最も大きい参加者で、各項目は {name, parti_number, chg（保有株数の純変動。売り側はマイナス）, strong} です。parti_number を broker_holding_daily に渡すと、個別参加者の日次履歴を取得できます。香港株以外の銘柄では空の配列を返します",
+      "description": "指定銘柄の主要証券会社による保有変動を取得します（香港株のみ。データは香港取引所の CCASS 参加者開示に基づきます）。period パラメータで集計期間を選択します：直近 1 日（デフォルト）、5 日、20 日、60 日。{updated_at（開示日。例：\"2026-01-02\"）, buy[], sell[]} を返します：期間内に純増・純減が最も大きい参加者で、各項目は {name, parti_number, chg（保有株数の純変動。売り側はマイナス）, strong} です。parti_number を broker_holding_daily に渡すと、個別参加者の日次履歴を取得できます。香港株以外の銘柄では空の配列を返します",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します",
+        "symbol": "銘柄コード。例：`\"700.HK\"`",
         "period": "期間：`rct_1`（直近 1 日、デフォルト）、`rct_5`（直近 5 日）、`rct_20`（直近 20 日）、`rct_60`（直近 60 日）"
       }
     },
@@ -421,15 +421,15 @@
       "title": "証券会社別保有状況（日次）",
       "description": "指定した証券会社（broker_id）によるある銘柄の日次保有履歴を取得し、{list[]{date, holding（保有株数）, chg（前日比の変動）, ratio（発行済株式に占める割合）}} を新しい順に返します",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します",
+        "symbol": "銘柄コード。例：`\"700.HK\"`",
         "broker_id": "証券会社の参加者番号"
       }
     },
     "broker_holding_detail": {
       "title": "証券会社別保有明細",
-      "description": "指定銘柄の証券会社別保有一覧を保有株数の多い順に取得します（デフォルト 50 社。それ以上は count で指定。香港株のみ。データは香港取引所の CCASS 参加者開示に基づきます）。{updated_at（開示日。例：\"2026.01.02\"）, list[]{name, parti_number, shares{value, chg_1, chg_5, chg_20, chg_60}, ratio{value, chg_1, chg_5, chg_20, chg_60}, strong}} を返します：保有株数と保有比率（ratio。例：\"0.0108\"）、およびそれぞれの直近 1/5/20/60 日の変動です。香港株以外の銘柄では空の一覧を返します",
+      "description": "指定銘柄の証券会社別保有一覧を保有株数の多い順に取得します（デフォルト 50 社。それ以上は count で指定。香港株のみ。データは香港取引所の CCASS 参加者開示に基づきます）。{updated_at（開示日。例：\"2026-01-02\"）, list[]{name, parti_number, shares{value, chg_1, chg_5, chg_20, chg_60}, ratio{value, chg_1, chg_5, chg_20, chg_60}, strong}} を返します：保有株数と保有比率（ratio。例：\"0.0108\"）、およびそれぞれの直近 1/5/20/60 日の変動です。香港株以外の銘柄では空の一覧を返します",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します",
+        "symbol": "銘柄コード。例：`\"700.HK\"`",
         "count": "返す証券会社の数。保有株数の多い順。デフォルト 50（1 件あたり約 230 バイト）。1 銘柄で 400 社以上になる場合があります"
       }
     },
@@ -437,12 +437,12 @@
       "title": "ブローカーキュー",
       "description": "ブローカーの売買気配キューを取得し（香港株のみ）、{bid_brokers[], ask_brokers[]} を返します。価格の有利な順に並び、各段は {position（1 から開始）, broker_ids[]} です。配列は空の場合があります。participants でブローカー ID を名称に対応付けてください",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "calc_indexes": {
       "title": "指標計算",
-      "description": "複数銘柄の最新の相場・バリュエーション指標を一度に計算します：騰落、出来高、回転率、時価総額、PER（TTM）、PBR、配当利回り、複数日の騰落率、ワラントとオプションの条件、レバレッジ、インプライド・ボラティリティ、グリークス。最新値で銘柄を比較するときに使います。PER の推移や適正レンジは valuation、価格スナップショットは quote を使います。indexes を省略すると既定のセットを返します。1 銘柄 1 行で、要求した指標のみを含みます。null はその値がないことを示します（例：市場指数の PER）。グリークスは正規化済み：theta は 1 日あたり、vega と rho は 1% 変化あたりです。",
+      "description": "複数銘柄の最新の相場・バリュエーション指標を一度に計算します：騰落、出来高、回転率、時価総額、PER（TTM）、PBR、配当利回り、複数日の騰落率、ワラントとオプションの条件、レバレッジ、インプライド・ボラティリティ、グリークス。最新値で銘柄を比較するときに使います。PER の推移や適正レンジは valuation、価格スナップショットは quote を使います。indexes を省略すると既定のセットを返します。1 銘柄 1 行で、要求した指標のみを含みます。null はその値がないことを示します（例：市場指数の PER）。グリークスは正規化済み：theta は 1 日あたり、vega と rho は 1% 変化あたりです。存在しない銘柄や相場権限のない銘柄は行が返らず、エラーにもなりません。",
       "properties": {
         "symbols": "銘柄コード。例：`[\"700.HK\", \"AAPL.US\"]`",
         "indexes": "計算する指標：`LastDone`、`ChangeValue`、`ChangeRate`、`Volume`、`Turnover`、`YtdChangeRate`、`TurnoverRate`、`TotalMarketValue`、`CapitalFlow`、`Amplitude`、`VolumeRatio`、`PeTtmRatio`、`PbRatio`、`DividendRatioTtm`、`FiveDayChangeRate`、`TenDayChangeRate`、`HalfYearChangeRate`、`FiveMinutesChangeRate`、`ExpiryDate`、`StrikePrice`、`UpperStrikePrice`、`LowerStrikePrice`、`OutstandingQty`、`OutstandingRatio`、`Premium`、`ItmOtm`、`ImpliedVolatility`、`WarrantDelta`、`CallPrice`、`ToCallPrice`、`EffectiveLeverage`、`LeverageRatio`、`ConversionRatio`、`BalancePoint`、`OpenInterest`、`Delta`、`Gamma`、`Theta`、`Vega`、`Rho`"
@@ -463,28 +463,28 @@
       "title": "資金分布",
       "description": "資金分布（大口・中口・小口注文の流入・流出）を取得し、{timestamp, capital_in{large, medium, small}, capital_out{large, medium, small}, data_available} を返します（直近の取引日のみ、履歴なし）。data_available が false の場合、その銘柄（指数など）には資金フローデータがないことを示し、その他のフィールドは返されますがすべて意味のないゼロ値です。各数値は現在約 10000 倍小さく返されます（上流の不具合で修正中）。大口・中口・小口の比率の比較にのみ使い、金額として扱わないでください",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "capital_flow": {
       "title": "資金フロー",
       "description": "銘柄の直近の取引日の分単位の資金純流入を取得します。それより前の日の履歴はありません（過去の日は candlesticks の出来高と売買代金を使います）。トップレベル配列 {timestamp, inflow} を返します。inflow は現在約 10000 倍小さく返されます（上流の不具合で修正中）。時点間の比較にのみ使い、金額としてユーザーに伝えないでください。時刻は取引所の現地時間（HK/CN/SG +08:00、US America/New_York）です",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "company": {
       "title": "会社概要",
       "description": "会社概要を取得し、すべて文字列のフラットなオブジェクトを返します：name、company_name、ticker、market、sector、category、region、founded、listing_date、employees、chairman、manager、website、address、profile など。米国株アカウントで `.US` 銘柄を照会すると、米国株専用のバリアント {intro, market_cap, ccy_symbol, top_rank_tags[], share_list[], detail_url} が返されます。リージョンはアカウントから自動判別されます",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "consensus": {
       "title": "コンセンサス予想",
       "description": "今後各期の財務コンセンサス予想を取得し、{currency, current_period, opt_periods, current_index, list: [{fiscal_year, fiscal_period, period_text, details: [{key（revenue/ebit/net_income/normalized_net_income/eps/normalized_eps）, estimate, actual, is_released, comp, comp_value, comp_desc}]}], legend: {<key>: {name, description}}} を返します。米国株アカウントで `.US` 銘柄を照会すると、米国株専用のバリアント（ai_summary が追加され、各期のフィールドが異なる）が返されます。リージョンはアカウントから自動判別されます",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "constituent": {
@@ -496,9 +496,9 @@
     },
     "corp_action": {
       "title": "コーポレートアクション",
-      "description": "銘柄のコーポレートイベント（決算発表日、配当、株式分割、自社株買い、社名変更など）を取得します。items[]{id, date（YYYYMMDD）, date_type, act_type, act_desc, action（種類コード。例：ReportDate、DividendExDate）, recent, is_delay, delay_content, live} を返します。date_type / act_type / act_desc はローカライズされたテキストで、live は関連するライブ配信（例：決算説明会：{name, started_at, symbols[]}）または null です",
+      "description": "銘柄のコーポレートイベント（決算発表日、配当、株式分割、自社株買い、社名変更など）を取得します。items[]{id, date（yyyy-mm-dd）, date_type, act_type, act_desc, action（種類コード。例：ReportDate、DividendExDate）, recent, is_delay, delay_content, live} を返します。date_type / act_type / act_desc はローカライズされたテキストで、live は関連するライブ配信（例：決算説明会：{name, started_at, symbols[]}）または null です",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "dca_check": {
@@ -512,21 +512,21 @@
       "title": "板情報",
       "description": "売買気配の板情報（最大 10 本）を取得し、{bids[]{position, price, volume, order_num}, asks[]{position, price, volume, order_num}} を返します",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "dividend": {
       "title": "配当履歴",
-      "description": "銘柄の配当履歴を取得し、{total, list: [{id, desc, counter_id, record_date, ex_date, payment_date}]} を返します。金額は desc のテキスト内にのみ記載されます。米国株アカウントで `.US` 銘柄を照会すると、米国株専用のバリアント（例：dividend_yield_ttm はパーセント値：0.34 は 0.34% を意味）が返されます。リージョンはアカウントから自動判別されます",
+      "description": "銘柄の配当履歴を取得し、{total, list: [{id, desc, counter_id, record_date, ex_date, payment_date (yyyy-mm-dd)}]} を返します。金額は desc のテキスト内にのみ記載されます。米国株アカウントで `.US` 銘柄を照会すると、米国株専用のバリアント（例：dividend_yield_ttm はパーセント値：0.34 は 0.34% を意味）が返されます。リージョンはアカウントから自動判別されます",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "dividend_detail": {
       "title": "配当明細",
-      "description": "詳細な配当方案を取得し、list[]{desc, record_date, ex_date, payment_date} を新しい順に返します。desc はローカライズされた可読な方案テキストです（金額と通貨はテキスト内に記載され、改行を含む場合があります）。現金・株式の金額を示す個別フィールドはありません",
+      "description": "詳細な配当方案を取得し、list[]{desc, record_date, ex_date, payment_date (yyyy-mm-dd)} を新しい順に返します。desc はローカライズされた可読な方案テキストです（金額と通貨はテキスト内に記載され、改行を含む場合があります）。現金・株式の金額を示す個別フィールドはありません",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "etf_docs": {
@@ -556,19 +556,19 @@
       "title": "経営陣と取締役",
       "description": "会社の経営陣および取締役会メンバーの情報を取得し、professional_list[]（銘柄ごとに 1 件）{symbol, total, forward_url, professionals[]{id, name, title, biography, wiki_url}} を返します",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "filings": {
       "title": "適時開示",
       "description": "銘柄の規制当局への提出書類（8-K、10-Q、10-K など）を取得し、トップレベル配列 {id, title, description, file_name, file_urls[], publish_at} を返します",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "finance_calendar": {
       "title": "経済カレンダー",
-      "description": "1 つのカテゴリの予定イベントを日ごとに一覧します：決算（report）、CPI・雇用統計・政策金利などのマクロ指標（macrodata）、配当、株式分割・併合、IPO、休場（closed）。個別銘柄自身のイベントには corp_action を使ってください。start_date の既定は今日（UTC）、end_date の既定は start_date の 7 日後。1 回で最大 31 日（それより長いと最初の 31 日を partial: true 付きで返します）。1 市場だけが対象なら market を指定してください：絞り込まない決算データは切り詰められます。返り値は {list[]{date, count, infos[]}}。infos が count より少ない日は不完全です。date は UTC+8 の日付です（米東部時間の正午以降の米国イベントは翌日に入ります）。現地の日付は infos[].datetime で判断してください。report、macrodata、closed の時刻は市場の現地時間、その他は UTC です。",
+      "description": "1 つのカテゴリの予定イベントを日ごとに一覧します：決算（report）、CPI・雇用統計・政策金利などのマクロ指標（macrodata）、配当、株式分割・併合、IPO、休場（closed）。個別銘柄自身のイベントには corp_action を使ってください。start_date の既定は今日（UTC）、end_date の既定は start_date の 7 日後。1 回で最大 31 日（それより長いと最初の 31 日を partial: true 付きで返します）。1 市場だけが対象なら market を指定してください：絞り込まない決算データは切り詰められます。返り値は {list[]{date, count, infos[]}}。infos が count より少ない日は不完全です。date は UTC+8 の日付です（米東部時間の正午以降の米国イベントは翌日に入ります）。現地の日付は infos[].datetime で判断してください。infos[].date は表示用テキストのため、比較には datetime を使ってください。report、macrodata、closed の時刻は市場の現地時間、その他は UTC です。",
       "properties": {
         "market": "任意の市場フィルター：HK、US、CN、SG、JP、UK、DE、AU。省略するとすべての市場を含みます",
         "start_date": "開始日（`yyyy-mm-dd`、当日を含む）。任意で、デフォルトは今日（UTC）です",
@@ -598,14 +598,14 @@
       "title": "EPS 予想",
       "description": "EPS 予想の履歴を取得し、items[] を返します。予想期間ごとにアナリストのコンセンサス予想のスナップショットが 1 件あります：{forecast_start_date, forecast_end_date, forecast_eps_mean, forecast_eps_median, forecast_eps_lowest, forecast_eps_highest, institution_total, institution_up, institution_down}。予想のみを含み、実績 EPS やサプライズ幅は含みません。予想と実績の比較には consensus を使用してください",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "fund_holder": {
       "title": "保有ファンド",
       "description": "指定銘柄を保有するファンドおよび ETF を取得します。lists[]{symbol（ファンドコード）, name, currency, position_ratio（照会した銘柄の当該ファンドにおける組入比率、パーセント）, report_date} を返します",
       "properties": {
-        "symbol": "銘柄コード（例：`\"700.HK\"`）。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード（例：`\"700.HK\"`）"
       }
     },
     "grid_symbol_info": {
@@ -745,7 +745,7 @@
       "title": "過去のローソク足（日付指定）",
       "description": "1 銘柄の開始日から終了日までの OHLCV ローソク足を取得します。質問が暦の期間（年、四半期、月）を指すときに使います。直近 N 本なら candlesticks、ある時刻の前後の足なら history_candlesticks_by_offset を使います。start_date と end_date を省略すると直近 100 本を返します。candlesticks と同じ足の配列を返し、timestamp は足の開始時刻（取引所の現地時間）です。candlesticks と口座の過去ローソク足の銘柄枠を共有し、枠を使い切ると新しい銘柄の照会は失敗します。相場または過去ローソク足の権限がない場合は error_code 付きのプレースホルダーを返します。",
       "properties": {
-        "symbol": "銘柄コード（例：`\"700.HK\"`）。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します",
+        "symbol": "銘柄コード（例：`\"700.HK\"`）",
         "period": "ローソク足の期間：`1m`、`5m`、`15m`、`30m`、`60m`、`day`、`week`、`month`、`year`（デフォルト `day`）",
         "forward_adjust": "株式分割／配当に対して前方調整を行うか（デフォルト `false`、調整なし）",
         "start_date": "開始日（`yyyy-mm-dd`）、任意",
@@ -779,28 +779,28 @@
       "title": "業種バリュエーション",
       "description": "同業種の比較対象企業とのバリュエーション比較を取得します。list[]{symbol, name, market, currency, price_close, market_value, pe, pb, ps, div_yld（配当利回り）, roe, roa, net_margin, eps, bps, dps, div_payout_ratio, net_income, …, history[]{date, pe, pb, ps}} を返します。div_yld、roe、roa、div_payout_ratio はパーセント値です",
       "properties": {
-        "symbol": "銘柄コード（例：`\"700.HK\"`）。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード（例：`\"700.HK\"`）"
       }
     },
     "institution_rating": {
       "title": "機関投資家レーティング",
-      "description": "機関投資家レーティングのサマリーを取得します。analyst{evaluate{buy, over, hold, under, sell, no_opinion, total}, target{highest_price, lowest_price, prev_close}, industry_name, industry_rank, industry_total} および instratings{recommend（コンセンサスレーティング）, target（コンセンサス平均目標株価）, change（目標株価の現在値に対する上昇余地、%）, updated_at} を返します。2つの上流呼び出しのうち一方が失敗した場合でも、もう一方のデータは返され、欠落部分は warnings[] で示されます",
+      "description": "機関投資家レーティングのサマリーを取得します。analyst{evaluate{buy, over, hold, under, sell, no_opinion, total}, target{highest_price, lowest_price, prev_close}, industry_name, industry_rank, industry_total} および instratings{recommend（コンセンサスレーティング）, target（コンセンサス平均目標株価）, change（目標株価の現在値に対する上昇余地、%）, updated_at (yyyy-mm-dd)} を返します。2つの上流呼び出しのうち一方が失敗した場合でも、もう一方のデータは返され、欠落部分は warnings[] で示されます",
       "properties": {
-        "symbol": "銘柄コード（例：`\"700.HK\"`）。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード（例：`\"700.HK\"`）"
       }
     },
     "institution_rating_detail": {
       "title": "機関投資家レーティング詳細",
       "description": "過去のレーティング分布とコンセンサス目標株価の履歴を取得します。evaluate.list[]{date, strong_buy, buy, hold, under, sell}（各スナップショットのレーティング社数）、target{updated_at, prediction_accuracy, list[]{date, timestamp, price, avg_target, min_target, max_target, meet}}（コンセンサス目標株価レンジと株価の比較）および ccy_symbol を返します。アナリスト横断の集計データであり、機関別・アナリスト別の明細行は含みません",
       "properties": {
-        "symbol": "銘柄コード（例：`\"700.HK\"`）。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード（例：`\"700.HK\"`）"
       }
     },
     "intraday": {
       "title": "分足データ",
       "description": "分足（1分ごと）の価格／出来高データを取得します。trade_sessions：\"intraday\"（デフォルト、通常取引時間のみ）または \"all\"（プレ・アフターマーケットを含む）。トップレベル配列 {timestamp, price, avg_price, volume, turnover} を返します",
       "properties": {
-        "symbol": "銘柄コード（例：`\"700.HK\"`）。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します",
+        "symbol": "銘柄コード（例：`\"700.HK\"`）",
         "trade_sessions": "含める取引セッション：`intraday`（デフォルト、通常取引時間のみ）または `all`（プレ・アフターマーケットを含む）"
       }
     },
@@ -808,7 +808,7 @@
       "title": "出資先企業",
       "description": "当該銘柄の発行会社が株式を保有する上場企業を取得します（投資関係であり、IR 活動ではありません）。invest_securities[]{company_name, symbol, currency, percent_of_shares（持株比率、%）, shares_value（保有株式時価）, shares_rank} および forward_url を返します。会社が上場企業の株式を保有していない場合は空になります",
       "properties": {
-        "symbol": "銘柄コード（例：`\"700.HK\"`）。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード（例：`\"700.HK\"`）"
       }
     },
     "market_status": {
@@ -847,7 +847,7 @@
       "title": "ニュース",
       "description": "1 銘柄の最新ニュース記事を新しい順に一覧します。銘柄ではなくキーワードで記事を探すには news_search、1 記事の本文を読むには news_detail を使います。トップレベル配列 {id, title, description（要約）, url, published_at（RFC3339）, comments_count, likes_count, shares_count} を返し、上流が提供する場合は content_via（0 = オリジナルまたは版権取得済み、0 以外 = 第三者の転載）、source、source_url、source_logo も含みます。count のデフォルトは 20。上流が提供するのは最大約 50 件で、ページングはありません。",
       "properties": {
-        "symbol": "銘柄コード（例：`\"700.HK\"`）。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します",
+        "symbol": "銘柄コード（例：`\"700.HK\"`）",
         "count": "返す記事の件数（新しい順）。デフォルト 20（1件あたり約 700 バイト）、上流は約 50 件を返します"
       }
     },
@@ -866,22 +866,22 @@
       "title": "経営実績",
       "description": "報告期間ごとに会社の経営レビューを取得します（香港株のみ。その他の市場では空のリストを返します）。list[]（新しい順、デフォルト 8 期、それ以上は count で指定）{id, report（例：saf）, title, txt（経営陣のコメント／経営レビュー）, latest, financial{currency, indicators[]{field_name, indicator_name, indicator_value（ローカライズされた単位付きの表示用文字列）, yoy（%）}}} を返します",
       "properties": {
-        "symbol": "銘柄コード（例：`\"700.HK\"`）。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します",
+        "symbol": "銘柄コード（例：`\"700.HK\"`）",
         "count": "返すレポートの件数（新しい順）。デフォルト 8（1件あたり約 1.6KB）、上流は最大 50"
       }
     },
     "option_chain_expiry_date_list": {
       "title": "オプション満期日一覧",
-      "description": "原資産（例：AAPL.US）のオプションチェーンの満期日を取得し、\"yyyy-mm-dd\" 文字列のトップレベル配列を返します。option_chain_info_by_date と組み合わせて、そのうちある満期日の契約を取得します",
+      "description": "株式または ETF（例：AAPL.US、SPY.US）のオプションチェーンの満期日を取得し、本日以降の \"yyyy-mm-dd\" 文字列のトップレベル配列を返します。option_chain_info_by_date と組み合わせて、そのうちある満期日の契約を取得します。指数オプション（.SPX.US、.NDX.US、.VIX.US）は提供されず空リストを返します。.SPX.US は SPY、.NDX.US は QQQ を使ってください。.VIX.US に相当する ETF はありません",
       "properties": {
-        "symbol": "銘柄コード（例：`\"700.HK\"`）。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード（例：`\"700.HK\"`）"
       }
     },
     "option_chain_info_by_date": {
       "title": "オプションチェーン",
       "description": "指定満期日のオプション契約一覧を取得します。1契約につき1レコードで、コールとプットは権利行使価格ごとにペアにはなっていません：{symbol, expiry_date, strike_price, direction（Call/Put）, option_type（Monthly/Weekly/Quarterly）, standard_attr（Normal/Old）, days_to_expiry}。direction でコールとプットを区別します。standard_only=true でコーポレートアクションにより残存した旧契約を除外できます。本 API には価格と Greeks は含まれないため、必要な場合は symbol を option_quote に渡してください",
       "properties": {
-        "symbol": "原資産の銘柄コード（例：`\"AAPL.US\"`）。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します",
+        "symbol": "原資産の銘柄コード（例：`\"AAPL.US\"`）",
         "date": "満期日（`yyyy-mm-dd`）、必須。option_chain_expiry_date_list で選択可能な満期日を一覧表示できます",
         "standard_only": "標準契約のみを返します。省略または false の場合は、コーポレートアクションにより残存した旧契約（`standard_attr: \"Old\"`）を含むすべてを返します"
       }
@@ -914,16 +914,16 @@
     },
     "quote": {
       "title": "気配値スナップショット",
-      "description": "証券のリアルタイム相場スナップショットを取得します：現在値、前日終値、始値、高値、安値、出来高、売買代金、取引状態。プレマーケット、アフターマーケット、夜間取引にデータがあればそれも含みます。現在の価格に使います。騰落率、PER、時価総額は calc_indexes、オプションは option_quote、ワラントは warrant_quote、ローソク足は candlesticks を使います。トップレベル配列で 1 銘柄 1 件、騰落の項目はありません（last_done と prev_close から計算）。タイムスタンプは取引所の現地時間です。その市場の相場権限がない場合は価格ではなく error_code 付きのプレースホルダーを返します。",
+      "description": "証券のリアルタイム相場スナップショットを取得します：現在値、前日終値、始値、高値、安値、出来高、売買代金、取引状態。プレマーケット、アフターマーケット、夜間取引にデータがあればそれも含みます。現在の価格に使います。騰落額・騰落率（ChangeValue、ChangeRate）、PER、時価総額は calc_indexes、オプションは option_quote、ワラントは warrant_quote、ローソク足は candlesticks を使います。トップレベル配列で 1 銘柄 1 件です。タイムスタンプは取引所の現地時間です。銘柄は正規の形で返ります（00700.HK は 700.HK）。存在しない銘柄や、その市場の相場権限がない銘柄はエラーなしで省かれます（リクエスト全体が拒否された場合は error_code を返します）。",
       "properties": {
-        "symbols": "銘柄コード。例：`[\"700.HK\", \"AAPL.US\"]`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbols": "銘柄コード。例：`[\"700.HK\", \"AAPL.US\"]`"
       }
     },
     "shareholder": {
       "title": "機関株主",
       "description": "証券の主要株主と、最新の開示に基づく保有株式の変動を取得します。shareholder_list[]{shareholder_name, percent_of_shares, shares_changed（負の値は減少を示す）, report_date, stocks[]{symbol, market, code, chg}} を返します。stocks[] にはその株主に関連する証券が列挙されますが、通常は空です",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "sharelist_add": {
@@ -998,14 +998,14 @@
       "title": "証券基本情報",
       "description": "証券の基本情報を取得します：簡体字・繁体字・英語の名称、取引所、通貨、売買単位、発行済株式数と流通株式数、EPS、EPS TTM、BPS、1株当たり配当（項目 dividend_yield、利回りではない）、デリバティブの種類、市場区分。売買単位、株式数、上場取引所を調べるときに使います。リアルタイム価格は quote、バリュエーション指標は calc_indexes、会社概要は company を使います。トップレベル配列で 1 銘柄 1 件です。米国口座で .BKKT の暗号資産を照会すると暗号資産の概要から取得し、構造が異なります。",
       "properties": {
-        "symbols": "銘柄コード。例：`[\"700.HK\", \"AAPL.US\"]`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbols": "銘柄コード。例：`[\"700.HK\", \"AAPL.US\"]`"
       }
     },
     "topic": {
       "title": "ディスカッション一覧",
       "description": "証券に関連するディスカッショントピックを取得します。トップレベル配列 {id, title, description, url, published_at, comments_count, likes_count, shares_count} を返します",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "topic_create": {
@@ -1047,7 +1047,7 @@
       "title": "約定統計",
       "description": "価格帯別出来高のための約定統計（価格ごとの能動的買い/能動的売り/中立の分布）を取得します。{trades[]{price, buy_amount, sell_amount, neutral_amount}, statistics{avgprice, trades_count, total_amount, buy, sell, neutral, preclose, timestamp, trade_date[]}} を返します。指数（例：HSI.HK、.DJI.US）には対応していません。",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "trades": {
@@ -1075,14 +1075,14 @@
       "title": "バリュエーション",
       "description": "株式の PE が過去 1 年のどこにあるかを取得します。1 年分の日次 PE 系列、その中央値と適正レンジ、パーセンタイルと業種内順位を含む要約を返します。PE の過去推移を見るときに使います。現在の PE には calc_indexes の PeTtmRatio（TTM、最新価格ベース）を、同業比較には industry_valuation を使ってください。この系列は TTM か静的かが明示されておらず、最後の値が PeTtmRatio と異なることがあるため、混在させないでください。返り値は {range, metrics.pe{low, median, high, desc, list[]}}。low/high はレンジの境界で、系列の最小・最大ではありません。米国口座が `.US` 銘柄を照会すると現在の PE のスナップショットになり、系列はありません。",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "valuation_history": {
       "title": "バリュエーション履歴",
       "description": "銘柄の PE バリュエーションを長期的な観点で取得します：現在の PE と要約、range 年の期間の適正レンジと系列、同業他社。複数年でのパーセンタイルや同業比較に使います。1 年分の日次 PE 系列は valuation、現在の PE TTM は calc_indexes。overview{indicator, metrics.pe, range, date}、history{range, metrics.pe{low, median, high, list[]}}、peers.pe{industry_median, list[]}、stocks を返します。low/high はレンジの境界で、系列の最小・最大ではありません。PE のみで、PB、PS、配当利回りは含みません。",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "warrant_issuers": {
@@ -1091,7 +1091,7 @@
     },
     "warrant_list": {
       "title": "ワラント一覧",
-      "description": "条件を指定して原資産のワラント/CBBC（牛熊証）一覧を絞り込みます。トップレベル配列 {symbol, name, warrant_type, status, last_done, change_rate, volume, expiry_date（yyyymmdd）, strike_price, implied_volatility, delta, premium, leverage_ratio, effective_leverage, outstanding_ratio, conversion_ratio, …} を返します",
+      "description": "条件を指定して原資産のワラント/CBBC（牛熊証）一覧を絞り込みます。トップレベル配列 {symbol, name, warrant_type, status, last_done, change_rate, volume, expiry_date（yyyy-mm-dd）, strike_price, implied_volatility, delta, premium, leverage_ratio, effective_leverage, outstanding_ratio, conversion_ratio, …} を返します",
       "properties": {
         "symbol": "原資産コード。例：`\"700.HK\"`",
         "sort_by": "並べ替えフィールド（デフォルト `Volume`）：`LastDone`、`ChangeRate`、`ChangeValue`、`Volume`、`Turnover`、`ExpiryDate`、`StrikePrice`、`UpperStrikePrice`、`LowerStrikePrice`、`OutstandingQuantity`、`OutstandingRatio`、`Premium`、`ItmOtm`、`ImpliedVolatility`、`Delta`",
@@ -1107,7 +1107,7 @@
       "title": "ワラント気配値",
       "description": "ワラント/CBBC（牛熊証）の気配値を取得します。トップレベル配列を返し、銘柄ごとに 1 件：last_done（現在値）、prev_close、open、high、low、volume（出来高）、turnover（売買代金）、trade_status、timestamp、implied_volatility（インプライド・ボラティリティ）、category、strike_price、expiry_date、conversion_ratio、outstanding_ratio、underlying_symbol。デルタとレバレッジは warrant_list にあり、ここには含まれません",
       "properties": {
-        "symbols": "銘柄コード。例：`[\"700.HK\", \"AAPL.US\"]`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbols": "銘柄コード。例：`[\"700.HK\", \"AAPL.US\"]`"
       }
     },
     "quant_run": {
@@ -1153,23 +1153,23 @@
       "title": "最新決算報告",
       "description": "企業の最新決算の主要数値（売上高、純利益、総資産、総負債、EPS、BPS、ROE、純利益率）を前年比とともに取得します。最新期をすばやく確認するときに使います。financial_report_snapshot は実績と予想の比較を、financial_statement と financial_report は全科目と過去の期を返します。引数は symbol のみ。返り値は {report（例 \"2026.H1\"）, report_txt, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}。比率には \"%\" が付き yoy は空、yoy は小数（0.1627 = +16.27%）です。",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "valuation_rank": {
       "title": "バリュエーション・パーセンタイル",
-      "description": "指定期間における銘柄の日次バリュエーション・パーセンタイル（PE/PB/PS/配当利回りの業界内パーセンタイル）を取得します。start_date/end_date の形式は yyyymmdd で、デフォルトは直近 30 日です。{kline_type, max_num, pe, pb, ps, dvd} を返し、各系列は {timestamp, rank} のリストです（rank は max_num を満点とします）",
+      "description": "指定期間における銘柄の日次バリュエーション・パーセンタイル（PE/PB/PS/配当利回りの業界内パーセンタイル）を取得します。start_date/end_date の形式は yyyy-mm-dd で、デフォルトは直近 30 日です。{kline_type, max_num, pe, pb, ps, dvd} を返し、各系列は {timestamp, rank} のリストです（rank は max_num を満点とします）",
       "properties": {
         "symbol": "銘柄コード。例：`\"AAPL.US\"`",
-        "start_date": "開始日。yyyymmdd（または yyyy-mm-dd）形式（デフォルトは end_date の 30 日前）",
-        "end_date": "終了日。yyyymmdd（または yyyy-mm-dd）形式（デフォルトは本日）"
+        "start_date": "開始日。yyyy-mm-dd 形式（yyyymmdd も可）（デフォルトは end_date の 30 日前）",
+        "end_date": "終了日。yyyy-mm-dd 形式（yyyymmdd も可）（デフォルトは本日）"
       }
     },
     "institution_rating_history": {
       "title": "機関投資家レーティング履歴",
       "description": "機関投資家レーティングの履歴を取得します。target_history[]{timestamp, close, high_target_price, low_target_price}（アナリスト目標株価レンジと終値の比較）および evaluate_history[]{start_date, end_date, buy, over, hold, under, sell, no_opinion}（レーティング社数。同一の分布が連続する場合は 1 つの区間に統合）を返します。時刻は文字列形式の Unix 秒タイムスタンプです。集計社数のみで、機関ごとのレーティングや目標株価の変更は含みません",
       "properties": {
-        "symbol": "銘柄コード。例：`\"700.HK\"`。正規のコードを使用してください。ゼロ埋めしたコード（例：\"00700.HK\"）はエラーではなく空のレコードを返します"
+        "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "institution_rating_industry_rank": {
@@ -1511,7 +1511,7 @@
     },
     "fund_list": {
       "title": "ファンド一覧",
-      "description": "ファンドを閲覧・絞り込みます。asset_class、currency、risk_level で絞り込みます（値は fund_filters の key または value。例：asset_class [\"Equity\"]）。time_interval は埋める騰落率の期間を指定します。各行には他の fund_* ツールで使用する counter_id が含まれます。トップレベル配列 {counter_id, name, code, isin, currency, asset_class_name, risk_level_name, earning_rate, time_interval, unit_value, holding, purchase_amount, …} を返します",
+      "description": "投資信託（ユニットトラスト、counter_id は UT/FD/…）を閲覧・絞り込みます。ETF は含みません。ETF は quote、static_info、calc_indexes を使います。asset_class、currency、risk_level で絞り込みます（値は fund_filters の key または value。例：asset_class [\"Equity\"]）。time_interval は埋める騰落率の期間を指定します。各行には他の fund_* ツールで使用する counter_id が含まれます。トップレベル配列 {counter_id, name, code, isin, currency, asset_class_name, risk_level_name, earning_rate, time_interval, unit_value, holding, purchase_amount, …} を返します",
       "properties": {
         "asset_class": "これらの資産クラスのファンドのみ残します：fund_filters の asset_class の key または value（例：4 または Equity）",
         "currency": "これらの通貨のファンドのみ残します。例：[\"USD\"]",
@@ -1615,7 +1615,7 @@
     },
     "fund_holdings": {
       "title": "ファンド組入上位 10 銘柄",
-      "description": "ファンドの組入上位 10 銘柄を取得します。counter_id は fund_hot / fund_list から取得、scene は任意です。{report_date, weighting, holdings: [{name, holding_type, weighting, shares, market_value, share_change, share_change_percent, industry_name, country_name, …}]} を返します",
+      "description": "投資信託の組入上位 10 銘柄を取得します（ETF は含みません）。counter_id は fund_hot / fund_list から取得、scene は任意です。{report_date, weighting, holdings: [{name, holding_type, weighting, shares, market_value, share_change, share_change_percent, industry_name, country_name, …}]} を返します",
       "properties": {
         "counter_id": "ファンドの counter_id（例：UT/FD/HK0000384492）。fund_hot / fund_list から取得",
         "scene": "組入シーンの選択（サーバー側で定義、例：株式 / 債券の内訳）。省略するとデフォルトを使用します"
@@ -1623,7 +1623,7 @@
     },
     "fund_stock_holdings": {
       "title": "ファンド主要組入銘柄",
-      "description": "ファンドが保有する個別銘柄を逆引きします。counter_id は fund_hot / fund_list から取得、limit は任意です。トップレベル配列 {counter_id, code, name, currency, position_ratio, report_date} を返します",
+      "description": "投資信託が保有する個別銘柄を逆引きします（ETF は含みません）。counter_id は fund_hot / fund_list から取得、limit は任意です。トップレベル配列 {counter_id, code, name, currency, position_ratio, report_date} を返します",
       "properties": {
         "counter_id": "ファンドの counter_id（例：UT/FD/HK0000384492）。fund_hot / fund_list から取得",
         "limit": "返却する個別銘柄数の上限。省略するとサーバー側のデフォルトを使用します"
