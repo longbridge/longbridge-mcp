@@ -14,8 +14,9 @@ mod serialize;
 mod test_support;
 mod tools;
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
+use std::str::FromStr;
 use std::sync::Arc;
 
 use clap::Parser;
@@ -31,18 +32,77 @@ fn default_bind() -> SocketAddr {
 /// Port of the internal metrics listener when `--metrics-bind` is not given.
 const DEFAULT_METRICS_PORT: u16 = 9090;
 
-/// The metrics listener's default address: the main listener's IP on
-/// [`DEFAULT_METRICS_PORT`], so a container bound to `0.0.0.0:8000` serves
-/// metrics to the pod network on `:9090` while its public Service and ingress
-/// keep routing port 8000 only.
-fn default_metrics_bind(bind: SocketAddr) -> SocketAddr {
-    SocketAddr::new(bind.ip(), DEFAULT_METRICS_PORT)
+/// `--metrics-bind` / `metrics_bind`: the internal metrics listener's
+/// address, or `off` for none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MetricsBind {
+    Off,
+    At(SocketAddr),
+}
+
+impl FromStr for MetricsBind {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let value = value.trim();
+        if value.eq_ignore_ascii_case("off") {
+            return Ok(Self::Off);
+        }
+        value.parse().map(Self::At).map_err(|err| {
+            format!("invalid metrics address '{value}': {err}; expected e.g. 0.0.0.0:9090, or off")
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for MetricsBind {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        value.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+/// The metrics listener's default address. Without TLS it is the main
+/// listener's IP on [`DEFAULT_METRICS_PORT`]: a container bound to
+/// `0.0.0.0:8000` serves metrics to the pod network on `:9090` while its
+/// Service and ingress route port 8000 only. With TLS the server faces the
+/// internet directly, so the default is loopback only.
+fn default_metrics_bind(bind: SocketAddr, tls: bool) -> SocketAddr {
+    let ip = if tls {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
+    } else {
+        bind.ip()
+    };
+    SocketAddr::new(ip, DEFAULT_METRICS_PORT)
+}
+
+/// The metrics listener's address (CLI > config file > default), or `None`
+/// when it is turned off.
+fn resolve_metrics_bind(
+    cli: Option<MetricsBind>,
+    file: Option<MetricsBind>,
+    bind: SocketAddr,
+    tls: bool,
+) -> Option<SocketAddr> {
+    match cli.or(file) {
+        Some(MetricsBind::Off) => None,
+        Some(MetricsBind::At(addr)) => Some(addr),
+        None => Some(default_metrics_bind(bind, tls)),
+    }
+}
+
+/// Whether two listeners would claim the same port: the same port on the
+/// same IP, or on any IP when either is a wildcard address.
+fn listeners_overlap(a: SocketAddr, b: SocketAddr) -> bool {
+    a.port() == b.port() && (a.ip() == b.ip() || a.ip().is_unspecified() || b.ip().is_unspecified())
 }
 
 #[derive(Debug, Deserialize, Default)]
 struct FileConfig {
     bind: Option<SocketAddr>,
-    metrics_bind: Option<SocketAddr>,
+    metrics_bind: Option<MetricsBind>,
     base_url: Option<String>,
     log_dir: Option<PathBuf>,
     tls_cert: Option<PathBuf>,
@@ -57,11 +117,11 @@ struct Cli {
     #[arg(long)]
     bind: Option<SocketAddr>,
 
-    /// Bind address of the internal Prometheus listener serving `/metrics`
-    /// (default: the `--bind` IP on port 9090). It is kept off the public
-    /// listener so the metrics are not reachable through the ingress.
+    /// Bind address of the internal Prometheus listener serving `/metrics`,
+    /// or `off` (default: the `--bind` IP on port 9090; 127.0.0.1:9090 with
+    /// TLS). Never route it publicly.
     #[arg(long)]
-    metrics_bind: Option<SocketAddr>,
+    metrics_bind: Option<MetricsBind>,
 
     /// Public base URL (e.g. https://mcp.example.com)
     #[arg(long)]
@@ -97,7 +157,8 @@ struct Cli {
 /// Resolved configuration (CLI > config file > defaults)
 pub struct AppConfig {
     pub bind: SocketAddr,
-    pub metrics_bind: SocketAddr,
+    /// `None` when the metrics listener is turned off.
+    pub metrics_bind: Option<SocketAddr>,
     pub base_url: String,
     pub log_dir: Option<PathBuf>,
     pub tls_cert: Option<PathBuf>,
@@ -130,14 +191,12 @@ fn load_config() -> AppConfig {
     };
 
     let bind = cli.bind.or(file_config.bind).unwrap_or_else(default_bind);
-    let metrics_bind = cli
-        .metrics_bind
-        .or(file_config.metrics_bind)
-        .unwrap_or_else(|| default_metrics_bind(bind));
     let tls_cert = cli.tls_cert.or(file_config.tls_cert);
     let tls_key = cli.tls_key.or(file_config.tls_key);
 
     let has_tls = tls_cert.is_some() && tls_key.is_some();
+    let metrics_bind =
+        resolve_metrics_bind(cli.metrics_bind, file_config.metrics_bind, bind, has_tls);
     let scheme = if has_tls { "https" } else { "http" };
 
     let base_url = cli
@@ -194,7 +253,7 @@ fn resolve_environment(
 /// this block is what an operator reads when starting the server by hand, so it
 /// also carries the client install commands (kept in sync with
 /// `src/auth/landing.html`).
-fn print_startup_banner(config: &AppConfig, tools: usize, v2_tools: usize) {
+fn print_startup_banner(config: &AppConfig, metrics: &str, tools: usize, v2_tools: usize) {
     use std::io::IsTerminal;
 
     let color = std::io::stderr().is_terminal();
@@ -222,7 +281,7 @@ fn print_startup_banner(config: &AppConfig, tools: usize, v2_tools: usize) {
     );
     eprintln!();
     eprintln!("  {d}Listening{r}  {scheme}://{}", config.bind);
-    eprintln!("  {d}Metrics{r}    http://{}/metrics", config.metrics_bind);
+    eprintln!("  {d}Metrics{r}    {metrics}");
     eprintln!("  {d}Base URL{r}   {base}");
     eprintln!("  {d}Logs{r}       {logs}");
     eprintln!(
@@ -328,29 +387,49 @@ async fn serve() -> anyhow::Result<()> {
         auth::create_router(app_state.clone()).layer(tower_http::cors::CorsLayer::permissive());
 
     // `/metrics` is served only here, on its own listener, never on the
-    // public one. A listener that cannot bind leaves the server running
-    // without metrics rather than taking it down.
-    let metrics_bind = config.metrics_bind;
-    tokio::spawn(async move {
-        match TcpListener::bind(metrics_bind).await {
+    // public one. It is bound before the banner so the banner tells the
+    // truth; a listener that cannot bind leaves the server running without
+    // metrics rather than taking it down.
+    if let Some(metrics_bind) = config.metrics_bind
+        && listeners_overlap(metrics_bind, config.bind)
+    {
+        anyhow::bail!(
+            "--metrics-bind {metrics_bind} overlaps --bind {}; choose another port, or pass --metrics-bind off",
+            config.bind
+        );
+    }
+    let metrics_listener = match config.metrics_bind {
+        Some(metrics_bind) => match TcpListener::bind(metrics_bind).await {
             Ok(listener) => {
                 tracing::info!("metrics on http://{metrics_bind}/metrics");
-                if let Err(err) = axum::serve(listener, crate::metrics::router()).await {
-                    tracing::error!(error = %err, "metrics listener stopped");
-                }
+                Some(listener)
             }
             Err(err) => {
                 tracing::error!(error = %err, %metrics_bind, "metrics listener failed to bind");
+                None
             }
-        }
-    });
+        },
+        None => None,
+    };
+    let metrics_status = match (config.metrics_bind, metrics_listener.is_some()) {
+        (Some(addr), true) => format!("http://{addr}/metrics"),
+        (Some(addr), false) => format!("unavailable (could not bind {addr})"),
+        (None, _) => "off".to_string(),
+    };
+    if let Some(listener) = metrics_listener {
+        tokio::spawn(async move {
+            if let Err(err) = axum::serve(listener, crate::metrics::router()).await {
+                tracing::error!(error = %err, "metrics listener stopped");
+            }
+        });
+    }
 
     // Counts include all registered tools; authenticated clients on /mcp see one
     // fewer (the `authenticate` tool is only surfaced on the unauthenticated
     // /agent endpoint).
     let tools = crate::tools::list_tools();
     let v2_tools = crate::tools::v2_list_tools();
-    print_startup_banner(&config, tools.len(), v2_tools.len());
+    print_startup_banner(&config, &metrics_status, tools.len(), v2_tools.len());
 
     if let (Some(cert), Some(key)) = (&config.tls_cert, &config.tls_key) {
         let tls_config = axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key).await?;
@@ -380,22 +459,100 @@ async fn serve() -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
-    /// The metrics listener defaults to the main listener's IP on port 9090,
-    /// so the container (`--bind 0.0.0.0:8000`) serves it to the pod network
-    /// only, beside the public port.
+    fn addr(value: &str) -> SocketAddr {
+        value.parse().expect("valid socket address")
+    }
+
+    /// Without TLS the metrics listener defaults to the `--bind` IP on 9090
+    /// (the container's `0.0.0.0:8000` gives the pod network `:9090`); with
+    /// TLS the server faces the internet, so it defaults to loopback.
     #[test]
-    fn metrics_bind_defaults_to_the_bind_ip_on_9090() {
-        let bind: SocketAddr = "0.0.0.0:8000".parse().expect("valid address");
+    fn metrics_bind_defaults() {
         assert_eq!(
-            default_metrics_bind(bind),
-            "0.0.0.0:9090".parse::<SocketAddr>().expect("valid address"),
+            default_metrics_bind(addr("0.0.0.0:8000"), false),
+            addr("0.0.0.0:9090"),
             "container default"
         );
-        let local: SocketAddr = "127.0.0.1:8000".parse().expect("valid address");
         assert_eq!(
-            default_metrics_bind(local).to_string(),
-            "127.0.0.1:9090",
-            "local default"
+            default_metrics_bind(addr("[::]:8000"), false),
+            addr("[::]:9090"),
+            "IPv6 wildcard"
+        );
+        assert_eq!(
+            default_metrics_bind(addr("0.0.0.0:8443"), true),
+            addr("127.0.0.1:9090"),
+            "TLS stays on loopback"
+        );
+    }
+
+    /// CLI over config file over the default; `off` turns the listener off.
+    #[test]
+    fn metrics_bind_precedence() {
+        let bind = addr("0.0.0.0:8000");
+        let at = |v: &str| Some(MetricsBind::At(addr(v)));
+        assert_eq!(
+            resolve_metrics_bind(None, None, bind, false),
+            Some(addr("0.0.0.0:9090")),
+            "default"
+        );
+        assert_eq!(
+            resolve_metrics_bind(None, at("10.0.0.1:9100"), bind, false),
+            Some(addr("10.0.0.1:9100")),
+            "config file"
+        );
+        assert_eq!(
+            resolve_metrics_bind(at("127.0.0.1:9200"), at("10.0.0.1:9100"), bind, false),
+            Some(addr("127.0.0.1:9200")),
+            "CLI wins"
+        );
+        assert_eq!(
+            resolve_metrics_bind(Some(MetricsBind::Off), at("10.0.0.1:9100"), bind, false),
+            None,
+            "CLI off wins"
+        );
+        assert_eq!(
+            resolve_metrics_bind(None, Some(MetricsBind::Off), bind, false),
+            None,
+            "config off"
+        );
+    }
+
+    #[test]
+    fn metrics_bind_parses_an_address_or_off() {
+        assert_eq!("off".parse(), Ok(MetricsBind::Off), "off");
+        assert_eq!(" OFF ".parse(), Ok(MetricsBind::Off), "case and spaces");
+        assert_eq!(
+            "127.0.0.1:9090".parse(),
+            Ok(MetricsBind::At(addr("127.0.0.1:9090"))),
+            "address"
+        );
+        assert!(
+            "9090".parse::<MetricsBind>().is_err(),
+            "a bare port is refused"
+        );
+        let file: FileConfig =
+            serde_json::from_str(r#"{"metrics_bind":"off"}"#).expect("config parses");
+        assert_eq!(file.metrics_bind, Some(MetricsBind::Off), "config file off");
+    }
+
+    /// A metrics address that would claim the public port is refused.
+    #[test]
+    fn overlapping_listeners_are_detected() {
+        assert!(
+            listeners_overlap(addr("0.0.0.0:8000"), addr("0.0.0.0:8000")),
+            "same address"
+        );
+        assert!(
+            listeners_overlap(addr("127.0.0.1:8000"), addr("0.0.0.0:8000")),
+            "wildcard covers loopback"
+        );
+        assert!(
+            !listeners_overlap(addr("0.0.0.0:9090"), addr("0.0.0.0:8000")),
+            "different ports"
+        );
+        assert!(
+            !listeners_overlap(addr("127.0.0.1:8000"), addr("10.0.0.1:8000")),
+            "different concrete IPs"
         );
     }
 

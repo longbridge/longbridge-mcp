@@ -404,6 +404,11 @@ async fn openai_apps_challenge() -> &'static str {
     OPENAI_APPS_CHALLENGE
 }
 
+/// A bare `404 Not Found`.
+async fn not_found() -> axum::http::StatusCode {
+    axum::http::StatusCode::NOT_FOUND
+}
+
 pub struct AppState {
     pub base_url: String,
 }
@@ -441,6 +446,13 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         );
 
     let health_route = Router::new().route("/health", axum::routing::get(health));
+
+    // `/metrics` lives on the internal metrics listener only. Answer it here
+    // with a plain 404 rather than letting it fall through to the MCP root,
+    // whose 401 and OAuth challenge suggest a token would unlock it.
+    let metrics_not_public_route = Router::new()
+        .route("/metrics", axum::routing::any(not_found))
+        .route("/metrics/", axum::routing::any(not_found));
 
     let openai_apps_challenge_route = Router::new().route(
         "/.well-known/openai-apps-challenge",
@@ -547,6 +559,7 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .merge(metadata_routes)
         .merge(server_card_route)
         .merge(health_route)
+        .merge(metrics_not_public_route)
         .merge(openai_apps_challenge_route)
         .merge(tools_route)
         .merge(oauth_proxy_routes)
@@ -586,27 +599,31 @@ mod tests {
     }
 
     /// `/metrics` is not served on the public router (it would be reachable
-    /// through the ingress); it lives on the internal metrics listener.
+    /// through the ingress): a plain 404, not the MCP root's 401. It lives on
+    /// the internal metrics listener.
     #[tokio::test]
     async fn public_router_does_not_serve_metrics() {
         crate::metrics::record_tool_call("quote", 0.001, false);
-        let response = router()
-            .oneshot(
-                Request::builder()
-                    .uri("/metrics")
-                    .body(Body::empty())
-                    .expect("request should build"),
-            )
-            .await
-            .expect("router should respond");
-        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .expect("body should read");
-        let text = String::from_utf8_lossy(&body);
-        assert!(
-            !text.contains("# HELP") && !text.contains("mcp_tool_calls_total"),
-            "the public router served metrics: {text}"
-        );
+        for path in ["/metrics", "/metrics/"] {
+            let response = router()
+                .oneshot(
+                    Request::builder()
+                        .uri(path)
+                        .body(Body::empty())
+                        .expect("request should build"),
+                )
+                .await
+                .expect("router should respond");
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path} status");
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("body should read");
+            let text = String::from_utf8_lossy(&body);
+            assert!(
+                !text.contains("# HELP") && !text.contains("mcp_tool_calls_total"),
+                "the public router served metrics on {path}: {text}"
+            );
+        }
     }
 
     /// A declared length over the limit is refused before anything is read.
