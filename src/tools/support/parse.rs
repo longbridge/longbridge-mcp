@@ -7,6 +7,7 @@ use rmcp::model::ErrorData as McpError;
 use time::Date;
 
 use crate::tools::support::enum_args::loose_key;
+use crate::tools::support::exchange_time::to_exchange_time;
 use crate::tools::support::us_market::new_york_instant;
 
 const DATE_FORMAT: &[time::format_description::BorrowedFormatItem<'_>] =
@@ -35,8 +36,26 @@ pub fn path_segment<'a>(name: &str, value: &'a str) -> Result<&'a str, McpError>
     }
 }
 
+/// Rewrites minute spellings such as `min_5`, `min5`, `5min`, `5mins` or
+/// `5minute` to the canonical `5m`; anything else is returned unchanged.
+fn canonical_minutes(lower: &str) -> Option<String> {
+    let digits = lower
+        .strip_prefix("min_")
+        .or_else(|| lower.strip_prefix("min"))
+        .or_else(|| {
+            ["minutes", "minute", "mins", "min"]
+                .iter()
+                .find_map(|suffix| lower.strip_suffix(suffix))
+                .map(|rest| rest.trim_end_matches('_'))
+        })?;
+    (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())).then(|| format!("{digits}m"))
+}
+
 pub fn parse_period(s: &str) -> Result<Period, McpError> {
-    let lower = s.trim().to_lowercase();
+    let mut lower = s.trim().to_lowercase();
+    if let Some(minutes) = canonical_minutes(&lower) {
+        lower = minutes;
+    }
     // Common spellings from other APIs. "1m" stays one minute, so a month is
     // only "1mo"/"monthly".
     let canonical = match lower.as_str() {
@@ -49,10 +68,6 @@ pub fn parse_period(s: &str) -> Result<Period, McpError> {
         "2h" => "120m",
         "3h" => "180m",
         "4h" => "240m",
-        "1min" => "1m",
-        "5min" => "5m",
-        "15min" => "15m",
-        "30min" => "30m",
         other => other,
     };
     match canonical {
@@ -198,13 +213,38 @@ where
         })
 }
 
-pub fn parse_primitive_datetime(s: &str) -> Result<time::PrimitiveDateTime, McpError> {
-    time::PrimitiveDateTime::parse(s, PRIMITIVE_DATETIME_FORMAT).map_err(|e| {
-        McpError::invalid_params(
-            format!("invalid datetime '{s}': {e}, expected format: yyyy-mm-ddTHH:MM:SS"),
-            None,
-        )
-    })
+/// Parse a reference time in the local time of the exchange `symbol` trades
+/// on: `yyyy-mm-ddTHH:MM:SS` (a space instead of `T` is accepted), a bare
+/// `yyyy-mm-dd` (midnight), or an RFC3339 instant such as the `timestamp` the
+/// candlestick tools return (`2026-12-18T00:00:00-05:00`), which is converted
+/// to the exchange's clock.
+pub fn parse_exchange_local_datetime(
+    s: &str,
+    symbol: &str,
+) -> Result<time::PrimitiveDateTime, McpError> {
+    let s = s.trim();
+    if let Ok(instant) =
+        time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339)
+    {
+        let local = to_exchange_time(instant, symbol);
+        return Ok(time::PrimitiveDateTime::new(local.date(), local.time()));
+    }
+    time::PrimitiveDateTime::parse(&s.replacen(' ', "T", 1), PRIMITIVE_DATETIME_FORMAT)
+        .or_else(|e| {
+            Date::parse(s, DATE_FORMAT)
+                .map(|d| d.with_time(time::Time::MIDNIGHT))
+                .map_err(|_| e)
+        })
+        .map_err(|e| {
+            McpError::invalid_params(
+                format!(
+                    "invalid datetime '{s}': {e}; expected exchange local time such as \
+                     2026-12-18T09:30:00, a date such as 2026-12-18, or a bar timestamp \
+                     such as 2026-12-18T00:00:00-05:00"
+                ),
+                None,
+            )
+        })
 }
 
 pub fn parse_adjust_type(forward_adjust: bool) -> AdjustType {
@@ -814,5 +854,78 @@ mod tests {
     #[test]
     fn trade_sessions_rejects_anything_else() {
         assert!(parse_trade_sessions("premarket").is_err());
+    }
+
+    #[test]
+    fn period_accepts_minute_spellings() {
+        for (alias, want) in [
+            ("min_5", Period::FiveMinute),
+            ("Min_5", Period::FiveMinute),
+            ("min_1", Period::OneMinute),
+            ("MIN_15", Period::FifteenMinute),
+            ("min30", Period::ThirtyMinute),
+            ("5min", Period::FiveMinute),
+            ("5mins", Period::FiveMinute),
+            ("15_min", Period::FifteenMinute),
+            ("1minute", Period::OneMinute),
+            ("60minutes", Period::SixtyMinute),
+        ] {
+            assert_eq!(parse_period(alias).ok(), Some(want), "alias {alias}");
+        }
+        for bad in ["min_7", "min_", "minute", "5"] {
+            assert!(parse_period(bad).is_err(), "{bad} should be rejected");
+        }
+    }
+
+    #[test]
+    fn exchange_local_datetime_accepts_bar_timestamps_and_dates() {
+        use time::macros::datetime;
+        let cases = [
+            (
+                "2026-04-24T00:00:00-04:00",
+                "AAPL.US",
+                datetime!(2026-04-24 00:00:00),
+            ),
+            (
+                "2026-12-17T19:45:00-05:00",
+                "NVDA.US",
+                datetime!(2026-12-17 19:45:00),
+            ),
+            (
+                "2026-05-21T00:00:00+08:00",
+                "700.HK",
+                datetime!(2026-05-21 00:00:00),
+            ),
+            // An instant in another zone is moved onto the exchange's clock.
+            (
+                "2026-12-18T14:30:00Z",
+                "NVDA.US",
+                datetime!(2026-12-18 09:30:00),
+            ),
+            (
+                "2026-05-21T00:00:00+08:00",
+                "AAPL.US",
+                datetime!(2026-05-20 12:00:00),
+            ),
+            ("2026-12-22", "700.HK", datetime!(2026-12-22 00:00:00)),
+            (
+                "2026-12-22T10:15:00",
+                "700.HK",
+                datetime!(2026-12-22 10:15:00),
+            ),
+            (
+                "2026-12-22 10:15:00",
+                "700.HK",
+                datetime!(2026-12-22 10:15:00),
+            ),
+        ];
+        for (input, symbol, want) in cases {
+            assert_eq!(
+                parse_exchange_local_datetime(input, symbol).ok(),
+                Some(want),
+                "{input} on {symbol}"
+            );
+        }
+        assert!(parse_exchange_local_datetime("yesterday", "700.HK").is_err());
     }
 }

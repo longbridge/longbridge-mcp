@@ -90,7 +90,7 @@ pub async fn news(
     // Raw passthrough of `GET /v1/content/{symbol}/news` rather than the SDK's
     // typed `NewsItem`, so fields the upstream adds (the `content_via` /
     // `source*` citation fields) reach callers without an SDK release.
-    let symbol = parse::path_segment("symbol", &p.symbol)?;
+    let symbol = news_symbol(&p.symbol)?;
     let resp = mctx
         .create_http_client()
         .request(Method::GET, format!("/v1/content/{symbol}/news"))
@@ -104,6 +104,24 @@ pub async fn news(
     };
     shape_news(&mut value, p.count);
     tool_json(&value)
+}
+
+/// Check `news`'s symbol as a path segment. A non-ASCII value is a keyword
+/// passed where a symbol belongs, so its error points at `news_search`.
+fn news_symbol(symbol: &str) -> Result<&str, McpError> {
+    parse::path_segment("symbol", symbol).map_err(|e| {
+        if symbol.is_ascii() {
+            e
+        } else {
+            McpError::invalid_params(
+                format!(
+                    "invalid symbol {symbol:?}: news takes one security symbol such as \
+                     700.HK; to find articles by keyword, call news_search instead"
+                ),
+                None,
+            )
+        }
+    })
 }
 
 /// Normalize the `news` items in place: RFC3339 `published_at`, readable
@@ -313,6 +331,23 @@ pub async fn topic_create_reply(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn news_points_keywords_at_news_search() {
+        assert_eq!(super::news_symbol("700.HK").ok(), Some("700.HK"));
+        let err = super::news_symbol("海南自贸区").expect_err("a keyword is not a symbol");
+        assert!(
+            err.message.contains("news_search"),
+            "keyword error should suggest news_search: {}",
+            err.message
+        );
+        let err = super::news_symbol("../x").expect_err("traversal must be rejected");
+        assert!(
+            !err.message.contains("news_search"),
+            "an ASCII value keeps the generic error: {}",
+            err.message
+        );
+    }
+
     #[test]
     fn topic_replies_accepts_size_for_page_size() {
         let p: super::TopicRepliesParam =

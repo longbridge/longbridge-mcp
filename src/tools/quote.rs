@@ -119,7 +119,7 @@ pub struct HistoryCandlesticksByOffsetParam {
     /// Whether to query forward in time (true) or backward (false; default)
     #[serde(default, deserialize_with = "tolerant_bool")]
     pub forward: bool,
-    /// Reference datetime (yyyy-mm-ddTHH:MM:SS), omit to start from latest
+    /// Reference time in the exchange's local time (yyyy-mm-ddTHH:MM:SS or yyyy-mm-dd); a bar `timestamp` with its UTC offset is also accepted. Omit to start from the newest bar.
     pub time: Option<String>,
     /// Number of candlesticks (optional, max 1000; default 100)
     #[serde(
@@ -985,7 +985,7 @@ pub async fn history_candlesticks_by_offset(
     let adjust = parse::parse_adjust_type(p.forward_adjust);
     let sessions = parse::parse_trade_sessions(&p.trade_sessions)?;
     let time = match p.time {
-        Some(ref s) => Some(parse::parse_primitive_datetime(s)?),
+        Some(ref s) => Some(parse::parse_exchange_local_datetime(s, &p.symbol)?),
         None => None,
     };
     let (date_s, minute_s) = match time {
