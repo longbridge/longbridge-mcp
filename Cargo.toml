@@ -4,8 +4,8 @@ version = "0.20.1"
 edition = "2024"
 
 [dependencies]
-longbridge = "5.7"
-longbridge-proto = "5.7"
+longbridge = "5.8"
+longbridge-proto = "5.8"
 rust_decimal = "1"
 rmcp = { version = "3.11", features = [
     "skills-fs",
