@@ -116,7 +116,7 @@
       "description": "列出可獲取的帳戶對帳單（日報/月報），返回 {list[]{dt（對帳單日期：日報為 yyyy-mm-dd，月報為 yyyy-mm）, file_key}}，用 file_key 調用 statement_export 下載",
       "properties": {
         "statement_type": "對帳單類型：`\"daily\"`（預設，日報）或 `\"monthly\"`（月報）",
-        "start_date": "起始日期（`yyyy-mm-dd`）。`daily` 預設 30 天前，`monthly` 預設 12 個月前",
+        "start_date": "起始日期（`yyyy-mm-dd`，或月報 dt 那樣的 `yyyy-mm` 月份）。`daily` 預設 30 天前，`monthly` 預設 12 個月前",
         "limit": "返回條數。`daily` 預設 30，`monthly` 預設 12"
       }
     },
@@ -517,14 +517,14 @@
     },
     "dividend": {
       "title": "派息歷史",
-      "description": "獲取該證券的派息歷史，返回 {total, list: [{id, desc, counter_id, record_date, ex_date, payment_date}]}；金額只在 desc 文本中。美股賬戶查詢 `.US` 標的會得到美股專屬變體（如 dividend_yield_ttm 為百分比數值：0.34 代表 0.34%）。區域由賬戶自動識別",
+      "description": "獲取該證券的派息歷史，返回 {total, list: [{id, desc, counter_id, record_date, ex_date, payment_date (yyyy-mm-dd)}]}；金額只在 desc 文本中。美股賬戶查詢 `.US` 標的會得到美股專屬變體（如 dividend_yield_ttm 為百分比數值：0.34 代表 0.34%）。區域由賬戶自動識別",
       "properties": {
         "symbol": "證券代碼，例如 `\"700.HK\"`"
       }
     },
     "dividend_detail": {
       "title": "派息明細",
-      "description": "獲取詳細派息分紅方案，返回 list[]{desc, record_date, ex_date, payment_date}，最新在前。desc 為本地化的可讀方案文本（金額與貨幣寫在文本中，可能含換行）；沒有獨立的現金 / 股票分派金額欄位",
+      "description": "獲取詳細派息分紅方案，返回 list[]{desc, record_date, ex_date, payment_date (yyyy-mm-dd)}，最新在前。desc 為本地化的可讀方案文本（金額與貨幣寫在文本中，可能含換行）；沒有獨立的現金 / 股票分派金額欄位",
       "properties": {
         "symbol": "證券代碼，例如 `\"700.HK\"`"
       }
@@ -568,7 +568,7 @@
     },
     "finance_calendar": {
       "title": "財經日曆",
-      "description": "按日列出某一類別的預定事件：業績（report）、CPI、非農、利率決議等宏觀數據（macrodata）、派息、拆合股、IPO 或休市（closed）。單隻股票自身的事件請用 corp_action。start_date 預設今天（UTC），end_date 預設 start_date 加 7 天；每次最多 31 天（更長時返回首 31 天並帶 partial: true）。只關心一個市場時請傳 market：不篩選的業績數據會被截斷。返回 {list[]{date, count, infos[]}}；infos 少於 count 表示當天不完整。date 是 UTC+8 的日期（美東中午之後的美股事件會落在後一天），按 infos[].datetime 判斷當地日期。report、macrodata、closed 的時間為市場當地時間，其餘為 UTC。",
+      "description": "按日列出某一類別的預定事件：業績（report）、CPI、非農、利率決議等宏觀數據（macrodata）、派息、拆合股、IPO 或休市（closed）。單隻股票自身的事件請用 corp_action。start_date 預設今天（UTC），end_date 預設 start_date 加 7 天；每次最多 31 天（更長時返回首 31 天並帶 partial: true）。只關心一個市場時請傳 market：不篩選的業績數據會被截斷。返回 {list[]{date, count, infos[]}}；infos 少於 count 表示當天不完整。date 是 UTC+8 的日期（美東中午之後的美股事件會落在後一天），按 infos[].datetime 判斷當地日期。infos[].date 是展示文字，比較時用 datetime。report、macrodata、closed 的時間為市場當地時間，其餘為 UTC。",
       "properties": {
         "market": "可選市場篩選：HK、US、CN、SG、JP、UK、DE、AU，省略則包含所有市場",
         "start_date": "起始日期（`YYYY-MM-DD`，含當日），預設為今天（UTC）",
@@ -784,7 +784,7 @@
     },
     "institution_rating": {
       "title": "機構評級",
-      "description": "獲取機構評級彙總，返回 analyst{evaluate{buy, over, hold, under, sell, no_opinion, total}, target{highest_price, lowest_price, prev_close}, industry_name, industry_rank, industry_total} 及 instratings{recommend（一致評級）, target（一致平均目標價）, change（目標價相對現價的上漲空間，%）, updated_at}。若兩個上游調用之一失敗，仍返回另一半數據，並在 warnings[] 中註明缺失部分",
+      "description": "獲取機構評級彙總，返回 analyst{evaluate{buy, over, hold, under, sell, no_opinion, total}, target{highest_price, lowest_price, prev_close}, industry_name, industry_rank, industry_total} 及 instratings{recommend（一致評級）, target（一致平均目標價）, change（目標價相對現價的上漲空間，%）, updated_at (yyyy-mm-dd)}。若兩個上游調用之一失敗，仍返回另一半數據，並在 warnings[] 中註明缺失部分",
       "properties": {
         "symbol": "證券代碼，例如 `\"700.HK\"`"
       }

@@ -2102,10 +2102,11 @@ fn complete_result(response: CallToolResponse) -> CallToolResult {
     }
 }
 
-/// Rewrite the date-only fields of a successful result to ISO, in its JSON text
-/// and its structured content alike (each on its own, so a summary text beside
-/// structured data still gets its data rewritten). An error, or text that is
-/// not JSON, is returned as it is.
+/// Rewrite the date-only fields of a successful result to ISO, in every text
+/// block that is JSON (a tool may put a note before its data) and in its
+/// structured content, which is what `_jq` filters when present (see
+/// `jq::take_input`); `attach_structured` later rebuilds the client's copy
+/// from the text. An error, or text that is not JSON, is returned as it is.
 fn iso_dates(mut result: CallToolResult) -> CallToolResult {
     if result.is_error == Some(true) {
         return result;
@@ -2113,14 +2114,16 @@ fn iso_dates(mut result: CallToolResult) -> CallToolResult {
     if let Some(structured) = result.structured_content.as_mut() {
         support::iso_date::normalize(structured);
     }
-    let Some(text) = result.content.first().and_then(|block| block.as_text()) else {
-        return result;
-    };
-    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&text.text) else {
-        return result;
-    };
-    if support::iso_date::normalize(&mut value) {
-        result.content[0] = ContentBlock::text(value.to_string());
+    for block in &mut result.content {
+        let Some(text) = block.as_text() else {
+            continue;
+        };
+        let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&text.text) else {
+            continue;
+        };
+        if support::iso_date::normalize(&mut value) {
+            *block = ContentBlock::text(value.to_string());
+        }
     }
     result
 }
@@ -4299,7 +4302,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::InstitutionRatingResponse>(),
-        description = "Get institution rating summary. Returns analyst{evaluate{buy, over, hold, under, sell, no_opinion, total}, target{highest_price, lowest_price, prev_close}, industry_name, industry_rank, industry_total} and instratings{recommend (consensus recommendation), target (consensus mean target price), change (upside of target vs. the current price, %), updated_at}. If one of the two upstream calls fails, the other half is still returned with warnings[] naming what is missing."
+        description = "Get institution rating summary. Returns analyst{evaluate{buy, over, hold, under, sell, no_opinion, total}, target{highest_price, lowest_price, prev_close}, industry_name, industry_rank, industry_total} and instratings{recommend (consensus recommendation), target (consensus mean target price), change (upside of target vs. the current price, %), updated_at (yyyy-mm-dd)}. If one of the two upstream calls fails, the other half is still returned with warnings[] naming what is missing."
     )]
     async fn institution_rating(
         &self,
@@ -4347,7 +4350,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::DividendResponse>(),
-        description = "Get dividend history for the symbol. Returns {total, list: [{id, desc, counter_id, record_date, ex_date, payment_date}]}; the amount is only in the desc text. US accounts querying a .US symbol get a US-specific variant (e.g. dividend_yield_ttm is a percent value: 0.34 means 0.34%). The region is detected from the account automatically."
+        description = "Get dividend history for the symbol. Returns {total, list: [{id, desc, counter_id, record_date, ex_date, payment_date (yyyy-mm-dd)}]}; the amount is only in the desc text. US accounts querying a .US symbol get a US-specific variant (e.g. dividend_yield_ttm is a percent value: 0.34 means 0.34%). The region is detected from the account automatically."
     )]
     async fn dividend(
         &self,
@@ -4371,7 +4374,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::DividendDetailResponse>(),
-        description = "Get detailed dividend distribution schemes. Returns list[]{desc, record_date, ex_date, payment_date}, newest first. desc is the localized human-readable scheme (amount and currency in text, may contain a newline); there are no separate cash/stock amount fields."
+        description = "Get detailed dividend distribution schemes. Returns list[]{desc, record_date, ex_date, payment_date (yyyy-mm-dd)}, newest first. desc is the localized human-readable scheme (amount and currency in text, may contain a newline); there are no separate cash/stock amount fields."
     )]
     async fn dividend_detail(
         &self,
@@ -4895,7 +4898,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::market::FinanceCalendarResponse>(),
-        description = "List scheduled events by day for one category: earnings (report), macro data (macrodata), dividends, splits, IPOs or market closures (closed). For one stock's own events use corp_action. start_date defaults to today (UTC), end_date to start_date + 7 days; at most 31 days per call (longer: the first 31 with partial: true). Pass market if only one matters: unfiltered earnings get truncated. Returns {list[]{date, count, infos[]}}; fewer infos than count: incomplete day. date is a UTC+8 day (US events after noon ET fall a day later). Times are market-local for report, macrodata, closed, else UTC."
+        description = "Scheduled events by day for one category: earnings (report), macro data (macrodata), dividends, splits, IPOs or market closures (closed); one stock's events: corp_action. start_date defaults to today (UTC), end_date to 7 days later; at most 31 days per call (longer: first 31, partial: true). Pass market: unfiltered earnings get truncated. Returns {list[]{date, count, infos[]}}; fewer infos than count: incomplete day. date is a UTC+8 day (US events after noon ET fall a day later); infos[].date is display text, compare datetime. Times are market-local for report, macrodata, closed, else UTC."
     )]
     async fn finance_calendar(
         &self,
@@ -8540,8 +8543,9 @@ mod tests {
         }));
     }
 
-    /// Every successful result reaches `_jq` and the client with ISO dates; an
-    /// error envelope is left as it is.
+    /// Every successful result reaches `_jq` and the client with ISO dates, in
+    /// each JSON text block (a note before the data is skipped); an error
+    /// envelope is left as it is.
     #[test]
     fn results_carry_iso_dates() {
         use rmcp::model::{CallToolResult, ContentBlock as Content};
@@ -8556,8 +8560,25 @@ mod tests {
         assert_eq!(text["list"][0]["dt"], "2024-01-15");
         assert_eq!(text["list"][0]["desc"], "20261201", "not a date field");
         assert_eq!(
-            ok.structured_content.expect("kept")["list"][0]["ex_date"],
+            ok.structured_content.expect("kept, as _jq reads it")["list"][0]["ex_date"],
             "2026-12-01"
+        );
+
+        let noted = CallToolResult::success(vec![
+            Content::text("Showing the first 20 rows."),
+            Content::text(body),
+        ]);
+        let noted = super::complete_result(rmcp::model::CallToolResponse::Complete(noted));
+        assert_eq!(
+            noted.content[0].as_text().expect("a text block").text,
+            "Showing the first 20 rows."
+        );
+        let data: serde_json::Value =
+            serde_json::from_str(&noted.content[1].as_text().expect("a text block").text)
+                .expect("still json");
+        assert_eq!(
+            data["list"][0]["ex_date"], "2026-12-01",
+            "data after a note"
         );
 
         let error = CallToolResult::error(vec![Content::text(r#"{"date":"20261201"}"#)]);

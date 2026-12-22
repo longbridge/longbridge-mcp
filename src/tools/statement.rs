@@ -15,7 +15,7 @@ pub struct StatementListParam {
     /// Statement type.
     #[schemars(extend("enum" = STATEMENT_TYPE_VALUES, "default" = "daily"))]
     pub statement_type: Option<String>,
-    /// Start date (yyyy-mm-dd). Defaults to 30 days ago for daily statements or 12 months ago for monthly ones.
+    /// Start date (yyyy-mm-dd, or a yyyy-mm month as monthly statements' dt reads). Defaults to 30 days ago for daily statements or 12 months ago for monthly ones.
     pub start_date: Option<String>,
     /// Number of records to return. Defaults to 30 for daily statements or 12 for monthly ones.
     ///
@@ -56,15 +56,7 @@ pub async fn statement_list(
     };
 
     let start_date: i32 = if let Some(ref s) = p.start_date {
-        let parts: Vec<&str> = s.split('-').collect();
-        if parts.len() == 3 {
-            let y: i32 = parts[0].parse().unwrap_or(2024);
-            let m: i32 = parts[1].parse().unwrap_or(1);
-            let d: i32 = parts[2].parse().unwrap_or(1);
-            y * 10000 + m * 100 + d
-        } else {
-            1
-        }
+        statement_start(s)?
     } else {
         let now = OffsetDateTime::now_utc();
         if is_monthly {
@@ -99,6 +91,29 @@ pub async fn statement_list(
     tool_json(&value)
 }
 
+/// `start_date` as the `yyyymmdd` upstream takes: a `yyyy-mm-dd` day, or a
+/// `yyyy-mm` month (as `statement_list` returns a monthly statement's `dt`)
+/// from its first day.
+fn statement_start(text: &str) -> Result<i32, McpError> {
+    let text = text.trim();
+    let day = if text.len() == 7 {
+        format!("{text}-01")
+    } else {
+        text.to_string()
+    };
+    let date = time::Date::parse(
+        &day,
+        time::macros::format_description!("[year]-[month]-[day]"),
+    )
+    .map_err(|e| {
+        McpError::invalid_params(
+            format!("invalid start_date '{text}': {e}; expected yyyy-mm-dd or yyyy-mm"),
+            None,
+        )
+    })?;
+    Ok(date.year() * 10000 + i32::from(date.month() as u8) * 100 + i32::from(date.day()))
+}
+
 /// A statement date as text: a daily statement's `yyyymmdd` as
 /// `yyyy-mm-dd`, a monthly statement's `yyyymm` as `yyyy-mm`; anything else
 /// as its digits.
@@ -127,6 +142,15 @@ pub async fn statement_export(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_date_takes_a_day_or_a_month() {
+        assert_eq!(statement_start("2026-10-20").expect("a day"), 20261020);
+        assert_eq!(statement_start("2025-12").expect("a month"), 20251201);
+        for bad in ["2025/12/01", "20251201", "2025-13", "Dec 2025", ""] {
+            assert!(statement_start(bad).is_err(), "{bad:?} is refused");
+        }
+    }
 
     #[test]
     fn statement_dates_are_iso() {

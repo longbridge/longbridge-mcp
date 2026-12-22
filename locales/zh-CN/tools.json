@@ -116,7 +116,7 @@
       "description": "列出可获取的账户对账单（日报/月报），返回 {list[]{dt（对账单日期：日报为 yyyy-mm-dd，月报为 yyyy-mm）, file_key}}，用 file_key 调用 statement_export 下载",
       "properties": {
         "statement_type": "对账单类型：`\"daily\"`（默认，日报）或 `\"monthly\"`（月报）",
-        "start_date": "起始日期（`yyyy-mm-dd`）。`daily` 默认 30 天前，`monthly` 默认 12 个月前",
+        "start_date": "起始日期（`yyyy-mm-dd`，或月报 dt 那样的 `yyyy-mm` 月份）。`daily` 默认 30 天前，`monthly` 默认 12 个月前",
         "limit": "返回条数。`daily` 默认 30，`monthly` 默认 12"
       }
     },
@@ -517,14 +517,14 @@
     },
     "dividend": {
       "title": "派息历史",
-      "description": "获取证券的派息历史，返回 {total, list: [{id, desc, counter_id, record_date, ex_date, payment_date}]}；金额只在 desc 文本中。美股账户查询 `.US` 标的会得到美股专属变体（如 dividend_yield_ttm 为百分比数值：0.34 代表 0.34%）。区域由账户自动识别",
+      "description": "获取证券的派息历史，返回 {total, list: [{id, desc, counter_id, record_date, ex_date, payment_date（yyyy-mm-dd）}]}；金额只在 desc 文本中。美股账户查询 `.US` 标的会得到美股专属变体（如 dividend_yield_ttm 为百分比数值：0.34 代表 0.34%）。区域由账户自动识别",
       "properties": {
         "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "dividend_detail": {
       "title": "派息明细",
-      "description": "获取详细派息分配方案，返回 list[]{desc, record_date, ex_date, payment_date}，按时间由新到旧。desc 为本地化的可读方案文本（金额与币种写在文本中，可能含换行）；没有单独的现金/股票金额字段",
+      "description": "获取详细派息分配方案，返回 list[]{desc, record_date, ex_date, payment_date（yyyy-mm-dd）}，按时间由新到旧。desc 为本地化的可读方案文本（金额与币种写在文本中，可能含换行）；没有单独的现金/股票金额字段",
       "properties": {
         "symbol": "证券代码，例如 `\"700.HK\"`"
       }
@@ -568,7 +568,7 @@
     },
     "finance_calendar": {
       "title": "财经日历",
-      "description": "按日列出某一类别的预定事件：财报（report）、CPI、非农、利率决议等宏观数据（macrodata）、分红、拆合股、IPO 或休市（closed）。单只股票自身的事件请用 corp_action。start_date 默认今天（UTC），end_date 默认 start_date 加 7 天；每次最多 31 天（更长时返回前 31 天并带 partial: true）。只关心一个市场时请传 market：不筛选的财报数据会被截断。返回 {list[]{date, count, infos[]}}；infos 少于 count 表示当天不完整。date 是 UTC+8 的日期（美东中午之后的美股事件会落在后一天），按 infos[].datetime 判断当地日期。report、macrodata、closed 的时间为市场当地时间，其余为 UTC。",
+      "description": "按日列出某一类别的预定事件：财报（report）、CPI、非农、利率决议等宏观数据（macrodata）、分红、拆合股、IPO 或休市（closed）。单只股票自身的事件请用 corp_action。start_date 默认今天（UTC），end_date 默认 start_date 加 7 天；每次最多 31 天（更长时返回前 31 天并带 partial: true）。只关心一个市场时请传 market：不筛选的财报数据会被截断。返回 {list[]{date, count, infos[]}}；infos 少于 count 表示当天不完整。date 是 UTC+8 的日期（美东中午之后的美股事件会落在后一天），按 infos[].datetime 判断当地日期；infos[].date 是展示文字，比较时用 datetime。report、macrodata、closed 的时间为市场当地时间，其余为 UTC。",
       "properties": {
         "market": "可选的市场过滤：HK、US、CN、SG、JP、UK、DE、AU，省略则包含所有市场",
         "start_date": "起始日期（`yyyy-mm-dd`，含当日），可选，默认为今天（UTC）",
@@ -784,7 +784,7 @@
     },
     "institution_rating": {
       "title": "机构评级",
-      "description": "获取机构评级汇总，返回 analyst{evaluate{buy, over, hold, under, sell, no_opinion, total}, target{highest_price, lowest_price, prev_close}, industry_name, industry_rank, industry_total} 及 instratings{recommend（一致评级）, target（一致平均目标价）, change（目标价相对现价的上涨空间，%）, updated_at}。若两个上游调用之一失败，仍会返回另一半数据，并通过 warnings[] 说明缺失的部分",
+      "description": "获取机构评级汇总，返回 analyst{evaluate{buy, over, hold, under, sell, no_opinion, total}, target{highest_price, lowest_price, prev_close}, industry_name, industry_rank, industry_total} 及 instratings{recommend（一致评级）, target（一致平均目标价）, change（目标价相对现价的上涨空间，%）, updated_at（yyyy-mm-dd）}。若两个上游调用之一失败，仍会返回另一半数据，并通过 warnings[] 说明缺失的部分",
       "properties": {
         "symbol": "证券代码，例如 `\"700.HK\"`"
       }

@@ -116,7 +116,7 @@
       "description": "取得可能な口座の取引報告書（日次/月次）を一覧表示し、{list[]{dt（報告書日付：日次は yyyy-mm-dd、月次は yyyy-mm）, file_key}} を返します。file_key を使って statement_export を呼び出してダウンロードします",
       "properties": {
         "statement_type": "報告書の種類：`\"daily\"`（デフォルト、日次）または `\"monthly\"`（月次）",
-        "start_date": "開始日（`yyyy-mm-dd`）。`daily` はデフォルトで 30 日前、`monthly` はデフォルトで 12 か月前",
+        "start_date": "開始日（`yyyy-mm-dd`、または月次報告書の dt と同じ `yyyy-mm` の月）。`daily` はデフォルトで 30 日前、`monthly` は 12 か月前",
         "limit": "返却件数。`daily` はデフォルト 30、`monthly` はデフォルト 12"
       }
     },
@@ -517,14 +517,14 @@
     },
     "dividend": {
       "title": "配当履歴",
-      "description": "銘柄の配当履歴を取得し、{total, list: [{id, desc, counter_id, record_date, ex_date, payment_date}]} を返します。金額は desc のテキスト内にのみ記載されます。米国株アカウントで `.US` 銘柄を照会すると、米国株専用のバリアント（例：dividend_yield_ttm はパーセント値：0.34 は 0.34% を意味）が返されます。リージョンはアカウントから自動判別されます",
+      "description": "銘柄の配当履歴を取得し、{total, list: [{id, desc, counter_id, record_date, ex_date, payment_date (yyyy-mm-dd)}]} を返します。金額は desc のテキスト内にのみ記載されます。米国株アカウントで `.US` 銘柄を照会すると、米国株専用のバリアント（例：dividend_yield_ttm はパーセント値：0.34 は 0.34% を意味）が返されます。リージョンはアカウントから自動判別されます",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "dividend_detail": {
       "title": "配当明細",
-      "description": "詳細な配当方案を取得し、list[]{desc, record_date, ex_date, payment_date} を新しい順に返します。desc はローカライズされた可読な方案テキストです（金額と通貨はテキスト内に記載され、改行を含む場合があります）。現金・株式の金額を示す個別フィールドはありません",
+      "description": "詳細な配当方案を取得し、list[]{desc, record_date, ex_date, payment_date (yyyy-mm-dd)} を新しい順に返します。desc はローカライズされた可読な方案テキストです（金額と通貨はテキスト内に記載され、改行を含む場合があります）。現金・株式の金額を示す個別フィールドはありません",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
@@ -568,7 +568,7 @@
     },
     "finance_calendar": {
       "title": "経済カレンダー",
-      "description": "1 つのカテゴリの予定イベントを日ごとに一覧します：決算（report）、CPI・雇用統計・政策金利などのマクロ指標（macrodata）、配当、株式分割・併合、IPO、休場（closed）。個別銘柄自身のイベントには corp_action を使ってください。start_date の既定は今日（UTC）、end_date の既定は start_date の 7 日後。1 回で最大 31 日（それより長いと最初の 31 日を partial: true 付きで返します）。1 市場だけが対象なら market を指定してください：絞り込まない決算データは切り詰められます。返り値は {list[]{date, count, infos[]}}。infos が count より少ない日は不完全です。date は UTC+8 の日付です（米東部時間の正午以降の米国イベントは翌日に入ります）。現地の日付は infos[].datetime で判断してください。report、macrodata、closed の時刻は市場の現地時間、その他は UTC です。",
+      "description": "1 つのカテゴリの予定イベントを日ごとに一覧します：決算（report）、CPI・雇用統計・政策金利などのマクロ指標（macrodata）、配当、株式分割・併合、IPO、休場（closed）。個別銘柄自身のイベントには corp_action を使ってください。start_date の既定は今日（UTC）、end_date の既定は start_date の 7 日後。1 回で最大 31 日（それより長いと最初の 31 日を partial: true 付きで返します）。1 市場だけが対象なら market を指定してください：絞り込まない決算データは切り詰められます。返り値は {list[]{date, count, infos[]}}。infos が count より少ない日は不完全です。date は UTC+8 の日付です（米東部時間の正午以降の米国イベントは翌日に入ります）。現地の日付は infos[].datetime で判断してください。infos[].date は表示用テキストのため、比較には datetime を使ってください。report、macrodata、closed の時刻は市場の現地時間、その他は UTC です。",
       "properties": {
         "market": "任意の市場フィルター：HK、US、CN、SG、JP、UK、DE、AU。省略するとすべての市場を含みます",
         "start_date": "開始日（`yyyy-mm-dd`、当日を含む）。任意で、デフォルトは今日（UTC）です",
@@ -784,7 +784,7 @@
     },
     "institution_rating": {
       "title": "機関投資家レーティング",
-      "description": "機関投資家レーティングのサマリーを取得します。analyst{evaluate{buy, over, hold, under, sell, no_opinion, total}, target{highest_price, lowest_price, prev_close}, industry_name, industry_rank, industry_total} および instratings{recommend（コンセンサスレーティング）, target（コンセンサス平均目標株価）, change（目標株価の現在値に対する上昇余地、%）, updated_at} を返します。2つの上流呼び出しのうち一方が失敗した場合でも、もう一方のデータは返され、欠落部分は warnings[] で示されます",
+      "description": "機関投資家レーティングのサマリーを取得します。analyst{evaluate{buy, over, hold, under, sell, no_opinion, total}, target{highest_price, lowest_price, prev_close}, industry_name, industry_rank, industry_total} および instratings{recommend（コンセンサスレーティング）, target（コンセンサス平均目標株価）, change（目標株価の現在値に対する上昇余地、%）, updated_at (yyyy-mm-dd)} を返します。2つの上流呼び出しのうち一方が失敗した場合でも、もう一方のデータは返され、欠落部分は warnings[] で示されます",
       "properties": {
         "symbol": "銘柄コード（例：`\"700.HK\"`）"
       }

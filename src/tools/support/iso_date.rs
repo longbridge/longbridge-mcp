@@ -8,8 +8,9 @@
 //! result is normalized here, before `_jq` runs, so all of them read
 //! `2026-12-01`.
 //!
-//! Only fields whose name says they hold a date or a time are touched (`dt`, a
-//! name containing `date`, ending in `_dt` or `_at`, or `fp_start` / `fp_end`),
+//! Only fields whose name says they hold a date or a time are touched (a name
+//! with a `date`, `dates` or `dt` word between underscores, one ending in `_at`,
+//! or `fp_start` / `fp_end`),
 //! and only values that are exactly one of those date-only shapes and a real
 //! calendar date. Timestamps (RFC 3339 or epoch seconds), periods (`2026Q3`),
 //! years and anything else pass through unchanged.
@@ -40,12 +41,13 @@ pub fn normalize(value: &mut Value) -> bool {
     }
 }
 
-/// A field name that can hold a calendar date. `_at` fields are mostly
-/// timestamps, which no date shape matches; a few carry a bare date.
+/// A field name that can hold a calendar date: one with a `date`, `dates` or
+/// `dt` word (`date`, `ex_date`, `date_format`, `expiry_dates`, `ipo_dt`, not
+/// `update_time`), one ending in `_at` (mostly timestamps, which no date shape
+/// matches; a few carry a bare date), or the fiscal period bounds.
 fn is_date_key(key: &str) -> bool {
-    key == "dt"
-        || key.contains("date")
-        || key.ends_with("_dt")
+    key.split('_')
+        .any(|word| matches!(word, "date" | "dates" | "dt"))
         || key.ends_with("_at")
         || key == "fp_start"
         || key == "fp_end"
@@ -165,6 +167,7 @@ mod tests {
             "statements": {"list": [{"dt": 20240115, "file_key": "k"}]},
             "ipo": {"ipo_dt": "20261210"},
             "risk": {"pi_end_at": 20271231},
+            "fund": {"last_update_time": "20261218", "update_count": 20261201},
             "rating": {"updated_at": "Dec 21, 2026", "created_at": "2026-12-21T09:56:04Z", "end_at": "1641484800"},
             "nav": [{"date_format": "2026.12.18", "fp_start": "2026.06.30", "filing_date": "09/30/2026"}],
             "expiry_dates": ["20261218"],
