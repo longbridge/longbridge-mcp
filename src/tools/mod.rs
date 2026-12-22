@@ -1490,9 +1490,10 @@ fn restricted_version(ctx: &RequestContext<RoleServer>) -> Option<RestrictedVers
 const ERROR_INSTRUCTIONS: &str = "On failure, tools return a JSON envelope with `error_code`, `error_reason` (what went wrong, e.g. `no_data`, `scope_missing`, `history_quota_exhausted`) and `recoverable`, which says what to do next: `reauth` (re-authenticate, then retry), `backoff` (wait, then retry), `fix_params` (fix the arguments, then retry) or `none` (do not retry; tell the user). `retryable` only says whether the identical call could succeed later; `retryable: false` with `fix_params` still means fix the arguments and call again.";
 
 const PUBLIC_INSTRUCTIONS: &str = "Public market-data endpoint — login-free market data for US, \
-     HK, A-share, and SG markets: quotes, charts, order-book depth, fundamentals, valuations, \
-     analyst research, news, filings and screeners. No account, portfolio, order or watchlist \
-     access. On a rate-limit error, wait before retrying.";
+     HK and A-share markets: quotes, charts, order-book depth, fundamentals, valuations, \
+     analyst research, news, filings and screeners. Singapore (.SG) securities have reference \
+     data and fundamentals but no real-time quotes, charts or depth here. No account, portfolio, \
+     order or watchlist access. On a rate-limit error, wait before retrying.";
 
 /// How a failed call is reported on `/public`, where nobody signs in, so
 /// there is nothing to re-authorize.
@@ -7960,11 +7961,13 @@ impl ServerHandler for Longbridge {
             info.instructions = Some(match version {
                 RestrictedVersion::V2 => {
                     format!(
-                        "Longbridge MCP — market analysis and portfolio insight for US, HK, A-share, \
-                     and SG markets. Provides live quotes, charts, order-book depth, fundamentals, \
+                        "Longbridge MCP — market analysis and portfolio insight for US, HK and \
+                     A-share markets. Provides live quotes, charts, order-book depth, fundamentals, \
                      valuations, analyst research, news, filings, screeners, watchlists, and \
                      read-only account, portfolio, and order history. Does not place, modify, or \
-                     cancel orders. {ERROR_INSTRUCTIONS}"
+                     cancel orders. Singapore (.SG) securities have reference data and \
+                     fundamentals but no real-time quotes, charts or depth here. \
+                     {ERROR_INSTRUCTIONS}"
                     )
                 }
                 RestrictedVersion::Public => {
