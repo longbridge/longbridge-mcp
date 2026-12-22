@@ -1253,15 +1253,7 @@ impl McpContext {
         if Self::papertrading_requested(&self.extra_headers) {
             config = config.enable_papertrading();
         }
-        let lang = self.accept_language();
-        let lb_lang = if lang.contains("zh-CN") || lang.contains("zh-Hans") {
-            longbridge::Language::ZH_CN
-        } else if lang.contains("zh") {
-            longbridge::Language::ZH_HK
-        } else {
-            longbridge::Language::EN
-        };
-        config = config.language(lb_lang);
+        config = config.language(sdk_language(self.accept_language()));
         // Tag the originating tool so server-side stats can attribute Context
         // (REST + WS upgrade) requests per tool, mirroring the CLI's x-cli-cmd.
         if let Ok(tool) = CURRENT_TOOL.try_with(|t| *t) {
@@ -1276,9 +1268,9 @@ impl McpContext {
     /// the SDK, which resolves REST and each WS URL independently — so they only
     /// stay co-located if the deployment configures its upstreams consistently.
     /// The language upstream answers in: the client's `accept-language`, or
-    /// [`DEFAULT_ACCEPT_LANGUAGE`] when it sent none. Most MCP clients
-    /// (ChatGPT, Claude, Claude Code) send none, and upstream's own default is
-    /// Chinese, which an English-speaking model then has to translate.
+    /// [`DEFAULT_ACCEPT_LANGUAGE`] when it names none. Without one, upstream's
+    /// own default is Chinese, which a model answering in English then has to
+    /// translate.
     pub fn accept_language(&self) -> &str {
         self.language
             .as_deref()
@@ -1410,10 +1402,39 @@ const SKIP_FORWARD_HEADERS: &[&str] = &[
 /// `accept-language` (see [`McpContext::accept_language`]).
 pub const DEFAULT_ACCEPT_LANGUAGE: &str = "en";
 
-/// Whether an `accept-language` value names a language rather than "any".
+/// Whether an `accept-language` value names a language rather than "any":
+/// its first, preferred tag is neither empty nor `*`.
 fn names_a_language(value: &str) -> bool {
-    let value = value.trim();
-    !value.is_empty() && value != "*"
+    let tag = preferred_language_tag(value);
+    !tag.is_empty() && tag != "*"
+}
+
+/// The first, preferred tag of an `accept-language` value
+/// (`en-US,en;q=0.9,zh-CN;q=0.8` → `en-US`).
+fn preferred_language_tag(value: &str) -> &str {
+    value
+        .split(',')
+        .next()
+        .unwrap_or_default()
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+}
+
+/// The SDK language for an `accept-language` value, by its preferred tag, so
+/// the quote and trade contexts answer in the language upstream picks for the
+/// REST calls that forward the same header. A value listing Chinese only as a
+/// fallback (`en-US,en;q=0.9,zh-CN;q=0.8`) is English.
+fn sdk_language(value: &str) -> longbridge::Language {
+    let tag = preferred_language_tag(value).to_ascii_lowercase();
+    if tag.starts_with("zh-cn") || tag.starts_with("zh-hans") || tag == "zh-sg" {
+        longbridge::Language::ZH_CN
+    } else if tag.starts_with("zh") {
+        longbridge::Language::ZH_HK
+    } else {
+        longbridge::Language::EN
+    }
 }
 
 /// The only request headers `/public` forwards upstream. Its caller is a
@@ -8570,6 +8591,26 @@ mod tests {
         let ctx = ctx_with_language(Some("zh-CN"));
         assert_eq!(ctx.accept_language(), "zh-CN");
         assert!(ctx.client_sent_language());
+    }
+
+    /// The SDK contexts follow the preferred tag, as upstream does for the
+    /// forwarded header: Chinese listed only as a fallback is not Chinese.
+    #[test]
+    fn sdk_language_follows_the_preferred_tag() {
+        use longbridge::Language;
+        for (header, expected) in [
+            ("en-US,en;q=0.9,zh-CN;q=0.8", Language::EN),
+            ("zh-CN,zh;q=0.9,en;q=0.8", Language::ZH_CN),
+            ("zh-Hans", Language::ZH_CN),
+            ("zh-HK", Language::ZH_HK),
+            ("zh-TW,zh;q=0.9", Language::ZH_HK),
+            ("ja-JP", Language::EN),
+            ("en", Language::EN),
+        ] {
+            assert_eq!(super::sdk_language(header), expected, "{header}");
+        }
+        assert!(!super::names_a_language("*;q=0.5"));
+        assert!(super::names_a_language("en-US,*;q=0.1"));
     }
 
     fn ctx_with_ua(ua: Option<&str>) -> super::McpContext {
