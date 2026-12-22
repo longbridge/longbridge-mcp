@@ -1055,7 +1055,13 @@ mod tests {
             ("min_1", Period::OneMinute),
             ("MIN_15", Period::FifteenMinute),
             ("min30", Period::ThirtyMinute),
+            // The spellings the match arms this function replaced used to
+            // accept; they must keep working.
+            ("1min", Period::OneMinute),
             ("5min", Period::FiveMinute),
+            ("15min", Period::FifteenMinute),
+            ("30min", Period::ThirtyMinute),
+            ("60min", Period::SixtyMinute),
             ("5mins", Period::FiveMinute),
             ("15_min", Period::FifteenMinute),
             ("1minute", Period::OneMinute),
