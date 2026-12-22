@@ -78,25 +78,84 @@ fn default_metrics_bind(bind: SocketAddr, tls: bool) -> SocketAddr {
     SocketAddr::new(ip, DEFAULT_METRICS_PORT)
 }
 
-/// The metrics listener's address (CLI > config file > default), or `None`
+/// Where the metrics listener binds, and whether that address was asked for
+/// (CLI or config file) rather than defaulted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MetricsTarget {
+    pub addr: SocketAddr,
+    pub explicit: bool,
+}
+
+/// The metrics listener's target (CLI > config file > default), or `None`
 /// when it is turned off.
 fn resolve_metrics_bind(
     cli: Option<MetricsBind>,
     file: Option<MetricsBind>,
     bind: SocketAddr,
     tls: bool,
-) -> Option<SocketAddr> {
+) -> Option<MetricsTarget> {
     match cli.or(file) {
         Some(MetricsBind::Off) => None,
-        Some(MetricsBind::At(addr)) => Some(addr),
-        None => Some(default_metrics_bind(bind, tls)),
+        Some(MetricsBind::At(addr)) => Some(MetricsTarget {
+            addr,
+            explicit: true,
+        }),
+        None => Some(MetricsTarget {
+            addr: default_metrics_bind(bind, tls),
+            explicit: false,
+        }),
     }
 }
 
 /// Whether two listeners would claim the same port: the same port on the
-/// same IP, or on any IP when either is a wildcard address.
+/// same IP (an IPv4-mapped IPv6 address counts as its IPv4 address), or on
+/// any IP when either is a wildcard. Port 0 (a port the OS picks) never
+/// overlaps.
 fn listeners_overlap(a: SocketAddr, b: SocketAddr) -> bool {
-    a.port() == b.port() && (a.ip() == b.ip() || a.ip().is_unspecified() || b.ip().is_unspecified())
+    if a.port() == 0 || a.port() != b.port() {
+        return false;
+    }
+    let (a, b) = (a.ip().to_canonical(), b.ip().to_canonical());
+    a == b || a.is_unspecified() || b.is_unspecified()
+}
+
+/// Checks, binds and starts the metrics listener, returning the startup
+/// banner's status for it. An address overlapping the public listener, or an
+/// explicitly requested one that cannot be bound, is an error that stops
+/// startup; a defaulted address that cannot be bound leaves the server
+/// running without metrics.
+async fn start_metrics_listener(
+    target: Option<MetricsTarget>,
+    public: SocketAddr,
+) -> anyhow::Result<String> {
+    let Some(MetricsTarget { addr, explicit }) = target else {
+        return Ok("off".to_string());
+    };
+    if listeners_overlap(addr, public) {
+        anyhow::bail!(
+            "--metrics-bind {addr} overlaps --bind {public}; choose another port, or pass --metrics-bind off"
+        );
+    }
+    let listener = match TcpListener::bind(addr).await {
+        Ok(listener) => listener,
+        Err(err) if explicit => {
+            return Err(anyhow::Error::new(err).context(format!(
+                "--metrics-bind {addr} could not be bound; choose another address, or pass --metrics-bind off"
+            )));
+        }
+        Err(err) => {
+            tracing::error!(error = %err, %addr, "metrics listener failed to bind; serving without metrics");
+            return Ok(format!("unavailable (could not bind {addr})"));
+        }
+    };
+    let bound = listener.local_addr().unwrap_or(addr);
+    tracing::info!("metrics on http://{bound}/metrics");
+    tokio::spawn(async move {
+        if let Err(err) = axum::serve(listener, crate::metrics::router()).await {
+            tracing::error!(error = %err, "metrics listener stopped");
+        }
+    });
+    Ok(format!("http://{bound}/metrics"))
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -158,7 +217,7 @@ struct Cli {
 pub struct AppConfig {
     pub bind: SocketAddr,
     /// `None` when the metrics listener is turned off.
-    pub metrics_bind: Option<SocketAddr>,
+    pub metrics_bind: Option<MetricsTarget>,
     pub base_url: String,
     pub log_dir: Option<PathBuf>,
     pub tls_cert: Option<PathBuf>,
@@ -386,43 +445,9 @@ async fn serve() -> anyhow::Result<()> {
     let app =
         auth::create_router(app_state.clone()).layer(tower_http::cors::CorsLayer::permissive());
 
-    // `/metrics` is served only here, on its own listener, never on the
-    // public one. It is bound before the banner so the banner tells the
-    // truth; a listener that cannot bind leaves the server running without
-    // metrics rather than taking it down.
-    if let Some(metrics_bind) = config.metrics_bind
-        && listeners_overlap(metrics_bind, config.bind)
-    {
-        anyhow::bail!(
-            "--metrics-bind {metrics_bind} overlaps --bind {}; choose another port, or pass --metrics-bind off",
-            config.bind
-        );
-    }
-    let metrics_listener = match config.metrics_bind {
-        Some(metrics_bind) => match TcpListener::bind(metrics_bind).await {
-            Ok(listener) => {
-                tracing::info!("metrics on http://{metrics_bind}/metrics");
-                Some(listener)
-            }
-            Err(err) => {
-                tracing::error!(error = %err, %metrics_bind, "metrics listener failed to bind");
-                None
-            }
-        },
-        None => None,
-    };
-    let metrics_status = match (config.metrics_bind, metrics_listener.is_some()) {
-        (Some(addr), true) => format!("http://{addr}/metrics"),
-        (Some(addr), false) => format!("unavailable (could not bind {addr})"),
-        (None, _) => "off".to_string(),
-    };
-    if let Some(listener) = metrics_listener {
-        tokio::spawn(async move {
-            if let Err(err) = axum::serve(listener, crate::metrics::router()).await {
-                tracing::error!(error = %err, "metrics listener stopped");
-            }
-        });
-    }
+    // `/metrics` is served only on its own listener, never on the public
+    // one. It is bound before the banner so the banner tells the truth.
+    let metrics_status = start_metrics_listener(config.metrics_bind, config.bind).await?;
 
     // Counts include all registered tools; authenticated clients on /mcp see one
     // fewer (the `authenticate` tool is only surfaced on the unauthenticated
@@ -486,23 +511,33 @@ mod tests {
     }
 
     /// CLI over config file over the default; `off` turns the listener off.
+    /// Only a defaulted address is marked as not explicit.
     #[test]
     fn metrics_bind_precedence() {
         let bind = addr("0.0.0.0:8000");
         let at = |v: &str| Some(MetricsBind::At(addr(v)));
+        let explicit = |v: &str| {
+            Some(MetricsTarget {
+                addr: addr(v),
+                explicit: true,
+            })
+        };
         assert_eq!(
             resolve_metrics_bind(None, None, bind, false),
-            Some(addr("0.0.0.0:9090")),
+            Some(MetricsTarget {
+                addr: addr("0.0.0.0:9090"),
+                explicit: false
+            }),
             "default"
         );
         assert_eq!(
             resolve_metrics_bind(None, at("10.0.0.1:9100"), bind, false),
-            Some(addr("10.0.0.1:9100")),
+            explicit("10.0.0.1:9100"),
             "config file"
         );
         assert_eq!(
             resolve_metrics_bind(at("127.0.0.1:9200"), at("10.0.0.1:9100"), bind, false),
-            Some(addr("127.0.0.1:9200")),
+            explicit("127.0.0.1:9200"),
             "CLI wins"
         );
         assert_eq!(
@@ -553,6 +588,99 @@ mod tests {
         assert!(
             !listeners_overlap(addr("127.0.0.1:8000"), addr("10.0.0.1:8000")),
             "different concrete IPs"
+        );
+        assert!(
+            listeners_overlap(addr("[::ffff:127.0.0.1]:8000"), addr("127.0.0.1:8000")),
+            "an IPv4-mapped address is its IPv4 address"
+        );
+        assert!(
+            listeners_overlap(addr("[::]:8000"), addr("0.0.0.0:8000")),
+            "IPv6 and IPv4 wildcards"
+        );
+        assert!(
+            !listeners_overlap(addr("127.0.0.1:0"), addr("127.0.0.1:0")),
+            "port 0 is picked by the OS, never shared"
+        );
+    }
+
+    fn target(value: &str, explicit: bool) -> Option<MetricsTarget> {
+        Some(MetricsTarget {
+            addr: addr(value),
+            explicit,
+        })
+    }
+
+    /// A started metrics listener answers `GET /metrics` with 200 and the
+    /// banner shows its real address.
+    #[tokio::test]
+    async fn started_metrics_listener_serves_metrics() {
+        let status = start_metrics_listener(target("127.0.0.1:0", true), addr("127.0.0.1:8000"))
+            .await
+            .expect("listener starts");
+        let bound = status
+            .strip_prefix("http://")
+            .and_then(|s| s.strip_suffix("/metrics"))
+            .expect("status is the metrics URL");
+        assert!(
+            !bound.ends_with(":0"),
+            "the banner shows the bound port: {status}"
+        );
+        let mut stream = tokio::net::TcpStream::connect(bound)
+            .await
+            .expect("connect to the metrics listener");
+        tokio::io::AsyncWriteExt::write_all(
+            &mut stream,
+            b"GET /metrics HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        )
+        .await
+        .expect("send request");
+        let mut response = Vec::new();
+        tokio::io::AsyncReadExt::read_to_end(&mut stream, &mut response)
+            .await
+            .expect("read response");
+        let response = String::from_utf8_lossy(&response);
+        assert!(
+            response.starts_with("HTTP/1.1 200"),
+            "metrics response: {response}"
+        );
+    }
+
+    /// `off`, an overlap with the public port, and a busy port: an explicit
+    /// address that cannot be bound stops startup, a defaulted one degrades.
+    #[tokio::test]
+    async fn metrics_listener_startup_outcomes() {
+        assert_eq!(
+            start_metrics_listener(None, addr("127.0.0.1:8000"))
+                .await
+                .expect("off is fine"),
+            "off",
+            "off"
+        );
+        let overlap =
+            start_metrics_listener(target("0.0.0.0:28001", true), addr("127.0.0.1:28001")).await;
+        assert!(
+            overlap
+                .expect_err("overlap is refused")
+                .to_string()
+                .contains("overlaps --bind"),
+            "overlap message"
+        );
+
+        let busy = std::net::TcpListener::bind("127.0.0.1:0").expect("occupy a port");
+        let busy_addr = busy.local_addr().expect("occupied address").to_string();
+        let explicit =
+            start_metrics_listener(target(&busy_addr, true), addr("127.0.0.1:8000")).await;
+        assert!(
+            format!("{:#}", explicit.expect_err("an explicit busy port fails"))
+                .contains("could not be bound"),
+            "explicit busy port message"
+        );
+        let defaulted = start_metrics_listener(target(&busy_addr, false), addr("127.0.0.1:8000"))
+            .await
+            .expect("a defaulted busy port degrades");
+        assert!(
+            defaulted.starts_with("unavailable (could not bind"),
+            "defaulted busy port status: {defaulted}"
         );
     }
 
