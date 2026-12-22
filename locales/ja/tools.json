@@ -748,20 +748,20 @@
         "symbol": "銘柄コード（例：`\"700.HK\"`）",
         "period": "ローソク足の期間：`1m`、`5m`、`15m`、`30m`、`60m`、`day`、`week`、`month`、`year`（デフォルト `day`）",
         "forward_adjust": "株式分割／配当に対して前方調整を行うか（デフォルト `false`、調整なし）",
-        "start_date": "開始日（`yyyy-mm-dd`）、任意",
-        "end_date": "終了日（`yyyy-mm-dd`）、任意",
+        "start_date": "開始日（`yyyy-mm-dd`）、取引所の取引日。足の `timestamp` などの日時を渡した場合は、書かれた日付をそのまま使います。任意",
+        "end_date": "終了日（`yyyy-mm-dd`）、取引所の取引日。足の `timestamp` などの日時を渡した場合は、書かれた日付をそのまま使います。任意",
         "trade_sessions": "取引セッション：`intraday`（通常取引時間のみ）または `all`（プレ・アフターマーケットを含む、デフォルト）"
       }
     },
     "history_candlesticks_by_offset": {
       "title": "過去のローソク足（オフセット指定）",
-      "description": "1 銘柄の基準時刻より前（既定）または後（forward=true）の OHLCV ローソク足を最大 count 本取得します。既知の足から前後にページ送りするときや、出来事の前後の値動きを見るときに使います。最新の足なら candlesticks、日付の期間なら history_candlesticks_by_date を使います。time を省略すると最新の足から始めます。candlesticks と同じ足の配列を返し、権限の上限が count より小さい場合は本数が少なくなります。candlesticks と口座の過去ローソク足の銘柄枠を共有し、枠を使い切ると新しい銘柄の照会は失敗します。相場または過去ローソク足の権限がない場合は error_code 付きのプレースホルダーを返します。",
+      "description": "1 銘柄の基準時刻まで（既定）または基準時刻から（forward=true）の OHLCV ローソク足を最大 count 本取得します。既知の足から前後にページ送りするときや、出来事の前後の値動きを見るときに使います。最新の足なら candlesticks、日付の期間なら history_candlesticks_by_date を使います。candlesticks と同じ足の配列を返し、権限の上限が count より小さい場合は本数が少なくなります。candlesticks と口座の過去ローソク足の銘柄枠を共有し、枠を使い切ると新しい銘柄の照会は失敗します。相場または過去ローソク足の権限がない場合は error_code 付きのプレースホルダーを返します。",
       "properties": {
         "symbol": "銘柄コード",
         "period": "ローソク足の期間：`1m`、`5m`、`15m`、`30m`、`60m`、`day`、`week`、`month`、`year`（デフォルト `day`）",
         "forward_adjust": "株式分割／配当に対して前方調整を行うか（デフォルト `false`、調整なし）",
         "forward": "照会方向：`true` は後方（未来方向）、`false` は前方（過去方向、デフォルト）",
-        "time": "基準時刻（`yyyy-mm-ddTHH:MM:SS`）。省略すると最新時刻を起点とします",
+        "time": "基準時刻（取引所の現地時間）：`yyyy-mm-ddTHH:MM:SS`（秒は無視）または `yyyy-mm-dd`（00:00）。これらのツールが返す足の `timestamp` はそのまま渡せます（取引所の時計が不明な暗号資産を除く）。それ以外の UTC オフセット（末尾の Z など）は拒否されます。基準時刻が足の開始時刻と一致する場合、その足は両方向で含まれます。足の途中の場合、過去方向はその足を含み、未来方向は次の足から始まります。日付のみはその日の 00:00 を意味します。1 日分の足は history_candlesticks_by_date で start_date = end_date を指定してください。省略すると最新の足から始めます。",
         "count": "ローソク足の本数（最大 1000、デフォルト 100）",
         "trade_sessions": "取引セッション：`intraday`（通常取引時間のみ）または `all`（プレ・アフターマーケットを含む、デフォルト）"
       }

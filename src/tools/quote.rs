@@ -119,7 +119,7 @@ pub struct HistoryCandlesticksByOffsetParam {
     /// Whether to query forward in time (true) or backward (false; default)
     #[serde(default, deserialize_with = "tolerant_bool")]
     pub forward: bool,
-    /// Reference datetime (yyyy-mm-ddTHH:MM:SS), omit to start from latest
+    /// Reference time in the exchange's local time: yyyy-mm-ddTHH:MM:SS (seconds ignored) or yyyy-mm-dd (00:00). A bar `timestamp` these tools return is accepted as is (not for crypto, whose exchange clock is unknown); any other UTC offset, such as a trailing Z, is rejected. At a bar's open time that bar is included in both directions; inside a bar, backward includes it and forward starts at the next bar. A bare date means 00:00 of that day; for one day's bars use history_candlesticks_by_date with start_date = end_date. Omit to start from the newest bar.
     pub time: Option<String>,
     /// Number of candlesticks (optional, max 1000; default 100)
     #[serde(
@@ -145,11 +145,11 @@ pub struct HistoryCandlesticksByDateParam {
     /// Whether to forward-adjust for splits/dividends (default: false / no adjust)
     #[serde(default, deserialize_with = "tolerant_bool")]
     pub forward_adjust: bool,
-    /// Start date (yyyy-mm-dd), optional
+    /// Start date (yyyy-mm-dd), the exchange's trading date; for a datetime such as a bar `timestamp`, the date as written is used. Optional
     // Published as `start` before the parameter dictionary.
     #[serde(alias = "start")]
     pub start_date: Option<String>,
-    /// End date (yyyy-mm-dd), optional
+    /// End date (yyyy-mm-dd), the exchange's trading date; for a datetime such as a bar `timestamp`, the date as written is used. Optional
     // Published as `end` before the parameter dictionary.
     #[serde(alias = "end")]
     pub end_date: Option<String>,
@@ -985,7 +985,7 @@ pub async fn history_candlesticks_by_offset(
     let adjust = parse::parse_adjust_type(p.forward_adjust);
     let sessions = parse::parse_trade_sessions(&p.trade_sessions)?;
     let time = match p.time {
-        Some(ref s) => Some(parse::parse_primitive_datetime(s)?),
+        Some(ref s) => Some(parse::parse_exchange_local_datetime(s, &p.symbol)?),
         None => None,
     };
     let (date_s, minute_s) = match time {
@@ -1043,11 +1043,11 @@ pub async fn history_candlesticks_by_date(
     let ymd = |d: time::Date| format!("{:04}{:02}{:02}", d.year(), d.month() as u8, d.day());
     let unbounded = p.start_date.is_none() && p.end_date.is_none();
     let start_s = match p.start_date {
-        Some(ref s) => ymd(parse::parse_date(s)?),
+        Some(ref s) => ymd(parse::parse_exchange_local_date(s)?),
         None => String::new(),
     };
     let end_s = match p.end_date {
-        Some(ref s) => ymd(parse::parse_date(s)?),
+        Some(ref s) => ymd(parse::parse_exchange_local_date(s)?),
         None => String::new(),
     };
     let client = mctx.create_http_client();

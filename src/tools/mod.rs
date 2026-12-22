@@ -309,7 +309,9 @@ fn tool_error(name: &str, err: &McpError) -> CallToolResult {
         } else {
             (
                 recoverable,
-                us_ap_only_hint(name, err).or_else(|| error_hint(err)),
+                us_ap_only_hint(name, err)
+                    .or_else(|| news_keyword_hint(name, err))
+                    .or_else(|| error_hint(err)),
             )
         };
     let envelope = serde_json::json!({
@@ -1820,6 +1822,20 @@ fn dc_region_rejection(name: &str, region: longbridge::DcRegion) -> (String, ser
         message = format!("{message} {}", us_alternative_for_ap_only_tool(name));
     }
     (message, data)
+}
+
+/// `news` takes a security symbol; a keyword or company name passed in its
+/// place comes back as an unknown symbol. Point the model at `news_search`
+/// instead of the generic hint, which tells it to give up.
+fn news_keyword_hint(name: &str, err: &McpError) -> Option<&'static str> {
+    let msg = err.message.to_lowercase();
+    let unknown_symbol = msg.contains("symbol not found") || msg.contains("invalid symbol");
+    (name == "news" && unknown_symbol).then_some(
+        "Hint: news takes one security symbol with its market suffix, e.g. AAPL.US or 700.HK. \
+         A bare ticker needs the suffix (TSLA -> TSLA.US); for a keyword, topic or company \
+         name, call news_search instead. A symbol with its suffix that is still not found is \
+         in a market news does not cover: tell the user rather than retrying spellings.",
+    )
 }
 
 /// The US alternative for `name` when `err` is a DC-region restriction of an
@@ -3399,7 +3415,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get up to count OHLCV candlesticks of one symbol before (default) or after (forward=true) a reference time. Use it to page through history from a known bar or read bars around an event; for the latest bars use candlesticks, for a date range history_candlesticks_by_date. Omit time to start from the newest bar. Returns the same bar array as candlesticks; fewer than count if the entitlement caps it. Fails once the history-candlestick symbol quota shared with candlesticks is used up for new symbols; without quote or history access it returns an error_code placeholder."
+        description = "Get up to count OHLCV candlesticks of one symbol ending at (default) or starting from (forward=true) a reference time. Use it to page through history from a known bar or read bars around an event; for the latest bars use candlesticks, for a date range history_candlesticks_by_date. Returns the same bar array as candlesticks; fewer than count if the entitlement caps it. Fails once the history-candlestick symbol quota shared with candlesticks is used up for new symbols; without quote or history access it returns an error_code placeholder."
     )]
     async fn history_candlesticks_by_offset(
         &self,
@@ -10976,6 +10992,36 @@ mod tool_error_tests {
         let result = tool_error("quote", &err);
         let v: serde_json::Value = serde_json::from_str(&text_of(&result)).unwrap();
         assert_eq!(v["message"], "some raw failure");
+    }
+
+    #[test]
+    fn news_unknown_symbol_points_at_news_search() {
+        let hint_of = |tool: &str, err: &McpError| {
+            let v: serde_json::Value =
+                serde_json::from_str(&text_of(&tool_error(tool, err))).unwrap();
+            v["hint"].as_str().unwrap_or_default().to_owned()
+        };
+        let upstream = McpError::internal_error(
+            "openapi error: code=400: symbol not found".to_string(),
+            None,
+        );
+        // A keyword with a space or in CJK fails `path_segment` locally with
+        // "invalid symbol"; it gets the same hint.
+        let local = crate::tools::support::parse::path_segment("symbol", "Tesla stock")
+            .expect_err("a space is not allowed in a symbol");
+        let cjk = crate::tools::support::parse::path_segment("symbol", "海南自贸区")
+            .expect_err("a CJK keyword is not a symbol");
+        for err in [&upstream, &local, &cjk] {
+            let hint = hint_of("news", err);
+            assert!(
+                hint.contains("news_search") && hint.contains("TSLA.US"),
+                "news should suggest a market suffix and news_search: {hint}"
+            );
+        }
+        assert!(
+            !hint_of("quote", &upstream).contains("news_search"),
+            "other tools keep the generic symbol hint"
+        );
     }
 
     #[test]

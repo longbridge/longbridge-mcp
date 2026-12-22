@@ -54,6 +54,11 @@ fn zone_of(id: &str) -> Option<Zone> {
     }
 }
 
+/// Whether the clock of the market `id` names is known (see [`zone_of`]).
+pub fn has_known_zone(id: &str) -> bool {
+    zone_of(id).is_some()
+}
+
 /// `instant` expressed in the local time of the market `id` names (see
 /// [`zone_of`]). A market with no known clock is returned unchanged.
 pub fn to_exchange_time(instant: OffsetDateTime, id: &str) -> OffsetDateTime {
