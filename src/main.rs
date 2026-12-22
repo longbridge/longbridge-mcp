@@ -28,9 +28,21 @@ fn default_bind() -> SocketAddr {
     "127.0.0.1:8000".parse().unwrap()
 }
 
+/// Port of the internal metrics listener when `--metrics-bind` is not given.
+const DEFAULT_METRICS_PORT: u16 = 9090;
+
+/// The metrics listener's default address: the main listener's IP on
+/// [`DEFAULT_METRICS_PORT`], so a container bound to `0.0.0.0:8000` serves
+/// metrics to the pod network on `:9090` while its public Service and ingress
+/// keep routing port 8000 only.
+fn default_metrics_bind(bind: SocketAddr) -> SocketAddr {
+    SocketAddr::new(bind.ip(), DEFAULT_METRICS_PORT)
+}
+
 #[derive(Debug, Deserialize, Default)]
 struct FileConfig {
     bind: Option<SocketAddr>,
+    metrics_bind: Option<SocketAddr>,
     base_url: Option<String>,
     log_dir: Option<PathBuf>,
     tls_cert: Option<PathBuf>,
@@ -44,6 +56,12 @@ struct Cli {
     /// HTTP server bind address
     #[arg(long)]
     bind: Option<SocketAddr>,
+
+    /// Bind address of the internal Prometheus listener serving `/metrics`
+    /// (default: the `--bind` IP on port 9090). It is kept off the public
+    /// listener so the metrics are not reachable through the ingress.
+    #[arg(long)]
+    metrics_bind: Option<SocketAddr>,
 
     /// Public base URL (e.g. https://mcp.example.com)
     #[arg(long)]
@@ -79,6 +97,7 @@ struct Cli {
 /// Resolved configuration (CLI > config file > defaults)
 pub struct AppConfig {
     pub bind: SocketAddr,
+    pub metrics_bind: SocketAddr,
     pub base_url: String,
     pub log_dir: Option<PathBuf>,
     pub tls_cert: Option<PathBuf>,
@@ -111,6 +130,10 @@ fn load_config() -> AppConfig {
     };
 
     let bind = cli.bind.or(file_config.bind).unwrap_or_else(default_bind);
+    let metrics_bind = cli
+        .metrics_bind
+        .or(file_config.metrics_bind)
+        .unwrap_or_else(|| default_metrics_bind(bind));
     let tls_cert = cli.tls_cert.or(file_config.tls_cert);
     let tls_key = cli.tls_key.or(file_config.tls_key);
 
@@ -124,6 +147,7 @@ fn load_config() -> AppConfig {
 
     AppConfig {
         bind,
+        metrics_bind,
         base_url,
         log_dir: cli.log_dir.or(file_config.log_dir),
         tls_cert,
@@ -198,6 +222,7 @@ fn print_startup_banner(config: &AppConfig, tools: usize, v2_tools: usize) {
     );
     eprintln!();
     eprintln!("  {d}Listening{r}  {scheme}://{}", config.bind);
+    eprintln!("  {d}Metrics{r}    http://{}/metrics", config.metrics_bind);
     eprintln!("  {d}Base URL{r}   {base}");
     eprintln!("  {d}Logs{r}       {logs}");
     eprintln!(
@@ -302,6 +327,24 @@ async fn serve() -> anyhow::Result<()> {
     let app =
         auth::create_router(app_state.clone()).layer(tower_http::cors::CorsLayer::permissive());
 
+    // `/metrics` is served only here, on its own listener, never on the
+    // public one. A listener that cannot bind leaves the server running
+    // without metrics rather than taking it down.
+    let metrics_bind = config.metrics_bind;
+    tokio::spawn(async move {
+        match TcpListener::bind(metrics_bind).await {
+            Ok(listener) => {
+                tracing::info!("metrics on http://{metrics_bind}/metrics");
+                if let Err(err) = axum::serve(listener, crate::metrics::router()).await {
+                    tracing::error!(error = %err, "metrics listener stopped");
+                }
+            }
+            Err(err) => {
+                tracing::error!(error = %err, %metrics_bind, "metrics listener failed to bind");
+            }
+        }
+    });
+
     // Counts include all registered tools; authenticated clients on /mcp see one
     // fewer (the `authenticate` tool is only surfaced on the unauthenticated
     // /agent endpoint).
@@ -336,6 +379,25 @@ async fn serve() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The metrics listener defaults to the main listener's IP on port 9090,
+    /// so the container (`--bind 0.0.0.0:8000`) serves it to the pod network
+    /// only, beside the public port.
+    #[test]
+    fn metrics_bind_defaults_to_the_bind_ip_on_9090() {
+        let bind: SocketAddr = "0.0.0.0:8000".parse().expect("valid address");
+        assert_eq!(
+            default_metrics_bind(bind),
+            "0.0.0.0:9090".parse::<SocketAddr>().expect("valid address"),
+            "container default"
+        );
+        let local: SocketAddr = "127.0.0.1:8000".parse().expect("valid address");
+        assert_eq!(
+            default_metrics_bind(local).to_string(),
+            "127.0.0.1:9090",
+            "local default"
+        );
+    }
 
     #[test]
     fn canary_precedence_matrix() {

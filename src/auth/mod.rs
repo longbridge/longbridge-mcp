@@ -447,11 +447,6 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         axum::routing::get(openai_apps_challenge),
     );
 
-    let metrics_route = Router::new().route(
-        "/metrics",
-        axum::routing::get(crate::metrics::metrics_handler),
-    );
-
     let tools_route: Router = Router::new()
         .route("/mcp/tools.json", axum::routing::get(tools_json))
         .route("/mcp/scopes.json", axum::routing::get(scopes_json))
@@ -553,7 +548,6 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .merge(server_card_route)
         .merge(health_route)
         .merge(openai_apps_challenge_route)
-        .merge(metrics_route)
         .merge(tools_route)
         .merge(oauth_proxy_routes)
         .nest_service("/agent", mcp_agent)
@@ -589,6 +583,30 @@ mod tests {
         create_router(Arc::new(AppState {
             base_url: "http://127.0.0.1:8000".to_string(),
         }))
+    }
+
+    /// `/metrics` is not served on the public router (it would be reachable
+    /// through the ingress); it lives on the internal metrics listener.
+    #[tokio::test]
+    async fn public_router_does_not_serve_metrics() {
+        crate::metrics::record_tool_call("quote", 0.001, false);
+        let response = router()
+            .oneshot(
+                Request::builder()
+                    .uri("/metrics")
+                    .body(Body::empty())
+                    .expect("request should build"),
+            )
+            .await
+            .expect("router should respond");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body should read");
+        let text = String::from_utf8_lossy(&body);
+        assert!(
+            !text.contains("# HELP") && !text.contains("mcp_tool_calls_total"),
+            "the public router served metrics: {text}"
+        );
     }
 
     /// A declared length over the limit is refused before anything is read.

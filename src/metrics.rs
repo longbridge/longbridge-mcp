@@ -1,3 +1,4 @@
+use axum::Router;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use prometheus::{Encoder, HistogramVec, IntCounter, IntCounterVec, Opts, Registry, TextEncoder};
@@ -420,6 +421,13 @@ pub fn record_oauth_revoke(result: &str) {
     OAUTH_REVOKE_TOTAL.with_label_values(&[result]).inc();
 }
 
+/// The internal metrics listener's routes: `GET /metrics` only. It is served
+/// on its own address (`--metrics-bind`), never on the public router, so the
+/// metrics are not reachable through the ingress.
+pub fn router() -> Router {
+    Router::new().route("/metrics", axum::routing::get(metrics_handler))
+}
+
 pub async fn metrics_handler() -> impl IntoResponse {
     let encoder = TextEncoder::new();
     let metric_families = REGISTRY.gather();
@@ -440,7 +448,34 @@ pub async fn metrics_handler() -> impl IntoResponse {
 
 #[cfg(test)]
 mod tests {
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
     use super::*;
+
+    /// The internal metrics listener serves the Prometheus text format.
+    #[tokio::test]
+    async fn metrics_router_serves_prometheus_text() {
+        record_tool_call("quote", 0.001, false);
+        let response = router()
+            .oneshot(
+                Request::builder()
+                    .uri("/metrics")
+                    .body(Body::empty())
+                    .expect("request should build"),
+            )
+            .await
+            .expect("router should respond");
+        assert_eq!(response.status(), StatusCode::OK, "metrics status");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body should read");
+        assert!(
+            String::from_utf8_lossy(&body).contains("mcp_tool_calls_total"),
+            "metrics body lists the tool-call counter"
+        );
+    }
 
     #[test]
     fn classify_client_buckets() {

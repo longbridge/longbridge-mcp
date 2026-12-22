@@ -227,7 +227,7 @@ There is no local instrument-type table either, so nothing distinguishes an ETF 
 
 ## Metrics
 
-Prometheus metrics are exposed at `GET /metrics`:
+Prometheus metrics are exposed at `GET /metrics` on a separate internal listener (`--metrics-bind`, default the `--bind` IP on port `9090`), never on the public port:
 
 | Metric | Type | Labels |
 |--------|------|--------|
@@ -260,7 +260,7 @@ The server is designed for containerized deployment:
 - Single static binary (no runtime dependencies beyond CA certificates)
 - No persistent state; the process-local quote WebSocket cache is bounded and disposable
 - Horizontal scaling: any number of instances behind a load balancer
-- Health check: `GET /metrics` returns 200
+- Health check: `GET /health` returns 200
 
 ### CN public-domain network path
 

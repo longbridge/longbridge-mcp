@@ -26,6 +26,7 @@ COPY --from=builder /app/target/release/longbridge-mcp /usr/local/bin/longbridge
 COPY --from=skills /src/skills /opt/longbridge/skills
 ENV LONGBRIDGE_MCP_SKILLS_DIR=/opt/longbridge/skills
 
-EXPOSE 8000
+# 9090 serves /metrics to the pod network only; do not route it publicly.
+EXPOSE 8000 9090
 
 ENTRYPOINT ["longbridge-mcp", "--bind", "0.0.0.0:8000"]
