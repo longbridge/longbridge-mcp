@@ -11,13 +11,13 @@ use crate::serialize::convert_unix_paths;
 use crate::tools::support::exchange_time::{localize_result, localize_tool_output};
 use crate::tools::support::http_client::{
     http_get_tool, http_get_tool_dropping, http_get_tool_unix, http_get_tool_unix_dropping,
-    http_get_tool_unix_rounding,
+    http_get_tool_unix_rounding, http_get_value, iso_dates, value_result,
 };
 use crate::tools::support::tolerant::{tolerant_i64, tolerant_option_bool, tolerant_option_usize};
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SymbolParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
 }
 
@@ -350,20 +350,28 @@ pub async fn dividend(
             .map_err(crate::error::Error::longbridge)?;
         let mut value = serde_json::to_value(&result).map_err(crate::error::Error::Serialize)?;
         crate::tools::support::us_normalize::normalize_pct_fields(&mut value, PCT_KEYS);
+        iso_dates(&mut value, DIVIDEND_DATE_KEYS);
         return crate::tools::tool_json(&value);
     }
     let client = mctx.create_http_client();
-    // Each row's `symbol` echoes the queried security, and `dividend_summary` is
-    // an always-empty `{title:"", desc:""}` object (verified across HK and US
-    // histories back to the 1980s).
-    http_get_tool_dropping(
+    let mut value = http_get_value(
         &client,
         "/v1/quote/dividends",
         &[("symbol", p.symbol.as_str())],
-        &["symbol", "dividend_summary"],
     )
-    .await
+    .await?;
+    // Each row's `symbol` echoes the queried security, and `dividend_summary` is
+    // an always-empty `{title:"", desc:""}` object (verified across HK and US
+    // histories back to the 1980s).
+    crate::serialize::drop_keys(&mut value, &["symbol", "dividend_summary"]);
+    // Upstream sends `2026.12.01`; `dividend_detail` and every other date-only
+    // field read `2026-12-01`.
+    iso_dates(&mut value, DIVIDEND_DATE_KEYS);
+    value_result(&value)
 }
+
+/// The dividend dates [`dividend`] rewrites to ISO `yyyy-mm-dd`.
+const DIVIDEND_DATE_KEYS: &[&str] = &["record_date", "ex_date", "payment_date"];
 
 pub async fn dividend_detail(
     mctx: &crate::tools::McpContext,
@@ -662,10 +670,7 @@ pub async fn corp_action(
     p: SymbolParam,
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
-    // `date_str` is `date` reformatted ("20260812" → "08.12"), `date_zone` is a
-    // constant display label ("北京时间"), `security` is null on every row, and
-    // `icon` (inside `live`) is a constant replay-badge image URL.
-    http_get_tool_dropping(
+    let mut value = http_get_value(
         &client,
         "/v1/quote/company-act",
         &[
@@ -673,9 +678,15 @@ pub async fn corp_action(
             ("req_type", "1"),
             ("version", "3"),
         ],
-        &["date_str", "date_zone", "security", "icon"],
     )
-    .await
+    .await?;
+    // `date_str` is `date` reformatted ("20260812" → "08.12"), `date_zone` is a
+    // constant display label ("北京时间"), `security` is null on every row, and
+    // `icon` (inside `live`) is a constant replay-badge image URL.
+    crate::serialize::drop_keys(&mut value, &["date_str", "date_zone", "security", "icon"]);
+    // Upstream sends `20261203`; read it as ISO like every other date-only field.
+    iso_dates(&mut value, &["date"]);
+    value_result(&value)
 }
 
 pub async fn invest_relation(
@@ -698,7 +709,7 @@ pub async fn invest_relation(
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct OperatingParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// Number of reports to return, newest first. Defaults to 8 (~1.6KB
     /// each); the upstream returns up to 50.

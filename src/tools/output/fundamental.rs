@@ -377,13 +377,14 @@ pub struct UsDividendPayout {
     /// Dividend currency.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub currency: Option<String>,
-    /// Ex-dividend date, as upstream formats it (may be empty).
+    /// Ex-dividend date, `yyyy-mm-dd` when upstream sends a date (may be
+    /// empty).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ex_date: Option<String>,
-    /// Payment date, as upstream formats it (may be empty).
+    /// Payment date, `yyyy-mm-dd` when upstream sends a date (may be empty).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub payment_date: Option<String>,
-    /// Record date, as upstream formats it (may be empty).
+    /// Record date, `yyyy-mm-dd` when upstream sends a date (may be empty).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub record_date: Option<String>,
     /// Display title of the payout event (may be empty).
@@ -407,13 +408,13 @@ pub struct DividendItem {
     /// Upstream counter id of the security, e.g. "ST/US/NVDA".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub counter_id: Option<String>,
-    /// Record date, `yyyy.mm.dd` (e.g. "2026.09.10").
+    /// Record date, `yyyy-mm-dd` (e.g. "2026-09-10").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub record_date: Option<String>,
-    /// Ex-dividend date, `yyyy.mm.dd` (e.g. "2026.09.10").
+    /// Ex-dividend date, `yyyy-mm-dd` (e.g. "2026-09-10").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ex_date: Option<String>,
-    /// Payment date, `yyyy.mm.dd` (e.g. "2026.10.01").
+    /// Payment date, `yyyy-mm-dd` (e.g. "2026-10-01").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub payment_date: Option<String>,
 }
@@ -1258,7 +1259,7 @@ pub struct CorpActionItem {
     /// Upstream event id.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
-    /// Event date, `YYYYMMDD`.
+    /// Event date, `yyyy-mm-dd`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
     /// Localized meaning of `date`, e.g. "派息日".

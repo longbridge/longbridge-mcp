@@ -1217,9 +1217,8 @@ impl McpContext {
     /// stock transfers, deposits, withdrawals, rewards).
     ///
     /// These tools used to call the gateway through [`Self::create_http_client`],
-    /// so the context forwards the client's headers the same way, and a client
-    /// that sent no `accept-language` gets an empty one instead of the SDK's
-    /// default language: upstream then localizes the status texts as before.
+    /// so the context forwards the client's headers the same way, including
+    /// the [`Self::accept_language`] fallback.
     pub fn create_asset_context(&self) -> longbridge::asset::AssetContext {
         longbridge::asset::AssetContext::new(Arc::new(self.build_config(true)))
     }
@@ -1238,12 +1237,8 @@ impl McpContext {
             for (key, value) in &self.extra_headers {
                 config = config.header(key.as_str(), value.as_str());
             }
-            if !self
-                .extra_headers
-                .iter()
-                .any(|(key, _)| key == "accept-language")
-            {
-                config = config.header("accept-language", "");
+            if !self.client_sent_language() {
+                config = config.header("accept-language", DEFAULT_ACCEPT_LANGUAGE);
             }
         }
         // Identify MCP-originated requests on the Context path (REST and
@@ -1258,16 +1253,15 @@ impl McpContext {
         if Self::papertrading_requested(&self.extra_headers) {
             config = config.enable_papertrading();
         }
-        if let Some(ref lang) = self.language {
-            let lb_lang = if lang.contains("zh-CN") || lang.contains("zh-Hans") {
-                longbridge::Language::ZH_CN
-            } else if lang.contains("zh") {
-                longbridge::Language::ZH_HK
-            } else {
-                longbridge::Language::EN
-            };
-            config = config.language(lb_lang);
-        }
+        let lang = self.accept_language();
+        let lb_lang = if lang.contains("zh-CN") || lang.contains("zh-Hans") {
+            longbridge::Language::ZH_CN
+        } else if lang.contains("zh") {
+            longbridge::Language::ZH_HK
+        } else {
+            longbridge::Language::EN
+        };
+        config = config.language(lb_lang);
         // Tag the originating tool so server-side stats can attribute Context
         // (REST + WS upgrade) requests per tool, mirroring the CLI's x-cli-cmd.
         if let Ok(tool) = CURRENT_TOOL.try_with(|t| *t) {
@@ -1281,6 +1275,26 @@ impl McpContext {
     /// and the WebSocket share the pinned host. When not pinned, both are left to
     /// the SDK, which resolves REST and each WS URL independently — so they only
     /// stay co-located if the deployment configures its upstreams consistently.
+    /// The language upstream answers in: the client's `accept-language`, or
+    /// [`DEFAULT_ACCEPT_LANGUAGE`] when it sent none. Most MCP clients
+    /// (ChatGPT, Claude, Claude Code) send none, and upstream's own default is
+    /// Chinese, which an English-speaking model then has to translate.
+    pub fn accept_language(&self) -> &str {
+        self.language
+            .as_deref()
+            .filter(|lang| names_a_language(lang))
+            .unwrap_or(DEFAULT_ACCEPT_LANGUAGE)
+    }
+
+    /// Whether the client's forwarded `accept-language` names a language; an
+    /// empty value or `*` (what some HTTP stacks send by default) does not, and
+    /// gets [`DEFAULT_ACCEPT_LANGUAGE`] in its place.
+    fn client_sent_language(&self) -> bool {
+        self.extra_headers
+            .iter()
+            .any(|(key, value)| key == "accept-language" && names_a_language(value))
+    }
+
     pub fn create_http_client(&self) -> longbridge::httpclient::HttpClient {
         let mut http_config = longbridge::httpclient::HttpClientConfig::from_oauth(
             longbridge::oauth::OAuth::from_token(&self.token),
@@ -1293,6 +1307,9 @@ impl McpContext {
         // Do not remove this unless you have a good reason and know exactly which headers to forward instead.
         for (key, value) in &self.extra_headers {
             client = client.header(key.as_str(), value.as_str());
+        }
+        if !self.client_sent_language() {
+            client = client.header("accept-language", DEFAULT_ACCEPT_LANGUAGE);
         }
         // Tag the originating tool so server-side stats can attribute requests
         // per tool, mirroring the CLI's x-cli-cmd.
@@ -1388,6 +1405,16 @@ const SKIP_FORWARD_HEADERS: &[&str] = &[
     // upstream User-Agent; never forwarded raw.
     "user-agent",
 ];
+
+/// The language upstream answers in when the client sends no
+/// `accept-language` (see [`McpContext::accept_language`]).
+pub const DEFAULT_ACCEPT_LANGUAGE: &str = "en";
+
+/// Whether an `accept-language` value names a language rather than "any".
+fn names_a_language(value: &str) -> bool {
+    let value = value.trim();
+    !value.is_empty() && value != "*"
+}
 
 /// The only request headers `/public` forwards upstream. Its caller is a
 /// gateway whose own headers (auth, MCP transport, internal routing) mean
@@ -3162,7 +3189,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get the real-time price snapshot of securities: last price, previous close, open, high, low, volume, turnover and trade status, plus pre-market, post-market and overnight sessions when they have data. Use it for current prices; for change rate, PE or market cap use calc_indexes, for options option_quote, for warrants warrant_quote, for bars candlesticks. Returns a top-level array, one entry per symbol, with no change fields (compute them from last_done and prev_close); timestamps are exchange local time. Without quote access for a market it returns an error_code placeholder, not prices."
+        description = "Get the real-time price snapshot of securities: last price, previous close, open, high, low, volume, turnover and trade status, plus pre-market, post-market and overnight sessions when they have data. Use it for current prices; for change (ChangeValue, ChangeRate), PE or market cap use calc_indexes, for options option_quote, for warrants warrant_quote, for bars candlesticks. Returns a top-level array, one entry per symbol; timestamps are exchange local time. An unknown symbol, or one without quote access for its market, is left out with no error: compare the returned symbols with the request."
     )]
     async fn quote(
         &self,
@@ -3416,7 +3443,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get option chain expiry dates for a symbol (e.g. AAPL.US). Returns a top-level array of \"yyyy-mm-dd\" strings. Use with option_chain_info_by_date to get the contracts for one of those dates."
+        description = "Get option chain expiry dates for a stock or ETF (e.g. AAPL.US, SPY.US). Returns a top-level array of \"yyyy-mm-dd\" strings, today onward. Use with option_chain_info_by_date to get the contracts for one of those dates. Index options (.SPX.US, .NDX.US, .VIX.US) are not offered and return an empty list: use the tracking ETF (SPY, QQQ) instead."
     )]
     async fn option_chain_expiry_date_list(
         &self,
@@ -4536,7 +4563,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::CorpActionResponse>(),
-        description = "Get corporate events for a symbol: earnings dates, dividends, splits, buybacks, name changes, etc. Returns items[]{id, date (YYYYMMDD), date_type, act_type, act_desc, action (kind code, e.g. ReportDate, DividendExDate), recent, is_delay, delay_content, live}; date_type / act_type / act_desc are localized text, and live is the linked broadcast (e.g. an earnings call: {name, started_at, symbols[]}) or null."
+        description = "Get corporate events for a symbol: earnings dates, dividends, splits, buybacks, name changes, etc. Returns items[]{id, date (yyyy-mm-dd), date_type, act_type, act_desc, action (kind code, e.g. ReportDate, DividendExDate), recent, is_delay, delay_content, live}; date_type / act_type / act_desc are localized text, and live is the linked broadcast (e.g. an earnings call: {name, started_at, symbols[]}) or null."
     )]
     async fn corp_action(
         &self,
@@ -4863,7 +4890,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::fund::FundListItem>>(),
-        description = "Browse/screen funds. Filter with asset_class, currency and risk_level (keys or names from fund_filters, e.g. asset_class [\"Equity\"]); time_interval picks the earning-rate windows to fill in. Each row carries the fund counter_id used by other fund_* tools. Returns a top-level array of {counter_id, name, code, isin, currency, asset_class_name, risk_level_name, earning_rate, time_interval, unit_value, holding, purchase_amount, …}."
+        description = "Browse/screen mutual funds (unit trusts, counter_id UT/FD/…), not ETFs: for an ETF use quote, static_info and calc_indexes. Filter with asset_class, currency and risk_level (keys or names from fund_filters, e.g. asset_class [\"Equity\"]); time_interval picks the earning-rate windows to fill in. Each row carries the fund counter_id used by other fund_* tools. Returns a top-level array of {counter_id, name, code, isin, currency, asset_class_name, risk_level_name, earning_rate, time_interval, unit_value, holding, purchase_amount, …}."
     )]
     async fn fund_list(
         &self,
@@ -5165,7 +5192,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fund::FundHoldingsResponse>(),
-        description = "Get a fund's top-10 holdings. counter_id from fund_hot / fund_list; optional scene selector. Returns {report_date, weighting, holdings: [{name, holding_type, weighting, shares, market_value, share_change, share_change_percent, industry_name, country_name, …}]}."
+        description = "Get a mutual fund's top-10 holdings (not ETFs). counter_id from fund_hot / fund_list; optional scene selector. Returns {report_date, weighting, holdings: [{name, holding_type, weighting, shares, market_value, share_change, share_change_percent, industry_name, country_name, …}]}."
     )]
     async fn fund_holdings(
         &self,
@@ -5189,7 +5216,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::fund::FundStockHolding>>(),
-        description = "Reverse-lookup the individual stocks a fund holds. counter_id from fund_hot / fund_list; optional limit. Returns a top-level array of {counter_id, code, name, currency, position_ratio, report_date}."
+        description = "Reverse-lookup the individual stocks a mutual fund holds (not ETFs). counter_id from fund_hot / fund_list; optional limit. Returns a top-level array of {counter_id, code, name, currency, position_ratio, report_date}."
     )]
     async fn fund_stock_holdings(
         &self,
@@ -8463,6 +8490,33 @@ mod tests {
                 && value
                     == "192.0.2.1, 192.0.2.2, 192.0.2.3, 192.0.2.4, 192.0.2.5, 192.0.2.6, 192.0.2.7, 192.0.2.8, 192.0.2.9, 192.0.2.10"
         }));
+    }
+
+    fn ctx_with_language(language: Option<&str>) -> super::McpContext {
+        super::McpContext {
+            token: String::new(),
+            language: language.map(str::to_owned),
+            client_user_agent: None,
+            extra_headers: language
+                .map(|lang| vec![("accept-language".to_string(), lang.to_string())])
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Most MCP clients send no `accept-language`, and upstream then answers in
+    /// Chinese; such a request gets English, and a client's own choice is kept.
+    #[test]
+    fn upstream_language_defaults_to_english() {
+        assert_eq!(ctx_with_language(None).accept_language(), "en");
+        assert!(!ctx_with_language(None).client_sent_language());
+        for any in ["*", "", "  "] {
+            let ctx = ctx_with_language(Some(any));
+            assert_eq!(ctx.accept_language(), "en", "{any:?} names no language");
+            assert!(!ctx.client_sent_language(), "{any:?} is replaced");
+        }
+        let ctx = ctx_with_language(Some("zh-CN"));
+        assert_eq!(ctx.accept_language(), "zh-CN");
+        assert!(ctx.client_sent_language());
     }
 
     fn ctx_with_ua(ua: Option<&str>) -> super::McpContext {

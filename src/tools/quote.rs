@@ -27,7 +27,7 @@ use serde_json::Value;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SymbolsParam {
-    /// Security symbols, e.g. ["700.HK", "AAPL.US"]. Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbols, e.g. ["700.HK", "AAPL.US"].
     #[serde(deserialize_with = "tolerant_vec_string")]
     #[schemars(extend("maxItems" = 500))]
     pub symbols: Vec<String>,
@@ -46,13 +46,13 @@ pub struct OptionSymbolsParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SymbolParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct IntradayParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// Trade sessions: `intraday` is regular hours only; `all` adds pre-market and post-market.
     #[schemars(extend("enum" = TRADE_SESSIONS_VALUES, "default" = "intraday"))]
@@ -61,7 +61,7 @@ pub struct IntradayParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SymbolCountParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// Maximum number of results (max 1000)
     #[serde(deserialize_with = "tolerant_usize")]
@@ -71,7 +71,7 @@ pub struct SymbolCountParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CandlesticksParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// Candle period. Minute periods are `1m`–`60m` (`60m` is one hour); `120m`–`240m` are 2–4 hours.
     #[serde(default = "default_candlestick_period")]
@@ -107,7 +107,7 @@ fn default_trade_sessions() -> String {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct HistoryCandlesticksByOffsetParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// Candle period. Minute periods are `1m`–`60m` (`60m` is one hour); `120m`–`240m` are 2–4 hours.
     #[serde(default = "default_candlestick_period")]
@@ -136,7 +136,7 @@ pub struct HistoryCandlesticksByOffsetParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct HistoryCandlesticksByDateParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// Candle period. Minute periods are `1m`–`60m` (`60m` is one hour); `120m`–`240m` are 2–4 hours.
     #[serde(default = "default_candlestick_period")]
@@ -183,7 +183,7 @@ pub struct MarketDateRangeParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct OptionChainByDateParam {
-    /// Underlying security symbol, e.g. "AAPL.US". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Underlying security symbol, e.g. "AAPL.US".
     pub symbol: String,
     /// Expiry date (yyyy-mm-dd). Required — list the tradable ones with
     /// `option_chain_expiry_date_list`.
@@ -241,7 +241,7 @@ pub struct WarrantListParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CalcIndexesParam {
-    /// Security symbols, e.g. ["700.HK", "AAPL.US"]. Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbols, e.g. ["700.HK", "AAPL.US"].
     #[serde(deserialize_with = "tolerant_vec_string")]
     #[schemars(extend("maxItems" = 500))]
     pub symbols: Vec<String>,

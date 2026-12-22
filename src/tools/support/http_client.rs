@@ -71,6 +71,48 @@ pub async fn http_get_value(
     Ok(serde_json::from_str(&transformed).map_err(Error::Serialize)?)
 }
 
+/// Rewrite the dates under any of `keys`, at any depth, from upstream's
+/// `yyyy.mm.dd` or `yyyymmdd` to ISO `yyyy-mm-dd`, so every date-only field
+/// reads the same way. A value that is not one of those two shapes, or not a
+/// real date, is left as it is.
+pub fn iso_dates(value: &mut serde_json::Value, keys: &[&str]) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, field) in map.iter_mut() {
+                if keys.contains(&key.as_str())
+                    && let serde_json::Value::String(text) = field
+                    && let Some(iso) = iso_date(text)
+                {
+                    *text = iso;
+                } else {
+                    iso_dates(field, keys);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(|item| iso_dates(item, keys)),
+        _ => {}
+    }
+}
+
+/// `2026.12.01` or `20261201` as `2026-12-01`; `None` for anything else.
+fn iso_date(text: &str) -> Option<String> {
+    let digits: String = match text.len() {
+        10 if text.as_bytes()[4] == b'.' && text.as_bytes()[7] == b'.' => text.replace('.', ""),
+        8 => text.to_string(),
+        _ => return None,
+    };
+    if digits.len() != 8 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let iso = format!("{}-{}-{}", &digits[0..4], &digits[4..6], &digits[6..8]);
+    time::Date::parse(
+        &iso,
+        time::macros::format_description!("[year]-[month]-[day]"),
+    )
+    .ok()
+    .map(|_| iso)
+}
+
 /// Rewrite every RFC3339 UTC timestamp (`…Z`) in `value` as Hong Kong time
 /// (`…+08:00`), at any depth. For the AP-account tools, whose users read dates
 /// as Hong Kong days: a deposit at 01:00 HKT must not read as the day before.
@@ -413,5 +455,48 @@ mod tests {
         );
         assert_eq!(value["note"], "Z", "non-timestamps untouched");
         assert_eq!(value["already"], "2026-11-25T18:00:00+08:00", "offset kept");
+    }
+}
+
+#[cfg(test)]
+mod iso_dates_tests {
+    use super::iso_dates;
+
+    #[test]
+    fn upstream_date_shapes_become_iso() {
+        let mut value = serde_json::json!({
+            "list": [{"record_date": "2026.12.01", "ex_date": "20261201", "payment_date": ""}],
+            "items": [{"date": "20261203", "date_type": "派息日"}],
+        });
+        iso_dates(
+            &mut value,
+            &["record_date", "ex_date", "payment_date", "date"],
+        );
+        assert_eq!(value["list"][0]["record_date"], "2026-12-01");
+        assert_eq!(value["list"][0]["ex_date"], "2026-12-01");
+        assert_eq!(
+            value["list"][0]["payment_date"], "",
+            "an empty date stays empty"
+        );
+        assert_eq!(value["items"][0]["date"], "2026-12-03");
+        assert_eq!(
+            value["items"][0]["date_type"], "派息日",
+            "other keys are untouched"
+        );
+    }
+
+    #[test]
+    fn anything_else_is_left_alone() {
+        let mut value = serde_json::json!({"date": [
+            "2026-12-01", "20261341", "1764547200", "2026.1.1", "N/A"
+        ]});
+        let before = value.clone();
+        // An array under a listed key is walked, but none of these is one of the
+        // two upstream shapes of a real date.
+        iso_dates(&mut value, &["date"]);
+        assert_eq!(value, before);
+        let mut bad = serde_json::json!({"date": "20261341"});
+        iso_dates(&mut bad, &["date"]);
+        assert_eq!(bad["date"], "20261341", "not a real date");
     }
 }

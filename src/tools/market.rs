@@ -19,13 +19,13 @@ use crate::tools::tool_json;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SymbolParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct BrokerHoldingDetailParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// Number of brokers to return, largest holding first. Defaults to 50
     /// (~230 bytes each); a stock can have 400+.
@@ -72,7 +72,7 @@ pub struct AnomalyParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct BrokerHoldingDailyParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// Broker participant number
     pub broker_id: String,
@@ -80,7 +80,7 @@ pub struct BrokerHoldingDailyParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct BrokerHoldingParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// Window: `rct_N` is the last N days.
     #[schemars(extend("enum" = BROKER_HOLDING_PERIOD_VALUES, "default" = "rct_1"))]
@@ -89,7 +89,7 @@ pub struct BrokerHoldingParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct AhPremiumParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// K-line period. `60m` is one hour.
     #[schemars(extend("enum" = AH_PREMIUM_PERIOD_VALUES, "default" = "day"))]
