@@ -1262,11 +1262,6 @@ impl McpContext {
         config
     }
 
-    /// Build an SDK `HttpClient` for this request. The base URL follows the same
-    /// rule as [`McpContext::create_config`] (`pin_upstream`): when pinned, REST
-    /// and the WebSocket share the pinned host. When not pinned, both are left to
-    /// the SDK, which resolves REST and each WS URL independently — so they only
-    /// stay co-located if the deployment configures its upstreams consistently.
     /// The language upstream answers in: the client's `accept-language`, or
     /// [`DEFAULT_ACCEPT_LANGUAGE`] when it names none. Without one, upstream's
     /// own default is Chinese, which a model answering in English then has to
@@ -1287,6 +1282,11 @@ impl McpContext {
             .any(|(key, value)| key == "accept-language" && names_a_language(value))
     }
 
+    /// Build an SDK `HttpClient` for this request. The base URL follows the same
+    /// rule as [`McpContext::create_config`] (`pin_upstream`): when pinned, REST
+    /// and the WebSocket share the pinned host. When not pinned, both are left to
+    /// the SDK, which resolves REST and each WS URL independently — so they only
+    /// stay co-located if the deployment configures its upstreams consistently.
     pub fn create_http_client(&self) -> longbridge::httpclient::HttpClient {
         let mut http_config = longbridge::httpclient::HttpClientConfig::from_oauth(
             longbridge::oauth::OAuth::from_token(&self.token),
@@ -2102,11 +2102,16 @@ fn complete_result(response: CallToolResponse) -> CallToolResult {
     }
 }
 
-/// Rewrite the date-only fields of a successful result's JSON text to ISO.
-/// An error, or text that is not JSON, is returned as it is.
+/// Rewrite the date-only fields of a successful result to ISO, in its JSON text
+/// and its structured content alike (each on its own, so a summary text beside
+/// structured data still gets its data rewritten). An error, or text that is
+/// not JSON, is returned as it is.
 fn iso_dates(mut result: CallToolResult) -> CallToolResult {
     if result.is_error == Some(true) {
         return result;
+    }
+    if let Some(structured) = result.structured_content.as_mut() {
+        support::iso_date::normalize(structured);
     }
     let Some(text) = result.content.first().and_then(|block| block.as_text()) else {
         return result;
@@ -2116,9 +2121,6 @@ fn iso_dates(mut result: CallToolResult) -> CallToolResult {
     };
     if support::iso_date::normalize(&mut value) {
         result.content[0] = ContentBlock::text(value.to_string());
-        if let Some(structured) = result.structured_content.as_mut() {
-            support::iso_date::normalize(structured);
-        }
     }
     result
 }

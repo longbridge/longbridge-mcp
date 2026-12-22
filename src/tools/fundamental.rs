@@ -1011,7 +1011,8 @@ pub async fn financial_report_latest(
 /// Days `valuation_rank` covers when `start_date` is omitted.
 const DEFAULT_VALUATION_RANK_DAYS: i64 = 30;
 
-/// Resolve `valuation_rank`'s range as `yyyymmdd` strings. The upstream
+/// Resolve `valuation_rank`'s range (`yyyy-mm-dd` or `yyyymmdd` in) as the
+/// `yyyymmdd` strings upstream takes. The upstream
 /// ignores a lone `start_date` or `end_date` and returns its own one-year
 /// default, so both are always sent: `end` defaults to today (UTC) and
 /// `start` to 30 days before `end`.
@@ -1023,7 +1024,7 @@ fn valuation_rank_range(
         let compact: String = s.trim().chars().filter(|c| *c != '-').collect();
         time::Date::parse(&compact, YYYYMMDD).map_err(|e| {
             McpError::invalid_params(
-                format!("invalid date '{s}': {e}; expected yyyymmdd, e.g. 20260915"),
+                format!("invalid date '{s}': {e}; expected yyyy-mm-dd, e.g. 2026-09-15"),
                 None,
             )
         })
