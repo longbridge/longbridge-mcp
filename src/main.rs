@@ -644,6 +644,8 @@ mod tests {
     /// banner shows its real address.
     #[tokio::test]
     async fn started_metrics_listener_serves_metrics() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
         let status = start_metrics_listener(
             target("127.0.0.1:0", MetricsSource::Cli),
             addr("127.0.0.1:8000"),
@@ -661,14 +663,13 @@ mod tests {
         let mut stream = tokio::net::TcpStream::connect(bound)
             .await
             .expect("connect to the metrics listener");
-        tokio::io::AsyncWriteExt::write_all(
-            &mut stream,
-            b"GET /metrics HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
-        )
-        .await
-        .expect("send request");
+        stream
+            .write_all(b"GET /metrics HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .await
+            .expect("send request");
         let mut response = Vec::new();
-        tokio::io::AsyncReadExt::read_to_end(&mut stream, &mut response)
+        stream
+            .read_to_end(&mut response)
             .await
             .expect("read response");
         let response = String::from_utf8_lossy(&response);

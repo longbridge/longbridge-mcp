@@ -258,6 +258,7 @@ The server reads configuration from CLI arguments (highest priority), a JSON con
 | Setting | Purpose |
 |---------|---------|
 | `bind` | Listen address (default: `127.0.0.1:8000`) |
+| `metrics_bind` | Internal Prometheus listener for `/metrics`, or `off` (CLI flag `--metrics-bind`; default: the `bind` IP on port `9090`, `127.0.0.1:9090` with TLS). Never served on the public port |
 | `base_url` | Public URL for OAuth metadata (**required for public deployments**) |
 | `tls_cert` / `tls_key` | Enable HTTPS with PEM certificate and key |
 | `canary` | Talk to the Longbridge canary environment (`*.longbridge.xyz`) instead of production (CLI flag `--canary`) |

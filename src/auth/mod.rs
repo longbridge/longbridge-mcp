@@ -6,6 +6,7 @@ mod oauth_proxy;
 use std::sync::Arc;
 
 use axum::Router;
+use axum::http::StatusCode;
 use axum::response::Response;
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
@@ -336,8 +337,8 @@ async fn scopes_json() -> axum::Json<&'static serde_json::Value> {
     axum::Json(&*SCOPES_JSON)
 }
 
-async fn health() -> axum::http::StatusCode {
-    axum::http::StatusCode::OK
+async fn health() -> StatusCode {
+    StatusCode::OK
 }
 
 /// Human-facing landing page served at `/` for browser visits. Static
@@ -405,8 +406,8 @@ async fn openai_apps_challenge() -> &'static str {
 }
 
 /// A bare `404 Not Found`.
-async fn not_found() -> axum::http::StatusCode {
-    axum::http::StatusCode::NOT_FOUND
+async fn not_found() -> StatusCode {
+    StatusCode::NOT_FOUND
 }
 
 pub struct AppState {
