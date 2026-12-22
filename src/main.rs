@@ -203,7 +203,14 @@ struct FileConfig {
 }
 
 #[derive(Debug, Parser)]
-#[command(name = "Longbridge", about = "Longbridge MCP Server")]
+// A repeated flag takes its last value: the Docker image's ENTRYPOINT already
+// passes `--bind`, and a client appending the package arguments from
+// `server.json` (e.g. `--bind 0.0.0.0:8000` again) must not fail startup.
+#[command(
+    name = "Longbridge",
+    about = "Longbridge MCP Server",
+    args_override_self = true
+)]
 struct Cli {
     /// HTTP server bind address
     #[arg(long)]
@@ -579,6 +586,30 @@ mod tests {
             resolve_metrics_bind(None, Some(MetricsBind::Off), bind, false),
             None,
             "config off"
+        );
+    }
+
+    /// A flag repeated after the image's ENTRYPOINT takes its last value
+    /// instead of failing startup.
+    #[test]
+    fn a_repeated_flag_takes_its_last_value() {
+        let cli = Cli::try_parse_from([
+            "longbridge-mcp",
+            "--bind",
+            "0.0.0.0:8000",
+            "--bind",
+            "127.0.0.1:8100",
+            "--metrics-bind",
+            "0.0.0.0:9100",
+            "--metrics-bind",
+            "off",
+        ])
+        .expect("repeated flags parse");
+        assert_eq!(cli.bind, Some(addr("127.0.0.1:8100")), "last --bind wins");
+        assert_eq!(
+            cli.metrics_bind,
+            Some(MetricsBind::Off),
+            "last --metrics-bind wins"
         );
     }
 

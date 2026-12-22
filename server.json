@@ -38,7 +38,7 @@
           }
         ]
       },
-      "runtimeArguments": [
+      "packageArguments": [
         {
           "type": "named",
           "name": "--bind",
@@ -56,9 +56,8 @@
         {
           "type": "named",
           "name": "--metrics-bind",
-          "description": "Address of the internal Prometheus listener serving GET /metrics, or off. Defaults to the --bind IP on port 9090 (127.0.0.1:9090 with TLS). /metrics is not served on the public port; do not expose this one publicly.",
-          "isRequired": false,
-          "default": "0.0.0.0:9090"
+          "description": "Address of the internal Prometheus listener serving GET /metrics, or off. Leave it unset for the default: the --bind IP on port 9090 (0.0.0.0:9090 in the container; 127.0.0.1:9090 with TLS). Setting it makes a bind failure fatal. /metrics is not served on the public port; do not expose this one publicly.",
+          "isRequired": false
         },
         {
           "type": "named",
