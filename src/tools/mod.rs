@@ -1824,9 +1824,6 @@ fn dc_region_rejection(name: &str, region: longbridge::DcRegion) -> (String, ser
     (message, data)
 }
 
-/// The US alternative for `name` when `err` is a DC-region restriction of an
-/// AP-only tool for a US account — the specific guidance that replaces the
-/// generic "use the equivalent tool" DC-region hint.
 /// `news` takes a security symbol; a keyword or company name passed in its
 /// place comes back as an unknown symbol. Point the model at `news_search`
 /// instead of the generic hint, which tells it to give up.
@@ -1841,6 +1838,9 @@ fn news_keyword_hint(name: &str, err: &McpError) -> Option<&'static str> {
     )
 }
 
+/// The US alternative for `name` when `err` is a DC-region restriction of an
+/// AP-only tool for a US account — the specific guidance that replaces the
+/// generic "use the equivalent tool" DC-region hint.
 fn us_ap_only_hint(name: &str, err: &McpError) -> Option<&'static str> {
     let current = err
         .data

@@ -119,7 +119,7 @@ pub struct HistoryCandlesticksByOffsetParam {
     /// Whether to query forward in time (true) or backward (false; default)
     #[serde(default, deserialize_with = "tolerant_bool")]
     pub forward: bool,
-    /// Reference time in the exchange's local time: yyyy-mm-ddTHH:MM:SS, or yyyy-mm-dd for 00:00 that day. A bar `timestamp` (it carries the exchange's own UTC offset) is accepted as is; any other offset, such as a trailing Z, is rejected. The bar at this time is included in both directions, so a bare date excludes that day's minute bars when reading backward: pass yyyy-mm-ddT23:59:59 to include them. Omit to start from the newest bar.
+    /// Reference time in the exchange's local time: yyyy-mm-ddTHH:MM:SS (seconds are ignored), or yyyy-mm-dd for 00:00. A bar `timestamp` (it carries the exchange's own UTC offset) is accepted as is; unlike tools that take UTC, any other offset such as a trailing Z is rejected. At a bar's open time that bar is included in both directions; inside a bar, backward includes it and forward starts at the next bar. A bare date thus excludes that day's minute bars when reading backward: pass yyyy-mm-ddT23:59 to include them. Omit to start from the newest bar.
     pub time: Option<String>,
     /// Number of candlesticks (optional, max 1000; default 100)
     #[serde(
@@ -145,11 +145,11 @@ pub struct HistoryCandlesticksByDateParam {
     /// Whether to forward-adjust for splits/dividends (default: false / no adjust)
     #[serde(default, deserialize_with = "tolerant_bool")]
     pub forward_adjust: bool,
-    /// Start date (yyyy-mm-dd, in the exchange's local time; a bar `timestamp` is also accepted), optional
+    /// Start date (yyyy-mm-dd), the exchange's trading date; a bar `timestamp` is also accepted, any other UTC offset is rejected. Optional
     // Published as `start` before the parameter dictionary.
     #[serde(alias = "start")]
     pub start_date: Option<String>,
-    /// End date (yyyy-mm-dd, in the exchange's local time; a bar `timestamp` is also accepted), optional
+    /// End date (yyyy-mm-dd), the exchange's trading date; a bar `timestamp` is also accepted, any other UTC offset is rejected. Optional
     // Published as `end` before the parameter dictionary.
     #[serde(alias = "end")]
     pub end_date: Option<String>,

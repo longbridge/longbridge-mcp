@@ -343,7 +343,8 @@ mod tests {
         let err = super::news_symbol("../x").expect_err("traversal must be rejected");
         assert!(
             !err.message.contains("news_search"),
-            "an ASCII value keeps the generic error: {}",
+            "an ASCII value keeps path_segment's message (the envelope hint may still \
+             mention news_search): {}",
             err.message
         );
     }
