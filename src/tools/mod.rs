@@ -23,6 +23,7 @@ use crate::error::Error;
 use crate::serialize::to_tool_json;
 use crate::tools::support::iso_date::{YearLast, loses_precision, normalize as normalize_dates};
 use crate::tools::support::text::truncate_chars;
+use axum::http::HeaderMap;
 use longbridge::Language;
 
 /// Registered name of the reverse-auth tool, used as the filter key in both
@@ -1397,6 +1398,23 @@ const SKIP_FORWARD_HEADERS: &[&str] = &[
 /// `accept-language` (see [`McpContext::accept_language`]).
 pub const DEFAULT_ACCEPT_LANGUAGE: &str = "en";
 
+/// The client's own `accept-language`, the one source of the request's
+/// language for both the context ([`McpContext::upstream_language`]) and the
+/// date order `call_tool` reads results in ([`year_last_for`]).
+fn client_accept_language(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get("accept-language")
+        .and_then(|value| value.to_str().ok())
+}
+
+/// How upstream writes a year-last date for this request: in the language
+/// it answers in, derived as for the context.
+fn year_last_for(headers: Option<&HeaderMap>) -> YearLast {
+    YearLast::for_language(upstream_language_for(
+        headers.and_then(client_accept_language),
+    ))
+}
+
 /// The language upstream answers in for a client's `accept-language` (see
 /// [`McpContext::upstream_language`]); also read in `call_tool`, before any
 /// context exists, to know how upstream writes dates.
@@ -2502,11 +2520,7 @@ fn extract_context(ctx: &RequestContext<RoleServer>) -> Result<McpContext, McpEr
             None,
         )
     })?;
-    let language = parts
-        .headers
-        .get("accept-language")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_string());
+    let language = client_accept_language(&parts.headers).map(str::to_string);
     let client_user_agent = parts
         .headers
         .get("user-agent")
@@ -8281,13 +8295,12 @@ impl ServerHandler for Longbridge {
             .is_some_and(|jq| !jq.is_null());
         // How upstream will write a year-last date: it answers in the
         // language derived from this request's own `accept-language`.
-        let year_last = YearLast::for_language(upstream_language_for(
+        let year_last = year_last_for(
             context
                 .extensions
                 .get::<axum::http::request::Parts>()
-                .and_then(|parts| parts.headers.get("accept-language"))
-                .and_then(|value| value.to_str().ok()),
-        ));
+                .map(|parts| &parts.headers),
+        );
         let input_required = std::sync::Arc::new(std::sync::Mutex::new(None));
         let pending = input_required.clone();
         let call = jq::call(request, retryable, |request| async move {
@@ -8661,6 +8674,38 @@ mod tests {
         assert_eq!(
             error.content[0].as_text().expect("a text block").text,
             r#"{"date":"20261201"}"#
+        );
+    }
+
+    /// The date order `call_tool` uses and the language the context sends
+    /// upstream come from the same header by the same rule.
+    #[test]
+    fn date_order_follows_the_language_sent_upstream() {
+        use super::YearLast;
+        use axum::http::HeaderValue;
+        for (header, order) in [
+            (None, YearLast::MonthFirst),
+            (Some("zh-HK"), YearLast::DayFirst),
+            (Some("zh-TW,zh;q=0.9"), YearLast::DayFirst),
+            (Some("zh-CN"), YearLast::Unknown),
+            (Some("ja-JP"), YearLast::MonthFirst),
+        ] {
+            let mut headers = HeaderMap::new();
+            if let Some(value) = header {
+                headers.insert("accept-language", HeaderValue::from_static(value));
+            }
+            assert_eq!(super::year_last_for(Some(&headers)), order, "{header:?}");
+            let ctx = ctx_with_language(super::client_accept_language(&headers));
+            assert_eq!(
+                YearLast::for_language(ctx.upstream_language()),
+                order,
+                "the context agrees for {header:?}"
+            );
+        }
+        assert_eq!(
+            super::year_last_for(None),
+            YearLast::MonthFirst,
+            "no request parts"
         );
     }
 

@@ -1,7 +1,8 @@
 //! Date-only fields in ISO `yyyy-mm-dd`, whatever shape upstream sends.
 //!
 //! Upstream endpoints spell a calendar date many ways — `20261201`,
-//! `2026.12.01`, `2026/12/01`, a few as a bare integer, `Dec 1, 2026`, and a
+//! `2026.12.01`, `2026/12/01`, a few as a bare integer, `Dec 1, 2026`,
+//! `2026 年 12 月 1 日`, and a
 //! slashed date with the year last whose order follows the response language:
 //! `12/01/2026` in English, `01/12/2026` in Traditional Chinese (see
 //! [`YearLast`]). A model then has to
@@ -77,9 +78,13 @@ pub fn normalize(value: &mut Value, order: YearLast) -> bool {
 /// naming a date (`date`, `dt`), ending in `_at`, or a fiscal period bound.
 /// A cheap test on the raw text, so a large result without one is not parsed.
 pub fn may_hold_dates(text: &str) -> bool {
-    ["date", "dt\"", "dt_", "_dt", "_at\"", "fp_start", "fp_end"]
-        .iter()
-        .any(|needle| text.contains(needle))
+    // Keys as they appear in JSON text: `"date…"`, `…_date…`, `"dt"`,
+    // `"dt_…`, `…_dt"`, `…_dt_…`, `…_at"`; `update_time` matches none.
+    [
+        "\"date", "_date", "\"dt\"", "\"dt_", "_dt\"", "_dt_", "_at\"", "fp_start", "fp_end",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle))
 }
 
 /// Whether serializing `value` again could change a number: an integer too
@@ -148,10 +153,10 @@ pub fn iso_date(text: &str, order: YearLast) -> Option<String> {
 /// The year, month and day of a date in one of the upstream shapes, each
 /// zero-padded and all digits, not yet checked to be a real date.
 fn date_parts(text: &str, order: YearLast) -> Option<(String, String, String)> {
-    // Every shape is ASCII; slicing localized text ("12天前") by byte
+    // The other shapes are ASCII; slicing localized text ("12天前") by byte
     // offsets would split a character and panic.
     if !text.is_ascii() {
-        return None;
+        return chinese_date(text);
     }
     let bytes = text.as_bytes();
     let (year, month, day) = match bytes.len() {
@@ -170,6 +175,25 @@ fn date_parts(text: &str, order: YearLast) -> Option<(String, String, String)> {
         .iter()
         .all(|part| part.bytes().all(|b| b.is_ascii_digit()))
         .then(|| (year.to_string(), month.to_string(), day.to_string()))
+}
+
+/// `2026 年 12 月 1 日` or `2026年12月1日`, as upstream writes a date in
+/// Chinese. Split on the characters, never sliced by byte offset.
+fn chinese_date(text: &str) -> Option<(String, String, String)> {
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let (year, rest) = compact.split_once('年')?;
+    let (month, rest) = rest.split_once('月')?;
+    let day = rest.strip_suffix('日')?;
+    let digits = |part: &str, lens: &[usize]| {
+        lens.contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit())
+    };
+    (digits(year, &[4]) && digits(month, &[1, 2]) && digits(day, &[1, 2])).then(|| {
+        (
+            year.to_string(),
+            format!("{month:0>2}"),
+            format!("{day:0>2}"),
+        )
+    })
 }
 
 /// `Dec 1, 2026`, `Sept 1, 2026` or `December 21, 2026`.
@@ -227,6 +251,11 @@ mod tests {
         assert_eq!(iso_date("Dec 1, 2026").as_deref(), Some("2026-12-01"));
         assert_eq!(iso_date("Sept 5, 2026").as_deref(), Some("2026-09-05"));
         assert_eq!(iso_date("June 5, 2026").as_deref(), Some("2026-06-05"));
+        assert_eq!(
+            iso_date("2026 年 12 月 21 日").as_deref(),
+            Some("2026-12-21")
+        );
+        assert_eq!(iso_date("2026年1月5日").as_deref(), Some("2026-01-05"));
         for other in [
             "Jun 5 2026",
             "Ju 5, 2026",
@@ -237,7 +266,9 @@ mod tests {
             "12天前",
             "Q1财报",
             "2 天前",
-            "2026年12月1日",
+            "2026年13月1日",
+            "2026年12月",
+            "26年12月1日",
             "Today 2026.12.22 (EST)",
             "2026-12-01",
             "20261341",
@@ -361,6 +392,24 @@ mod tests {
         assert!(
             !may_hold_dates(r#"[{"open":"1","close":"2","timestamp":"t"}]"#),
             "no date key in candlesticks"
+        );
+        assert!(
+            !may_hold_dates(r#"[{"last_update_time":"1797552000","candidate":1}]"#),
+            "update and candidate are not date"
+        );
+    }
+
+    /// With `float_roundtrip`, re-serializing a parsed result keeps every
+    /// float digit, so rewriting its dates changes no other number.
+    #[test]
+    fn floats_survive_a_rewrite() {
+        let text = r#"{"date":"20261201","ratio":0.0018519505000000002,"v":0.12345678901234568}"#;
+        let mut value: serde_json::Value = serde_json::from_str(text).expect("json");
+        assert!(normalize(&mut value), "the date changed");
+        assert_eq!(
+            value.to_string(),
+            r#"{"date":"2026-12-01","ratio":0.0018519505000000002,"v":0.12345678901234568}"#,
+            "only the date changed"
         );
     }
 
