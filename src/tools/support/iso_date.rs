@@ -41,6 +41,21 @@ pub fn normalize(value: &mut Value) -> bool {
     }
 }
 
+/// Whether serializing `value` again could change a number: an integer too
+/// large for `u64`/`i64` (or written with an exponent) is held as `f64`, exact
+/// only up to 2^53.
+pub fn loses_precision(value: &Value) -> bool {
+    const EXACT: f64 = 9_007_199_254_740_992.0;
+    match value {
+        Value::Number(number) => number
+            .as_f64()
+            .is_some_and(|f| number.is_f64() && f.fract() == 0.0 && f.abs() >= EXACT),
+        Value::Array(items) => items.iter().any(loses_precision),
+        Value::Object(map) => map.values().any(loses_precision),
+        _ => false,
+    }
+}
+
 /// A field name that can hold a calendar date: one with a `date`, `dates` or
 /// `dt` word (`date`, `ex_date`, `date_format`, `expiry_dates`, `ipo_dt`, not
 /// `update_time`), one ending in `_at` (mostly timestamps, which no date shape
@@ -131,7 +146,7 @@ fn english_date(text: &str) -> Option<(String, String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{iso_date, normalize};
+    use super::{iso_date, loses_precision, normalize};
 
     #[test]
     fn every_upstream_date_shape_becomes_iso() {
@@ -215,6 +230,18 @@ mod tests {
         assert_eq!(value["report_date"], "2026-06-01");
         assert_eq!(value["submitted_at"], "2026-12-01T09:30:00Z");
         assert_eq!(value["period"], "20261231", "only date-named fields");
+    }
+
+    #[test]
+    fn huge_integers_are_flagged() {
+        let parse = |text: &str| serde_json::from_str::<serde_json::Value>(text).expect("json");
+        assert!(loses_precision(&parse(
+            r#"{"id": 123456789012345678901234, "date": "20261201"}"#
+        )));
+        assert!(!loses_precision(&parse(
+            r#"{"id": 18446744073709551615, "price": 1.25}"#
+        )));
+        assert!(!loses_precision(&parse(r#"[{"n": -9223372036854775808}]"#)));
     }
 
     #[test]

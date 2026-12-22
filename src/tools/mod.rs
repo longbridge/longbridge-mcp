@@ -1237,9 +1237,7 @@ impl McpContext {
             for (key, value) in &self.extra_headers {
                 config = config.header(key.as_str(), value.as_str());
             }
-            if !self.client_sent_language() {
-                config = config.header("accept-language", DEFAULT_ACCEPT_LANGUAGE);
-            }
+            config = config.header("accept-language", self.accept_language());
         }
         // Identify MCP-originated requests on the Context path (REST and
         // WebSocket upgrades), mirroring how longbridge-cli tags itself.
@@ -1253,7 +1251,7 @@ impl McpContext {
         if Self::papertrading_requested(&self.extra_headers) {
             config = config.enable_papertrading();
         }
-        config = config.language(sdk_language(self.accept_language()));
+        config = config.language(self.upstream_language());
         // Tag the originating tool so server-side stats can attribute Context
         // (REST + WS upgrade) requests per tool, mirroring the CLI's x-cli-cmd.
         if let Ok(tool) = CURRENT_TOOL.try_with(|t| *t) {
@@ -1262,24 +1260,26 @@ impl McpContext {
         config
     }
 
-    /// The language upstream answers in: the client's `accept-language`, or
-    /// [`DEFAULT_ACCEPT_LANGUAGE`] when it names none. Without one, upstream's
-    /// own default is Chinese, which a model answering in English then has to
-    /// translate.
-    pub fn accept_language(&self) -> &str {
-        self.language
-            .as_deref()
-            .filter(|lang| names_a_language(lang))
-            .unwrap_or(DEFAULT_ACCEPT_LANGUAGE)
+    /// The language upstream answers in, from the preferred tag of the
+    /// client's `accept-language`, or [`DEFAULT_ACCEPT_LANGUAGE`] when it names
+    /// none (upstream's own default is Chinese, which a model answering in
+    /// English then has to translate). Anything but Chinese is English.
+    pub fn upstream_language(&self) -> longbridge::Language {
+        sdk_language(
+            self.language
+                .as_deref()
+                .filter(|lang| names_a_language(lang))
+                .unwrap_or(DEFAULT_ACCEPT_LANGUAGE),
+        )
     }
 
-    /// Whether the client's forwarded `accept-language` names a language; an
-    /// empty value or `*` (what some HTTP stacks send by default) does not, and
-    /// gets [`DEFAULT_ACCEPT_LANGUAGE`] in its place.
-    fn client_sent_language(&self) -> bool {
-        self.extra_headers
-            .iter()
-            .any(|(key, value)| key == "accept-language" && names_a_language(value))
+    /// The `accept-language` sent upstream: [`Self::upstream_language`] as one
+    /// tag (`en`, `zh-CN` or `zh-HK`), in place of the client's own header.
+    /// Every path then asks for the same language, the SDK contexts and the
+    /// forwarded REST calls alike, whatever upstream does with a language it
+    /// does not offer (`ja-JP`) or a weighted list.
+    pub fn accept_language(&self) -> &'static str {
+        language_tag(self.upstream_language())
     }
 
     /// Build an SDK `HttpClient` for this request. The base URL follows the same
@@ -1300,9 +1300,7 @@ impl McpContext {
         for (key, value) in &self.extra_headers {
             client = client.header(key.as_str(), value.as_str());
         }
-        if !self.client_sent_language() {
-            client = client.header("accept-language", DEFAULT_ACCEPT_LANGUAGE);
-        }
+        client = client.header("accept-language", self.accept_language());
         // Tag the originating tool so server-side stats can attribute requests
         // per tool, mirroring the CLI's x-cli-cmd.
         if let Ok(tool) = CURRENT_TOOL.try_with(|t| *t) {
@@ -1420,6 +1418,15 @@ fn preferred_language_tag(value: &str) -> &str {
         .next()
         .unwrap_or_default()
         .trim()
+}
+
+/// The one tag sent upstream for an SDK language.
+fn language_tag(language: longbridge::Language) -> &'static str {
+    match language {
+        longbridge::Language::ZH_CN => "zh-CN",
+        longbridge::Language::ZH_HK => "zh-HK",
+        longbridge::Language::EN => "en",
+    }
 }
 
 /// The SDK language for an `accept-language` value, by its preferred tag, so
@@ -2121,7 +2128,9 @@ fn iso_dates(mut result: CallToolResult) -> CallToolResult {
         let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&text.text) else {
             continue;
         };
-        if support::iso_date::normalize(&mut value) {
+        // Rewriting re-serializes the whole text; skip a result whose numbers
+        // would not survive that (an integer beyond 2^53 parsed as f64).
+        if !support::iso_date::loses_precision(&value) && support::iso_date::normalize(&mut value) {
             *block = ContentBlock::text(value.to_string());
         }
     }
@@ -8548,11 +8557,11 @@ mod tests {
     /// envelope is left as it is.
     #[test]
     fn results_carry_iso_dates() {
-        use rmcp::model::{CallToolResult, ContentBlock as Content};
+        use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock as Content};
         let body = r#"{"list":[{"ex_date":"2026.12.01","dt":20240115,"desc":"20261201"}]}"#;
         let mut ok = CallToolResult::success(vec![Content::text(body)]);
         ok.structured_content = Some(serde_json::from_str(body).expect("valid json"));
-        let ok = super::complete_result(rmcp::model::CallToolResponse::Complete(ok));
+        let ok = super::complete_result(CallToolResponse::Complete(ok));
         let text: serde_json::Value =
             serde_json::from_str(&ok.content[0].as_text().expect("a text block").text)
                 .expect("still json");
@@ -8568,7 +8577,7 @@ mod tests {
             Content::text("Showing the first 20 rows."),
             Content::text(body),
         ]);
-        let noted = super::complete_result(rmcp::model::CallToolResponse::Complete(noted));
+        let noted = super::complete_result(CallToolResponse::Complete(noted));
         assert_eq!(
             noted.content[0].as_text().expect("a text block").text,
             "Showing the first 20 rows."
@@ -8582,7 +8591,7 @@ mod tests {
         );
 
         let error = CallToolResult::error(vec![Content::text(r#"{"date":"20261201"}"#)]);
-        let error = super::complete_result(rmcp::model::CallToolResponse::Complete(error));
+        let error = super::complete_result(CallToolResponse::Complete(error));
         assert_eq!(
             error.content[0].as_text().expect("a text block").text,
             r#"{"date":"20261201"}"#
@@ -8601,19 +8610,30 @@ mod tests {
     }
 
     /// Most MCP clients send no `accept-language`, and upstream then answers in
-    /// Chinese; such a request gets English, and a client's own choice is kept.
+    /// Chinese; such a request gets English. A client's own choice is kept,
+    /// sent upstream as the one tag the SDK contexts use too.
     #[test]
     fn upstream_language_defaults_to_english() {
         assert_eq!(ctx_with_language(None).accept_language(), "en");
-        assert!(!ctx_with_language(None).client_sent_language());
-        for any in ["*", "", "  "] {
+        for any in ["*", "", "  ", "*;q=0.5"] {
             let ctx = ctx_with_language(Some(any));
             assert_eq!(ctx.accept_language(), "en", "{any:?} names no language");
-            assert!(!ctx.client_sent_language(), "{any:?} is replaced");
         }
-        let ctx = ctx_with_language(Some("zh-CN"));
-        assert_eq!(ctx.accept_language(), "zh-CN");
-        assert!(ctx.client_sent_language());
+        for (header, sent) in [
+            ("zh-CN", "zh-CN"),
+            ("zh-CN,zh;q=0.9,en;q=0.8", "zh-CN"),
+            ("zh-TW", "zh-HK"),
+            ("en-US,en;q=0.9,zh-CN;q=0.8", "en"),
+            ("ja-JP,ja;q=0.9", "en"),
+        ] {
+            let ctx = ctx_with_language(Some(header));
+            assert_eq!(ctx.accept_language(), sent, "{header}");
+            assert_eq!(
+                super::language_tag(ctx.upstream_language()),
+                sent,
+                "the SDK contexts ask for the same: {header}"
+            );
+        }
     }
 
     /// The SDK contexts follow the preferred tag, as upstream does for the
