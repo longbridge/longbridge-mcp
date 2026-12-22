@@ -1429,18 +1429,31 @@ fn language_tag(language: longbridge::Language) -> &'static str {
     }
 }
 
-/// The SDK language for an `accept-language` value, by its preferred tag, so
-/// the quote and trade contexts answer in the language upstream picks for the
-/// REST calls that forward the same header. A value listing Chinese only as a
-/// fallback (`en-US,en;q=0.9,zh-CN;q=0.8`) is English.
+/// The language for an `accept-language` value, by its preferred tag; it sets
+/// the SDK contexts and, as [`language_tag`], the header every upstream call
+/// carries. A value listing Chinese only as a fallback
+/// (`en-US,en;q=0.9,zh-CN;q=0.8`) is English.
 fn sdk_language(value: &str) -> longbridge::Language {
     let tag = preferred_language_tag(value).to_ascii_lowercase();
-    if tag.starts_with("zh-cn") || tag.starts_with("zh-hans") || tag == "zh-sg" {
-        longbridge::Language::ZH_CN
-    } else if tag.starts_with("zh") {
+    let mut subtags = tag.split(['-', '_']);
+    if subtags.next() != Some("zh") {
+        return longbridge::Language::EN;
+    }
+    // The script decides when given (`zh-Hans-HK` is Simplified); otherwise
+    // the regions that write Traditional. Any other Chinese, a bare `zh`
+    // included, is Simplified, upstream's own default.
+    let subtags: Vec<&str> = subtags.collect();
+    let traditional = if subtags.contains(&"hans") {
+        false
+    } else {
+        subtags
+            .iter()
+            .any(|subtag| matches!(*subtag, "hant" | "hk" | "tw" | "mo"))
+    };
+    if traditional {
         longbridge::Language::ZH_HK
     } else {
-        longbridge::Language::EN
+        longbridge::Language::ZH_CN
     }
 }
 
@@ -8649,6 +8662,16 @@ mod tests {
             ("zh-TW,zh;q=0.9", Language::ZH_HK),
             ("ja-JP", Language::EN),
             ("en", Language::EN),
+            ("zh", Language::ZH_CN),
+            ("zh,en;q=0.9", Language::ZH_CN),
+            ("zh-SG", Language::ZH_CN),
+            ("zh-MY", Language::ZH_CN),
+            ("zh-Hans-HK", Language::ZH_CN),
+            ("zh-MO", Language::ZH_HK),
+            ("zh-Hant", Language::ZH_HK),
+            ("zh-Hant-TW", Language::ZH_HK),
+            ("zh_TW", Language::ZH_HK),
+            ("zhx", Language::EN),
         ] {
             assert_eq!(super::sdk_language(header), expected, "{header}");
         }
