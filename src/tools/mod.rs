@@ -3414,7 +3414,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get up to count OHLCV candlesticks of one symbol ending at (default) or starting from (forward=true) a reference time. Use it to page through history from a known bar or read bars around an event; for the latest bars use candlesticks, for a date range history_candlesticks_by_date. Omit time to start from the newest bar. Returns the same bar array as candlesticks; fewer than count if the entitlement caps it. Fails once the history-candlestick symbol quota shared with candlesticks is used up for new symbols; without quote or history access it returns an error_code placeholder."
+        description = "Get up to count OHLCV candlesticks of one symbol ending at (default) or starting from (forward=true) a reference time. Use it to page through history from a known bar or read bars around an event; for the latest bars use candlesticks, for a date range history_candlesticks_by_date. Returns the same bar array as candlesticks; fewer than count if the entitlement caps it. Fails once the history-candlestick symbol quota shared with candlesticks is used up for new symbols; without quote or history access it returns an error_code placeholder."
     )]
     async fn history_candlesticks_by_offset(
         &self,
@@ -11004,11 +11004,13 @@ mod tool_error_tests {
             "openapi error: code=400: symbol not found".to_string(),
             None,
         );
-        // A keyword with a space fails `path_segment` locally with
+        // A keyword with a space or in CJK fails `path_segment` locally with
         // "invalid symbol"; it gets the same hint.
         let local = crate::tools::support::parse::path_segment("symbol", "Tesla stock")
             .expect_err("a space is not allowed in a symbol");
-        for err in [&upstream, &local] {
+        let cjk = crate::tools::support::parse::path_segment("symbol", "海南自贸区")
+            .expect_err("a CJK keyword is not a symbol");
+        for err in [&upstream, &local, &cjk] {
             let hint = hint_of("news", err);
             assert!(
                 hint.contains("news_search") && hint.contains("TSLA.US"),
