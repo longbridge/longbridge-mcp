@@ -1492,8 +1492,9 @@ const ERROR_INSTRUCTIONS: &str = "On failure, tools return a JSON envelope with 
 const PUBLIC_INSTRUCTIONS: &str = "Public market-data endpoint — login-free market data for US, \
      HK and A-share markets: quotes, charts, order-book depth, fundamentals, valuations, \
      analyst research, news, filings and screeners. Singapore (.SG) securities have reference \
-     data and fundamentals but no real-time quotes, charts or depth here. No account, portfolio, \
-     order or watchlist access. On a rate-limit error, wait before retrying.";
+     data and fundamentals but no real-time quotes, charts or depth here; for SG quotes, point \
+     the user to their broker's app. No account, portfolio, order or \
+     watchlist access. On a rate-limit error, wait before retrying.";
 
 /// How a failed call is reported on `/public`, where nobody signs in, so
 /// there is nothing to re-authorize.
@@ -7966,8 +7967,8 @@ impl ServerHandler for Longbridge {
                      valuations, analyst research, news, filings, screeners, watchlists, and \
                      read-only account, portfolio, and order history. Does not place, modify, or \
                      cancel orders. Singapore (.SG) securities have reference data and \
-                     fundamentals but no real-time quotes, charts or depth here. \
-                     {ERROR_INSTRUCTIONS}"
+                     fundamentals but no real-time quotes, charts or depth here; for SG quotes, \
+                     point the user to the Longbridge app or desktop client. {ERROR_INSTRUCTIONS}"
                     )
                 }
                 RestrictedVersion::Public => {
