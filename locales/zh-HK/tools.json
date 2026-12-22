@@ -914,7 +914,7 @@
     },
     "quote": {
       "title": "行情快照",
-      "description": "取得證券的即時行情快照：最新價、昨收、開市、最高、最低、成交量、成交額和交易狀態；盤前、盤後、夜盤有數據時一併返回。用於查當前價格；漲跌額、漲跌幅（ChangeValue、ChangeRate）、PE、市值用 calc_indexes，期權用 option_quote，窩輪用 warrant_quote，K 線用 candlesticks。返回頂層陣列，每個標的一條，不含漲跌欄位；時間戳為交易所當地時間。返回的代碼為規範形式（00700.HK 返回為 700.HK）；代碼不存在或賬戶沒有該市場行情權限的標的會被省略，且不報錯（整個請求被拒絕時返回 error_code）。",
+      "description": "取得證券的即時行情快照：最新價、昨收、開市、最高、最低、成交量、成交額和交易狀態；盤前、盤後、夜盤有數據時一併返回。用於查當前價格；漲跌額、漲跌幅（ChangeValue、ChangeRate）、PE、市值用 calc_indexes，期權用 option_quote，窩輪用 warrant_quote，K 線用 candlesticks。返回頂層陣列，每個標的一條；時間戳為交易所當地時間。返回的代碼為規範形式（00700.HK 返回為 700.HK）；代碼不存在或賬戶沒有該市場行情權限的標的會被省略，且不報錯（整個請求被拒絕時返回 error_code）。",
       "properties": {
         "symbols": "證券代碼，例如 `[\"700.HK\", \"AAPL.US\"]`"
       }

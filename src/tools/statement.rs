@@ -4,7 +4,9 @@ use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 use rmcp::schemars::JsonSchema;
 use rmcp::serde::Deserialize;
-use time::OffsetDateTime;
+use serde_json::Value;
+use time::macros::format_description;
+use time::{Date, OffsetDateTime};
 
 use crate::error::Error;
 use crate::tools::support::tolerant::tolerant_option_i32;
@@ -78,12 +80,9 @@ pub async fn statement_list(
     let ctx = AssetContext::new(mctx.create_config());
     let result = ctx.statements(options).await.map_err(Error::longbridge)?;
     let mut value = serde_json::to_value(&result).map_err(Error::from)?;
-    if let Some(list) = value
-        .get_mut("list")
-        .and_then(serde_json::Value::as_array_mut)
-    {
+    if let Some(list) = value.get_mut("list").and_then(Value::as_array_mut) {
         for item in list {
-            if let Some(dt) = item.get("dt").and_then(serde_json::Value::as_i64) {
+            if let Some(dt) = item.get("dt").and_then(Value::as_i64) {
                 item["dt"] = statement_dt(dt).into();
             }
         }
@@ -101,11 +100,7 @@ fn statement_start(text: &str) -> Result<i32, McpError> {
     } else {
         text.to_string()
     };
-    let date = time::Date::parse(
-        &day,
-        time::macros::format_description!("[year]-[month]-[day]"),
-    )
-    .map_err(|e| {
+    let date = Date::parse(&day, format_description!("[year]-[month]-[day]")).map_err(|e| {
         McpError::invalid_params(
             format!("invalid start_date '{text}': {e}; expected yyyy-mm-dd or yyyy-mm"),
             None,

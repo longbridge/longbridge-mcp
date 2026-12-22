@@ -21,8 +21,9 @@ use crate::auth::middleware::{
 };
 use crate::error::Error;
 use crate::serialize::to_tool_json;
-use crate::tools::support::iso_date::{loses_precision, normalize as normalize_dates};
+use crate::tools::support::iso_date::{YearLast, loses_precision, normalize as normalize_dates};
 use crate::tools::support::text::truncate_chars;
+use longbridge::Language;
 
 /// Registered name of the reverse-auth tool, used as the filter key in both
 /// `tools_main_endpoint` (excluded) and `tools_agent_endpoint` (only this one).
@@ -1265,13 +1266,8 @@ impl McpContext {
     /// client's `accept-language`, or [`DEFAULT_ACCEPT_LANGUAGE`] when it names
     /// none (upstream's own default is Chinese, which a model answering in
     /// English then has to translate). Anything but Chinese is English.
-    pub fn upstream_language(&self) -> longbridge::Language {
-        sdk_language(
-            self.language
-                .as_deref()
-                .filter(|lang| names_a_language(lang))
-                .unwrap_or(DEFAULT_ACCEPT_LANGUAGE),
-        )
+    pub fn upstream_language(&self) -> Language {
+        upstream_language_for(self.language.as_deref())
     }
 
     /// The `accept-language` sent upstream: [`Self::upstream_language`] as one
@@ -1401,32 +1397,49 @@ const SKIP_FORWARD_HEADERS: &[&str] = &[
 /// `accept-language` (see [`McpContext::accept_language`]).
 pub const DEFAULT_ACCEPT_LANGUAGE: &str = "en";
 
+/// The language upstream answers in for a client's `accept-language` (see
+/// [`McpContext::upstream_language`]); also read in `call_tool`, before any
+/// context exists, to know how upstream writes dates.
+fn upstream_language_for(header: Option<&str>) -> Language {
+    sdk_language(
+        header
+            .filter(|lang| names_a_language(lang))
+            .unwrap_or(DEFAULT_ACCEPT_LANGUAGE),
+    )
+}
+
 /// Whether an `accept-language` value names a language rather than "any":
-/// its first, preferred tag is neither empty nor `*`.
+/// its preferred tag is neither empty nor `*`.
 fn names_a_language(value: &str) -> bool {
     let tag = preferred_language_tag(value);
     !tag.is_empty() && tag != "*"
 }
 
-/// The first, preferred tag of an `accept-language` value
-/// (`en-US,en;q=0.9,zh-CN;q=0.8` → `en-US`).
+/// The preferred tag of an `accept-language` value: the highest `q`, the
+/// first of equals (`en-US,en;q=0.9,zh-CN;q=0.8` → `en-US`,
+/// `zh-CN;q=0.5,en;q=0.9` → `en`). A tag with `q=0` is refused, not
+/// preferred.
 fn preferred_language_tag(value: &str) -> &str {
-    value
-        .split(',')
-        .next()
-        .unwrap_or_default()
-        .split(';')
-        .next()
-        .unwrap_or_default()
-        .trim()
+    let mut best = ("", 0.0_f32);
+    for entry in value.split(',') {
+        let mut parts = entry.split(';');
+        let tag = parts.next().unwrap_or_default().trim();
+        let weight = parts
+            .find_map(|param| param.trim().strip_prefix("q="))
+            .map_or(1.0, |q| q.trim().parse::<f32>().unwrap_or(0.0));
+        if !tag.is_empty() && weight > best.1 {
+            best = (tag, weight);
+        }
+    }
+    best.0
 }
 
 /// The one tag sent upstream for an SDK language.
-fn language_tag(language: longbridge::Language) -> &'static str {
+fn language_tag(language: Language) -> &'static str {
     match language {
-        longbridge::Language::ZH_CN => "zh-CN",
-        longbridge::Language::ZH_HK => "zh-HK",
-        longbridge::Language::EN => "en",
+        Language::ZH_CN => "zh-CN",
+        Language::ZH_HK => "zh-HK",
+        Language::EN => "en",
     }
 }
 
@@ -1434,11 +1447,11 @@ fn language_tag(language: longbridge::Language) -> &'static str {
 /// the SDK contexts and, as [`language_tag`], the header every upstream call
 /// carries. A value listing Chinese only as a fallback
 /// (`en-US,en;q=0.9,zh-CN;q=0.8`) is English.
-fn sdk_language(value: &str) -> longbridge::Language {
+fn sdk_language(value: &str) -> Language {
     let tag = preferred_language_tag(value).to_ascii_lowercase();
     let mut subtags = tag.split(['-', '_']);
     if subtags.next() != Some("zh") {
-        return longbridge::Language::EN;
+        return Language::EN;
     }
     // The script decides when given (`zh-Hans-HK` is Simplified); otherwise
     // the regions that write Traditional. Any other Chinese, a bare `zh`
@@ -1452,9 +1465,9 @@ fn sdk_language(value: &str) -> longbridge::Language {
             .any(|subtag| matches!(*subtag, "hant" | "hk" | "tw" | "mo"))
     };
     if traditional {
-        longbridge::Language::ZH_HK
+        Language::ZH_HK
     } else {
-        longbridge::Language::ZH_CN
+        Language::ZH_CN
     }
 }
 
@@ -2115,10 +2128,11 @@ const ARGUMENT_ERROR_PREFIX: &str = "failed to deserialize parameters:";
 ///
 /// A successful result's date-only fields are rewritten to ISO `yyyy-mm-dd`
 /// here (see `support::iso_date`), before `_jq`, the size limit and the
-/// output contract see it.
-fn complete_result(response: CallToolResponse) -> CallToolResult {
+/// output contract see it; `order` is how upstream wrote a year-last date in
+/// the language it answered in.
+fn complete_result(response: CallToolResponse, order: YearLast) -> CallToolResult {
     match response {
-        CallToolResponse::Complete(result) => iso_dates(result),
+        CallToolResponse::Complete(result) => iso_dates(result, order),
         other => unreachable!("tools in this server always complete synchronously: {other:?}"),
     }
 }
@@ -2128,23 +2142,32 @@ fn complete_result(response: CallToolResponse) -> CallToolResult {
 /// structured content, which is what `_jq` filters when present (see
 /// `jq::take_input`); `attach_structured` later rebuilds the client's copy
 /// from the text. An error, or text that is not JSON, is returned as it is.
-fn iso_dates(mut result: CallToolResult) -> CallToolResult {
+fn iso_dates(mut result: CallToolResult, order: YearLast) -> CallToolResult {
     if result.is_error == Some(true) {
         return result;
     }
-    if let Some(structured) = result.structured_content.as_mut() {
-        normalize_dates(structured);
+    let mut blocks: Vec<Option<serde_json::Value>> = result
+        .content
+        .iter()
+        .map(|block| {
+            block
+                .as_text()
+                .and_then(|text| serde_json::from_str(&text.text).ok())
+        })
+        .collect();
+    // Rewriting re-serializes the whole text; leave a result whose numbers
+    // would not survive that (an integer beyond 2^53 parsed as f64) alone,
+    // text and structured content alike, so `_jq` and a plain read agree.
+    if blocks.iter().flatten().any(loses_precision) {
+        return result;
     }
-    for block in &mut result.content {
-        let Some(text) = block.as_text() else {
-            continue;
-        };
-        let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&text.text) else {
-            continue;
-        };
-        // Rewriting re-serializes the whole text; skip a result whose numbers
-        // would not survive that (an integer beyond 2^53 parsed as f64).
-        if !loses_precision(&value) && normalize_dates(&mut value) {
+    if let Some(structured) = result.structured_content.as_mut() {
+        normalize_dates(structured, order);
+    }
+    for (block, value) in result.content.iter_mut().zip(blocks.iter_mut()) {
+        if let Some(value) = value
+            && normalize_dates(value, order)
+        {
             *block = ContentBlock::text(value.to_string());
         }
     }
@@ -8237,6 +8260,15 @@ impl ServerHandler for Longbridge {
             .as_ref()
             .and_then(|arguments| arguments.get("_jq"))
             .is_some_and(|jq| !jq.is_null());
+        // How upstream will write a year-last date: it answers in the
+        // language derived from this request's own `accept-language`.
+        let year_last = YearLast::for_language(upstream_language_for(
+            context
+                .extensions
+                .get::<axum::http::request::Parts>()
+                .and_then(|parts| parts.headers.get("accept-language"))
+                .and_then(|value| value.to_str().ok()),
+        ));
         let input_required = std::sync::Arc::new(std::sync::Mutex::new(None));
         let pending = input_required.clone();
         let call = jq::call(request, retryable, |request| async move {
@@ -8252,7 +8284,7 @@ impl ServerHandler for Longbridge {
                             *pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(response);
                             CallToolResult::success(vec![])
                         }
-                        other => wrap_argument_error(&name, complete_result(other)),
+                        other => wrap_argument_error(&name, complete_result(other, year_last)),
                     });
             }
             // `/public` never retries: its caller (a gateway) owns the rate
@@ -8261,7 +8293,7 @@ impl ServerHandler for Longbridge {
                 return cached_router()
                     .call(ToolCallContext::new(self, request, context))
                     .await
-                    .map(|result| wrap_argument_error(&name, complete_result(result)));
+                    .map(|result| wrap_argument_error(&name, complete_result(result, year_last)));
             }
             // Read-only tools are retried server-side on an upstream rate
             // limit (429002/429003), which otherwise surfaces to the model as
@@ -8276,10 +8308,9 @@ impl ServerHandler for Longbridge {
                 let armed = attempt < RATE_LIMIT_ATTEMPTS
                     && started.elapsed() + 2 * BACKOFF_MAX <= RATE_LIMIT_BUDGET;
                 if !armed {
-                    return cached_router()
-                        .call(call)
-                        .await
-                        .map(|result| wrap_argument_error(&name, complete_result(result)));
+                    return cached_router().call(call).await.map(|result| {
+                        wrap_argument_error(&name, complete_result(result, year_last))
+                    });
                 }
                 let (result, delay) = BACKOFF_RETRY
                     .scope(std::cell::Cell::new(None), async {
@@ -8288,8 +8319,9 @@ impl ServerHandler for Longbridge {
                     })
                     .await;
                 let Some(delay) = delay else {
-                    return result
-                        .map(|result| wrap_argument_error(&name, complete_result(result)));
+                    return result.map(|result| {
+                        wrap_argument_error(&name, complete_result(result, year_last))
+                    });
                 };
                 crate::metrics::record_backoff_retry(request.name.as_ref());
                 tokio::time::sleep(jittered(delay)).await;
@@ -8571,11 +8603,12 @@ mod tests {
     /// envelope is left as it is.
     #[test]
     fn results_carry_iso_dates() {
+        use super::YearLast;
         use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock as Content};
         let body = r#"{"list":[{"ex_date":"2026.12.01","dt":20240115,"desc":"20261201"}]}"#;
         let mut ok = CallToolResult::success(vec![Content::text(body)]);
         ok.structured_content = Some(serde_json::from_str(body).expect("valid json"));
-        let ok = super::complete_result(CallToolResponse::Complete(ok));
+        let ok = super::complete_result(CallToolResponse::Complete(ok), YearLast::MonthFirst);
         let text: serde_json::Value =
             serde_json::from_str(&ok.content[0].as_text().expect("a text block").text)
                 .expect("still json");
@@ -8591,7 +8624,7 @@ mod tests {
             Content::text("Showing the first 20 rows."),
             Content::text(body),
         ]);
-        let noted = super::complete_result(CallToolResponse::Complete(noted));
+        let noted = super::complete_result(CallToolResponse::Complete(noted), YearLast::MonthFirst);
         assert_eq!(
             noted.content[0].as_text().expect("a text block").text,
             "Showing the first 20 rows."
@@ -8605,7 +8638,7 @@ mod tests {
         );
 
         let error = CallToolResult::error(vec![Content::text(r#"{"date":"20261201"}"#)]);
-        let error = super::complete_result(CallToolResponse::Complete(error));
+        let error = super::complete_result(CallToolResponse::Complete(error), YearLast::MonthFirst);
         assert_eq!(
             error.content[0].as_text().expect("a text block").text,
             r#"{"date":"20261201"}"#
@@ -8676,8 +8709,20 @@ mod tests {
         ] {
             assert_eq!(super::sdk_language(header), expected, "{header}");
         }
-        assert!(!super::names_a_language("*;q=0.5"));
-        assert!(super::names_a_language("en-US,*;q=0.1"));
+        assert!(!super::names_a_language("*;q=0.5"), "only * is any");
+        assert!(
+            super::names_a_language("en-US,*;q=0.1"),
+            "en-US is preferred"
+        );
+        for (header, tag) in [
+            ("zh-CN;q=0.5, en;q=0.9", "en"),
+            ("en;q=0.8, zh-HK", "zh-HK"),
+            ("zh-CN, en", "zh-CN"),
+            ("zh-CN;q=0, en;q=0.1", "en"),
+            ("de;q=abc, en;q=0.5", "en"),
+        ] {
+            assert_eq!(super::preferred_language_tag(header), tag, "{header}");
+        }
     }
 
     fn ctx_with_ua(ua: Option<&str>) -> super::McpContext {

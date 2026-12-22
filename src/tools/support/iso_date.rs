@@ -1,8 +1,10 @@
 //! Date-only fields in ISO `yyyy-mm-dd`, whatever shape upstream sends.
 //!
 //! Upstream endpoints spell a calendar date many ways — `20261201`,
-//! `2026.12.01`, `2026/12/01`, a few as a bare integer, and in English
-//! (the default language) `12/01/2026` and `Dec 1, 2026`. A model then has to
+//! `2026.12.01`, `2026/12/01`, a few as a bare integer, `Dec 1, 2026`, and a
+//! slashed date with the year last whose order follows the response language:
+//! `12/01/2026` in English, `01/12/2026` in Traditional Chinese (see
+//! [`YearLast`]). A model then has to
 //! learn each tool's format before it can compare or sort dates, and a `_jq`
 //! filter written for one tool breaks on the next. Every successful tool
 //! result is normalized here, before `_jq` runs, so all of them read
@@ -15,11 +17,41 @@
 //! calendar date. Timestamps (RFC 3339 or epoch seconds), periods (`2026Q3`),
 //! years and anything else pass through unchanged.
 
+use longbridge::Language;
 use serde_json::Value;
+use time::Date;
+use time::macros::format_description;
 
-/// Rewrite every date-only field in `value`, at any depth, to `yyyy-mm-dd`.
-/// Returns whether anything changed.
-pub fn normalize(value: &mut Value) -> bool {
+/// How upstream orders a slashed date with the year last, which follows the
+/// language it answers in (same endpoint, `institution_rating_detail`):
+/// `12/24/2021` in English, `24/12/2021` in Traditional Chinese, while
+/// Simplified Chinese writes `2021/12/24`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum YearLast {
+    /// `mm/dd/yyyy`.
+    MonthFirst,
+    /// `dd/mm/yyyy`.
+    DayFirst,
+    /// Not a shape this language uses: such a value is left alone rather
+    /// than guessed.
+    Unknown,
+}
+
+impl YearLast {
+    /// The order upstream uses when it answers in `language`.
+    pub fn for_language(language: Language) -> Self {
+        match language {
+            Language::EN => Self::MonthFirst,
+            Language::ZH_HK => Self::DayFirst,
+            Language::ZH_CN => Self::Unknown,
+        }
+    }
+}
+
+/// Rewrite every date-only field in `value`, at any depth, to `yyyy-mm-dd`,
+/// reading a slashed date with the year last in `order`. Returns whether
+/// anything changed.
+pub fn normalize(value: &mut Value, order: YearLast) -> bool {
     match value {
         Value::Object(map) => {
             let mut changed = false;
@@ -27,16 +59,16 @@ pub fn normalize(value: &mut Value) -> bool {
                 changed |= if is_date_key(key) {
                     // An `_at` number is epoch time or an undocumented raw
                     // value (`pi_end_at`), never a yyyymmdd date.
-                    normalize_date_field(field, !key.ends_with("_at"))
+                    normalize_date_field(field, !key.ends_with("_at"), order)
                 } else {
-                    normalize(field)
+                    normalize(field, order)
                 };
             }
             changed
         }
         Value::Array(items) => items
             .iter_mut()
-            .fold(false, |changed, item| normalize(item) | changed),
+            .fold(false, |changed, item| normalize(item, order) | changed),
         _ => false,
     }
 }
@@ -70,17 +102,19 @@ fn is_date_key(key: &str) -> bool {
 
 /// A date field's value: a date string, an integer when `numbers` allows it,
 /// or an array of them.
-fn normalize_date_field(field: &mut Value, numbers: bool) -> bool {
+fn normalize_date_field(field: &mut Value, numbers: bool, order: YearLast) -> bool {
     let iso = match field {
-        Value::String(text) => iso_date(text),
-        Value::Number(number) if numbers => number.as_u64().and_then(|n| iso_date(&n.to_string())),
+        Value::String(text) => iso_date(text, order),
+        Value::Number(number) if numbers => number
+            .as_u64()
+            .and_then(|n| iso_date(&n.to_string(), order)),
         Value::Number(_) => None,
         Value::Array(items) => {
             return items.iter_mut().fold(false, |changed, item| {
-                normalize_date_field(item, numbers) | changed
+                normalize_date_field(item, numbers, order) | changed
             });
         }
-        other => return normalize(other),
+        other => return normalize(other, order),
     };
     match iso {
         Some(iso) => {
@@ -91,24 +125,20 @@ fn normalize_date_field(field: &mut Value, numbers: bool) -> bool {
     }
 }
 
-/// `20261201`, `2026.12.01`, `2026/12/01`, `12/01/2026` or `Dec 1, 2026` as
-/// `2026-12-01`; `None` for anything else, including an ISO date already and
-/// an impossible date. A slashed date with the year last is month first, as
-/// upstream writes it in English.
-pub fn iso_date(text: &str) -> Option<String> {
-    let (year, month, day) = date_parts(text)?;
+/// `20261201`, `2026.12.01`, `2026/12/01`, `Dec 1, 2026` or a slashed date
+/// with the year last read in `order` as `2026-12-01`; `None` for anything
+/// else, including an ISO date already and an impossible date.
+pub fn iso_date(text: &str, order: YearLast) -> Option<String> {
+    let (year, month, day) = date_parts(text, order)?;
     let iso = format!("{year}-{month}-{day}");
-    time::Date::parse(
-        &iso,
-        time::macros::format_description!("[year]-[month]-[day]"),
-    )
-    .ok()
-    .map(|_| iso)
+    Date::parse(&iso, format_description!("[year]-[month]-[day]"))
+        .ok()
+        .map(|_| iso)
 }
 
 /// The year, month and day of a date in one of the upstream shapes, each
 /// zero-padded and all digits, not yet checked to be a real date.
-fn date_parts(text: &str) -> Option<(String, String, String)> {
+fn date_parts(text: &str, order: YearLast) -> Option<(String, String, String)> {
     // Every shape is ASCII; slicing localized text ("12天前") by byte
     // offsets would split a character and panic.
     if !text.is_ascii() {
@@ -120,7 +150,11 @@ fn date_parts(text: &str) -> Option<(String, String, String)> {
         10 if matches!(bytes[4], b'.' | b'/') && bytes[7] == bytes[4] => {
             (&text[0..4], &text[5..7], &text[8..10])
         }
-        10 if bytes[2] == b'/' && bytes[5] == b'/' => (&text[6..10], &text[0..2], &text[3..5]),
+        10 if bytes[2] == b'/' && bytes[5] == b'/' => match order {
+            YearLast::MonthFirst => (&text[6..10], &text[0..2], &text[3..5]),
+            YearLast::DayFirst => (&text[6..10], &text[3..5], &text[0..2]),
+            YearLast::Unknown => return None,
+        },
         _ => return english_date(text),
     };
     [year, month, day]
@@ -129,14 +163,27 @@ fn date_parts(text: &str) -> Option<(String, String, String)> {
         .then(|| (year.to_string(), month.to_string(), day.to_string()))
 }
 
-/// `Dec 1, 2026` or `Dec 21, 2026`.
+/// `Dec 1, 2026`, `Sept 1, 2026` or `December 21, 2026`.
 fn english_date(text: &str) -> Option<(String, String, String)> {
     const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
     ];
     let (month, rest) = text.split_once(' ')?;
     let (day, year) = rest.split_once(", ")?;
-    let month = MONTHS.iter().position(|name| *name == month)? + 1;
+    let month = MONTHS.iter().position(|name| {
+        *name == month || name[..3] == *month || (month == "Sept" && *name == "September")
+    })? + 1;
     let valid = |part: &str, lens: &[usize]| {
         lens.contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit())
     };
@@ -151,7 +198,15 @@ fn english_date(text: &str) -> Option<(String, String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{iso_date, loses_precision, normalize};
+    use super::{YearLast, loses_precision};
+
+    fn iso_date(text: &str) -> Option<String> {
+        super::iso_date(text, YearLast::MonthFirst)
+    }
+
+    fn normalize(value: &mut serde_json::Value) -> bool {
+        super::normalize(value, YearLast::MonthFirst)
+    }
 
     #[test]
     fn every_upstream_date_shape_becomes_iso() {
@@ -161,7 +216,11 @@ mod tests {
         assert_eq!(iso_date("05/18/2026").as_deref(), Some("2026-05-18"));
         assert_eq!(iso_date("Dec 21, 2026").as_deref(), Some("2026-12-21"));
         assert_eq!(iso_date("Dec 1, 2026").as_deref(), Some("2026-12-01"));
+        assert_eq!(iso_date("Sept 5, 2026").as_deref(), Some("2026-09-05"));
+        assert_eq!(iso_date("June 5, 2026").as_deref(), Some("2026-06-05"));
         for other in [
+            "Jun 5 2026",
+            "Ju 5, 2026",
             "18/05/2026",
             "Dez 21, 2026",
             "Dec 21 2026",
@@ -183,6 +242,41 @@ mod tests {
         }
     }
 
+    /// The same endpoint writes `12/24/2021` in English, `24/12/2021` in
+    /// Traditional Chinese and `2021/12/24` in Simplified.
+    #[test]
+    fn a_year_last_date_is_read_in_the_response_language() {
+        use super::iso_date;
+        use longbridge::Language;
+        let read = |text, language| iso_date(text, YearLast::for_language(language));
+        assert_eq!(
+            read("12/24/2021", Language::EN).as_deref(),
+            Some("2021-12-24")
+        );
+        assert_eq!(
+            read("24/12/2021", Language::ZH_HK).as_deref(),
+            Some("2021-12-24")
+        );
+        assert_eq!(
+            read("01/12/2026", Language::ZH_HK).as_deref(),
+            Some("2026-12-01")
+        );
+        assert_eq!(
+            read("01/12/2026", Language::EN).as_deref(),
+            Some("2026-01-12")
+        );
+        assert_eq!(
+            read("01/12/2026", Language::ZH_CN),
+            None,
+            "not a zh-CN shape"
+        );
+        assert_eq!(
+            read("2021/12/24", Language::ZH_CN).as_deref(),
+            Some("2021-12-24")
+        );
+        assert_eq!(read("24/12/2021", Language::EN), None, "no month 24");
+    }
+
     #[test]
     fn only_date_fields_are_rewritten_at_any_depth() {
         let mut value = serde_json::json!({
@@ -199,7 +293,7 @@ mod tests {
             "submitted_at": "2026-12-01T09:30:00Z",
             "period": "20261231",
         });
-        assert!(normalize(&mut value));
+        assert!(normalize(&mut value), "dates were rewritten");
         assert_eq!(value["list"][0]["record_date"], "2026-12-01");
         assert_eq!(value["list"][0]["ex_date"], "2026-12-01");
         assert_eq!(
@@ -244,18 +338,25 @@ mod tests {
     #[test]
     fn huge_integers_are_flagged() {
         let parse = |text: &str| serde_json::from_str::<serde_json::Value>(text).expect("json");
-        assert!(loses_precision(&parse(
-            r#"{"id": 123456789012345678901234, "date": "20261201"}"#
-        )));
-        assert!(!loses_precision(&parse(
-            r#"{"id": 18446744073709551615, "price": 1.25}"#
-        )));
-        assert!(!loses_precision(&parse(r#"[{"n": -9223372036854775808}]"#)));
+        assert!(
+            loses_precision(&parse(
+                r#"{"id": 123456789012345678901234, "date": "20261201"}"#
+            )),
+            "beyond u64 is f64"
+        );
+        assert!(
+            !loses_precision(&parse(r#"{"id": 18446744073709551615, "price": 1.25}"#)),
+            "u64::MAX and a decimal are exact"
+        );
+        assert!(
+            !loses_precision(&parse(r#"[{"n": -9223372036854775808}]"#)),
+            "i64::MIN is exact"
+        );
     }
 
     #[test]
     fn an_iso_result_is_reported_unchanged() {
         let mut value = serde_json::json!([{"date": "2026-12-01"}, {"trade_days": ["2026-12-01"]}]);
-        assert!(!normalize(&mut value));
+        assert!(!normalize(&mut value), "nothing to rewrite");
     }
 }
