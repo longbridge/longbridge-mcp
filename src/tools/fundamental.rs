@@ -364,8 +364,8 @@ pub async fn dividend(
     // an always-empty `{title:"", desc:""}` object (verified across HK and US
     // histories back to the 1980s).
     crate::serialize::drop_keys(&mut value, &["symbol", "dividend_summary"]);
-    // Upstream sends `2026.12.01`; `dividend_detail` and every other date-only
-    // field read `2026-12-01`.
+    // Upstream sends `2026.12.01`; read it as ISO `2026-12-01`, as
+    // `dividend_detail` does.
     iso_dates(&mut value, DIVIDEND_DATE_KEYS);
     value_result(&value)
 }
@@ -684,7 +684,7 @@ pub async fn corp_action(
     // constant display label ("北京时间"), `security` is null on every row, and
     // `icon` (inside `live`) is a constant replay-badge image URL.
     crate::serialize::drop_keys(&mut value, &["date_str", "date_zone", "security", "icon"]);
-    // Upstream sends `20261203`; read it as ISO like every other date-only field.
+    // Upstream sends `20261203`; read it as ISO `2026-12-03`, like `dividend`.
     iso_dates(&mut value, &["date"]);
     value_result(&value)
 }

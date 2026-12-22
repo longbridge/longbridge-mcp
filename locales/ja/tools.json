@@ -442,7 +442,7 @@
     },
     "calc_indexes": {
       "title": "指標計算",
-      "description": "複数銘柄の最新の相場・バリュエーション指標を一度に計算します：騰落、出来高、回転率、時価総額、PER（TTM）、PBR、配当利回り、複数日の騰落率、ワラントとオプションの条件、レバレッジ、インプライド・ボラティリティ、グリークス。最新値で銘柄を比較するときに使います。PER の推移や適正レンジは valuation、価格スナップショットは quote を使います。indexes を省略すると既定のセットを返します。1 銘柄 1 行で、要求した指標のみを含みます。null はその値がないことを示します（例：市場指数の PER）。グリークスは正規化済み：theta は 1 日あたり、vega と rho は 1% 変化あたりです。",
+      "description": "複数銘柄の最新の相場・バリュエーション指標を一度に計算します：騰落、出来高、回転率、時価総額、PER（TTM）、PBR、配当利回り、複数日の騰落率、ワラントとオプションの条件、レバレッジ、インプライド・ボラティリティ、グリークス。最新値で銘柄を比較するときに使います。PER の推移や適正レンジは valuation、価格スナップショットは quote を使います。indexes を省略すると既定のセットを返します。1 銘柄 1 行で、要求した指標のみを含みます。null はその値がないことを示します（例：市場指数の PER）。グリークスは正規化済み：theta は 1 日あたり、vega と rho は 1% 変化あたりです。存在しない銘柄や相場権限のない銘柄は行が返らず、エラーにもなりません。",
       "properties": {
         "symbols": "銘柄コード。例：`[\"700.HK\", \"AAPL.US\"]`",
         "indexes": "計算する指標：`LastDone`、`ChangeValue`、`ChangeRate`、`Volume`、`Turnover`、`YtdChangeRate`、`TurnoverRate`、`TotalMarketValue`、`CapitalFlow`、`Amplitude`、`VolumeRatio`、`PeTtmRatio`、`PbRatio`、`DividendRatioTtm`、`FiveDayChangeRate`、`TenDayChangeRate`、`HalfYearChangeRate`、`FiveMinutesChangeRate`、`ExpiryDate`、`StrikePrice`、`UpperStrikePrice`、`LowerStrikePrice`、`OutstandingQty`、`OutstandingRatio`、`Premium`、`ItmOtm`、`ImpliedVolatility`、`WarrantDelta`、`CallPrice`、`ToCallPrice`、`EffectiveLeverage`、`LeverageRatio`、`ConversionRatio`、`BalancePoint`、`OpenInterest`、`Delta`、`Gamma`、`Theta`、`Vega`、`Rho`"
@@ -872,7 +872,7 @@
     },
     "option_chain_expiry_date_list": {
       "title": "オプション満期日一覧",
-      "description": "株式または ETF（例：AAPL.US、SPY.US）のオプションチェーンの満期日を取得し、本日以降の \"yyyy-mm-dd\" 文字列のトップレベル配列を返します。option_chain_info_by_date と組み合わせて、そのうちある満期日の契約を取得します。指数オプション（.SPX.US、.NDX.US、.VIX.US）は提供されず空リストを返します。連動 ETF（SPY、QQQ）を使ってください",
+      "description": "株式または ETF（例：AAPL.US、SPY.US）のオプションチェーンの満期日を取得し、本日以降の \"yyyy-mm-dd\" 文字列のトップレベル配列を返します。option_chain_info_by_date と組み合わせて、そのうちある満期日の契約を取得します。指数オプション（.SPX.US、.NDX.US、.VIX.US）は提供されず空リストを返します。.SPX.US は SPY、.NDX.US は QQQ を使ってください。.VIX.US に相当する ETF はありません",
       "properties": {
         "symbol": "銘柄コード（例：`\"700.HK\"`）"
       }
@@ -914,7 +914,7 @@
     },
     "quote": {
       "title": "気配値スナップショット",
-      "description": "証券のリアルタイム相場スナップショットを取得します：現在値、前日終値、始値、高値、安値、出来高、売買代金、取引状態。プレマーケット、アフターマーケット、夜間取引にデータがあればそれも含みます。現在の価格に使います。騰落額・騰落率（ChangeValue、ChangeRate）、PER、時価総額は calc_indexes、オプションは option_quote、ワラントは warrant_quote、ローソク足は candlesticks を使います。トップレベル配列で 1 銘柄 1 件、騰落の項目はありません。タイムスタンプは取引所の現地時間です。存在しない銘柄や、その市場の相場権限がない銘柄はエラーなしで省かれます。返された銘柄をリクエストと照合してください。",
+      "description": "証券のリアルタイム相場スナップショットを取得します：現在値、前日終値、始値、高値、安値、出来高、売買代金、取引状態。プレマーケット、アフターマーケット、夜間取引にデータがあればそれも含みます。現在の価格に使います。騰落額・騰落率（ChangeValue、ChangeRate）、PER、時価総額は calc_indexes、オプションは option_quote、ワラントは warrant_quote、ローソク足は candlesticks を使います。トップレベル配列で 1 銘柄 1 件、騰落の項目はありません。タイムスタンプは取引所の現地時間です。銘柄は正規の形で返ります（00700.HK は 700.HK）。存在しない銘柄や、その市場の相場権限がない銘柄はエラーなしで省かれます。",
       "properties": {
         "symbols": "銘柄コード。例：`[\"700.HK\", \"AAPL.US\"]`"
       }

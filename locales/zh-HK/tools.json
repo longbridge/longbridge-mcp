@@ -442,7 +442,7 @@
     },
     "calc_indexes": {
       "title": "指標計算",
-      "description": "一次為多個標的計算最新的行情與估值指標：漲跌、成交量、換手率、市值、PE TTM、PB、股息率、多日漲跌幅，以及窩輪和期權的條款、槓桿、引伸波幅和希臘字母。用於按最新值比較多個標的；PE 歷史或合理估值區間用 valuation，價格快照用 quote。不傳 indexes 時返回預設指標集。每個標的一行，只含所請求的指標；null 表示該標的沒有此值（例如市場指數的 PE）。希臘字母已歸一化：theta 為每日值，vega 和 rho 按每變動 1% 計。",
+      "description": "一次為多個標的計算最新的行情與估值指標：漲跌、成交量、換手率、市值、PE TTM、PB、股息率、多日漲跌幅，以及窩輪和期權的條款、槓桿、引伸波幅和希臘字母。用於按最新值比較多個標的；PE 歷史或合理估值區間用 valuation，價格快照用 quote。不傳 indexes 時返回預設指標集。每個標的一行，只含所請求的指標；null 表示該標的沒有此值（例如市場指數的 PE）。希臘字母已歸一化：theta 為每日值，vega 和 rho 按每變動 1% 計。代碼不存在或沒有行情權限的標的不返回該行，且不報錯。",
       "properties": {
         "symbols": "證券代碼，例如 `[\"700.HK\", \"AAPL.US\"]`",
         "indexes": "待計算指標：`LastDone`、`ChangeValue`、`ChangeRate`、`Volume`、`Turnover`、`YtdChangeRate`、`TurnoverRate`、`TotalMarketValue`、`CapitalFlow`、`Amplitude`、`VolumeRatio`、`PeTtmRatio`、`PbRatio`、`DividendRatioTtm`、`FiveDayChangeRate`、`TenDayChangeRate`、`HalfYearChangeRate`、`FiveMinutesChangeRate`、`ExpiryDate`、`StrikePrice`、`UpperStrikePrice`、`LowerStrikePrice`、`OutstandingQty`、`OutstandingRatio`、`Premium`、`ItmOtm`、`ImpliedVolatility`、`WarrantDelta`、`CallPrice`、`ToCallPrice`、`EffectiveLeverage`、`LeverageRatio`、`ConversionRatio`、`BalancePoint`、`OpenInterest`、`Delta`、`Gamma`、`Theta`、`Vega`、`Rho`"
@@ -872,7 +872,7 @@
     },
     "option_chain_expiry_date_list": {
       "title": "期權到期日列表",
-      "description": "獲取股票或 ETF（如 AAPL.US、SPY.US）的期權鏈到期日列表，返回今天起的 \"yyyy-mm-dd\" 字符串組成的頂層數組。配合 option_chain_info_by_date 獲取其中某個到期日的合約。不提供指數期權（.SPX.US、.NDX.US、.VIX.US 返回空列表），請改用跟蹤 ETF（SPY、QQQ）",
+      "description": "獲取股票或 ETF（如 AAPL.US、SPY.US）的期權鏈到期日列表，返回今天起的 \"yyyy-mm-dd\" 字符串組成的頂層數組。配合 option_chain_info_by_date 獲取其中某個到期日的合約。不提供指數期權（.SPX.US、.NDX.US、.VIX.US 返回空列表），.SPX.US 請用 SPY，.NDX.US 請用 QQQ；.VIX.US 沒有對應的 ETF",
       "properties": {
         "symbol": "證券代碼，例如 `\"700.HK\"`"
       }
@@ -914,7 +914,7 @@
     },
     "quote": {
       "title": "行情快照",
-      "description": "取得證券的即時行情快照：最新價、昨收、開市、最高、最低、成交量、成交額和交易狀態；盤前、盤後、夜盤有數據時一併返回。用於查當前價格；漲跌額、漲跌幅（ChangeValue、ChangeRate）、PE、市值用 calc_indexes，期權用 option_quote，窩輪用 warrant_quote，K 線用 candlesticks。返回頂層陣列，每個標的一條，不含漲跌欄位；時間戳為交易所當地時間。代碼不存在或賬戶沒有該市場行情權限時，該標的會被省略且不報錯：請將返回的代碼與請求對照。",
+      "description": "取得證券的即時行情快照：最新價、昨收、開市、最高、最低、成交量、成交額和交易狀態；盤前、盤後、夜盤有數據時一併返回。用於查當前價格；漲跌額、漲跌幅（ChangeValue、ChangeRate）、PE、市值用 calc_indexes，期權用 option_quote，窩輪用 warrant_quote，K 線用 candlesticks。返回頂層陣列，每個標的一條，不含漲跌欄位；時間戳為交易所當地時間。返回的代碼為規範形式（00700.HK 返回為 700.HK）；代碼不存在或賬戶沒有該市場行情權限的標的會被省略，且不報錯。",
       "properties": {
         "symbols": "證券代碼，例如 `[\"700.HK\", \"AAPL.US\"]`"
       }

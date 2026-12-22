@@ -3189,7 +3189,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get the real-time price snapshot of securities: last price, previous close, open, high, low, volume, turnover and trade status, plus pre-market, post-market and overnight sessions when they have data. Use it for current prices; for change (ChangeValue, ChangeRate), PE or market cap use calc_indexes, for options option_quote, for warrants warrant_quote, for bars candlesticks. Returns a top-level array, one entry per symbol; timestamps are exchange local time. An unknown symbol, or one without quote access for its market, is left out with no error: compare the returned symbols with the request."
+        description = "Get the real-time price snapshot of securities: last price, previous close, open, high, low, volume, turnover and trade status, plus pre-market, post-market and overnight sessions when they have data. Use it for current prices; for change (ChangeValue, ChangeRate), PE or market cap use calc_indexes, for options option_quote, for warrants warrant_quote, for bars candlesticks. Returns a top-level array, one entry per symbol; timestamps are exchange local time. Symbols come back canonical (00700.HK as 700.HK); one that is unknown or lacks quote access for its market is left out with no error."
     )]
     async fn quote(
         &self,
@@ -3443,7 +3443,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get option chain expiry dates for a stock or ETF (e.g. AAPL.US, SPY.US). Returns a top-level array of \"yyyy-mm-dd\" strings, today onward. Use with option_chain_info_by_date to get the contracts for one of those dates. Index options (.SPX.US, .NDX.US, .VIX.US) are not offered and return an empty list: use the tracking ETF (SPY, QQQ) instead."
+        description = "Get option chain expiry dates for a stock or ETF (e.g. AAPL.US, SPY.US). Returns a top-level array of \"yyyy-mm-dd\" strings, today onward. Use with option_chain_info_by_date to get the contracts for one of those dates. Index options (.SPX.US, .NDX.US, .VIX.US) are not offered and return an empty list: use SPY for .SPX.US and QQQ for .NDX.US; .VIX.US has no ETF equivalent."
     )]
     async fn option_chain_expiry_date_list(
         &self,
@@ -3722,7 +3722,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Calculate latest market and valuation indicators for many symbols at once: price change, volume, turnover rate, market cap, PE TTM, PB, dividend yield, multi-day change rates, and for warrants and options their terms, leverage, implied volatility and Greeks. Use it to compare symbols on latest values; for a PE history or fair-value band use valuation, for a price snapshot quote. Omitted indexes return a default set. Returns one row per symbol with only the requested indexes; null means no such value (e.g. PE of a market index). Greeks: theta per day, vega and rho per 1% change."
+        description = "Latest market and valuation indicators for many symbols: price change, volume, turnover rate, market cap, PE TTM, PB, dividend yield, multi-day change rates, and for warrants and options their terms, leverage, implied volatility and Greeks. Use it to compare symbols; for a PE history or fair-value band use valuation, for a price snapshot quote. Returns one row per symbol with the requested indexes (a default set when omitted); null means no such value (e.g. PE of an index). Greeks: theta per day, vega and rho per 1%. An unknown symbol, or one without quote access, gets no row and no error."
     )]
     async fn calc_indexes(
         &self,

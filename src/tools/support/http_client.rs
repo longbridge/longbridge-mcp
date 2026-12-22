@@ -72,9 +72,8 @@ pub async fn http_get_value(
 }
 
 /// Rewrite the dates under any of `keys`, at any depth, from upstream's
-/// `yyyy.mm.dd` or `yyyymmdd` to ISO `yyyy-mm-dd`, so every date-only field
-/// reads the same way. A value that is not one of those two shapes, or not a
-/// real date, is left as it is.
+/// `yyyy.mm.dd` or `yyyymmdd` to ISO `yyyy-mm-dd`. A value that is not one of
+/// those two shapes, or not a real date, is left as it is.
 pub fn iso_dates(value: &mut serde_json::Value, keys: &[&str]) {
     match value {
         serde_json::Value::Object(map) => {

@@ -442,7 +442,7 @@
     },
     "calc_indexes": {
       "title": "指标计算",
-      "description": "一次为多个标的计算最新的行情与估值指标：涨跌、成交量、换手率、市值、PE TTM、PB、股息率、多日涨跌幅，以及涡轮和期权的条款、杠杆、隐含波动率和希腊字母。用于按最新值比较多个标的；PE 历史或合理估值区间用 valuation，价格快照用 quote。不传 indexes 时返回默认指标集。每个标的一行，只含所请求的指标；null 表示该标的没有此值（例如市场指数的 PE）。希腊字母已归一化：theta 为每日值，vega 和 rho 按每变动 1% 计。",
+      "description": "一次为多个标的计算最新的行情与估值指标：涨跌、成交量、换手率、市值、PE TTM、PB、股息率、多日涨跌幅，以及涡轮和期权的条款、杠杆、隐含波动率和希腊字母。用于按最新值比较多个标的；PE 历史或合理估值区间用 valuation，价格快照用 quote。不传 indexes 时返回默认指标集。每个标的一行，只含所请求的指标；null 表示该标的没有此值（例如市场指数的 PE）。希腊字母已归一化：theta 为每日值，vega 和 rho 按每变动 1% 计。代码不存在或没有行情权限的标的不返回该行，且不报错。",
       "properties": {
         "symbols": "证券代码，例如 `[\"700.HK\", \"AAPL.US\"]`",
         "indexes": "待计算指标：`LastDone`、`ChangeValue`、`ChangeRate`、`Volume`、`Turnover`、`YtdChangeRate`、`TurnoverRate`、`TotalMarketValue`、`CapitalFlow`、`Amplitude`、`VolumeRatio`、`PeTtmRatio`、`PbRatio`、`DividendRatioTtm`、`FiveDayChangeRate`、`TenDayChangeRate`、`HalfYearChangeRate`、`FiveMinutesChangeRate`、`ExpiryDate`、`StrikePrice`、`UpperStrikePrice`、`LowerStrikePrice`、`OutstandingQty`、`OutstandingRatio`、`Premium`、`ItmOtm`、`ImpliedVolatility`、`WarrantDelta`、`CallPrice`、`ToCallPrice`、`EffectiveLeverage`、`LeverageRatio`、`ConversionRatio`、`BalancePoint`、`OpenInterest`、`Delta`、`Gamma`、`Theta`、`Vega`、`Rho`"
@@ -872,7 +872,7 @@
     },
     "option_chain_expiry_date_list": {
       "title": "期权到期日列表",
-      "description": "获取股票或 ETF（如 AAPL.US、SPY.US）的期权链到期日，返回今天起的 \"yyyy-mm-dd\" 字符串顶层数组。配合 option_chain_info_by_date 获取其中某个到期日的合约。不提供指数期权（.SPX.US、.NDX.US、.VIX.US 返回空列表），请改用跟踪 ETF（SPY、QQQ）",
+      "description": "获取股票或 ETF（如 AAPL.US、SPY.US）的期权链到期日，返回今天起的 \"yyyy-mm-dd\" 字符串顶层数组。配合 option_chain_info_by_date 获取其中某个到期日的合约。不提供指数期权（.SPX.US、.NDX.US、.VIX.US 返回空列表），.SPX.US 请用 SPY，.NDX.US 请用 QQQ；.VIX.US 没有对应的 ETF",
       "properties": {
         "symbol": "证券代码，例如 `\"700.HK\"`"
       }
@@ -914,7 +914,7 @@
     },
     "quote": {
       "title": "行情快照",
-      "description": "获取证券的实时行情快照：最新价、昨收、开盘、最高、最低、成交量、成交额和交易状态；盘前、盘后、夜盘有数据时一并返回。用于查当前价格；涨跌额、涨跌幅（ChangeValue、ChangeRate）、PE、市值用 calc_indexes，期权用 option_quote，涡轮用 warrant_quote，K 线用 candlesticks。返回顶层数组，每个标的一条，不含涨跌字段；时间戳为交易所当地时间。代码不存在或账户没有该市场行情权限时，该标的会被省略且不报错：请将返回的代码与请求对照。",
+      "description": "获取证券的实时行情快照：最新价、昨收、开盘、最高、最低、成交量、成交额和交易状态；盘前、盘后、夜盘有数据时一并返回。用于查当前价格；涨跌额、涨跌幅（ChangeValue、ChangeRate）、PE、市值用 calc_indexes，期权用 option_quote，涡轮用 warrant_quote，K 线用 candlesticks。返回顶层数组，每个标的一条，不含涨跌字段；时间戳为交易所当地时间。返回的代码为规范形式（00700.HK 返回为 700.HK）；代码不存在或账户没有该市场行情权限的标的会被省略，且不报错。",
       "properties": {
         "symbols": "证券代码，例如 `[\"700.HK\", \"AAPL.US\"]`"
       }
