@@ -119,7 +119,7 @@ pub struct HistoryCandlesticksByOffsetParam {
     /// Whether to query forward in time (true) or backward (false; default)
     #[serde(default, deserialize_with = "tolerant_bool")]
     pub forward: bool,
-    /// Reference time in the exchange's local time: yyyy-mm-ddTHH:MM:SS (seconds ignored) or yyyy-mm-dd (00:00). A bar `timestamp` of a US, HK, CN or SG symbol is accepted as is; any other UTC offset, such as a trailing Z, is rejected. At a bar's open time that bar is included in both directions; inside a bar, backward includes it and forward starts at the next bar. Omit to start from the newest bar.
+    /// Reference time in the exchange's local time: yyyy-mm-ddTHH:MM:SS (seconds ignored) or yyyy-mm-dd (00:00). A bar `timestamp` of a US, HK, SH, SZ or SG symbol is accepted as is; any other UTC offset, such as a trailing Z, is rejected. At a bar's open time that bar is included in both directions; inside a bar, backward includes it and forward starts at the next bar. For one day's intraday bars pass that date with forward=true. Omit to start from the newest bar.
     pub time: Option<String>,
     /// Number of candlesticks (optional, max 1000; default 100)
     #[serde(

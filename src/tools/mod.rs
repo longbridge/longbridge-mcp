@@ -10995,25 +10995,29 @@ mod tool_error_tests {
 
     #[test]
     fn news_unknown_symbol_points_at_news_search() {
-        let err = McpError::internal_error(
+        let hint_of = |tool: &str, err: &McpError| {
+            let v: serde_json::Value =
+                serde_json::from_str(&text_of(&tool_error(tool, err))).unwrap();
+            v["hint"].as_str().unwrap_or_default().to_owned()
+        };
+        let upstream = McpError::internal_error(
             "openapi error: code=400: symbol not found".to_string(),
             None,
         );
-        let result = tool_error("news", &err);
-        let v: serde_json::Value = serde_json::from_str(&text_of(&result)).unwrap();
+        // A keyword with a space fails `path_segment` locally with
+        // "invalid symbol"; it gets the same hint.
+        let local = crate::tools::support::parse::path_segment("symbol", "Tesla stock")
+            .expect_err("a space is not allowed in a symbol");
+        for err in [&upstream, &local] {
+            let hint = hint_of("news", err);
+            assert!(
+                hint.contains("news_search") && hint.contains("TSLA.US"),
+                "news should suggest a market suffix and news_search: {hint}"
+            );
+        }
         assert!(
-            v["hint"]
-                .as_str()
-                .is_some_and(|h| h.contains("news_search")),
-            "news should suggest news_search: {v}"
-        );
-        let result = tool_error("quote", &err);
-        let v: serde_json::Value = serde_json::from_str(&text_of(&result)).unwrap();
-        assert!(
-            v["hint"]
-                .as_str()
-                .is_some_and(|h| !h.contains("news_search")),
-            "other tools keep the generic symbol hint: {v}"
+            !hint_of("quote", &upstream).contains("news_search"),
+            "other tools keep the generic symbol hint"
         );
     }
 

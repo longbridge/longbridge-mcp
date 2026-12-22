@@ -78,7 +78,7 @@ pub fn parse_period(s: &str) -> Result<Period, McpError> {
         "1mo" | "mo" | "monthly" | "1month" => "month",
         "1q" | "q" | "quarterly" => "quarter",
         "1y" | "y" | "yearly" | "annual" => "year",
-        "1h" | "h" | "60min" | "hourly" => "60m",
+        "1h" | "h" | "hourly" => "60m",
         "2h" => "120m",
         "3h" => "180m",
         "4h" => "240m",
