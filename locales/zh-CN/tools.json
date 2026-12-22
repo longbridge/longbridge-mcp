@@ -748,20 +748,20 @@
         "symbol": "证券代码，例如 `\"700.HK\"`",
         "period": "K 线周期：`1m`、`5m`、`15m`、`30m`、`60m`、`day`、`week`、`month`、`year`（默认 `day`）",
         "forward_adjust": "是否对拆股 / 派息进行前复权（默认 `false`，不复权）",
-        "start_date": "起始日期（`yyyy-mm-dd`），可选",
-        "end_date": "结束日期（`yyyy-mm-dd`），可选",
+        "start_date": "起始日期（`yyyy-mm-dd`），即交易所的交易日；传入日期时间（如 K 线 `timestamp`）时按字面日期取用。可选",
+        "end_date": "结束日期（`yyyy-mm-dd`），即交易所的交易日；传入日期时间（如 K 线 `timestamp`）时按字面日期取用。可选",
         "trade_sessions": "交易时段：`intraday`（仅常规时段）或 `all`（含盘前盘后，默认）"
       }
     },
     "history_candlesticks_by_offset": {
       "title": "历史 K 线（按偏移）",
-      "description": "获取单个标的在参考时间之前（默认）或之后（forward=true）的最多 count 根 OHLCV K 线。适合从已知的某根 K 线往前或往后翻页，或查看某事件前后的走势；要最新 K 线用 candlesticks，按日期区间用 history_candlesticks_by_date。不传 time 时从最新一根开始。返回与 candlesticks 相同的 K 线数组；权限上限低于 count 时根数会更少。与 candlesticks 共用账号的历史 K 线标的额度，额度用完后查询新标的会失败；没有行情或历史 K 线权限时返回带 error_code 的占位结果。",
+      "description": "获取单个标的截至参考时间（默认）或从参考时间起（forward=true）的最多 count 根 OHLCV K 线。适合从已知的某根 K 线往前或往后翻页，或查看某事件前后的走势；要最新 K 线用 candlesticks，按日期区间用 history_candlesticks_by_date。返回与 candlesticks 相同的 K 线数组；权限上限低于 count 时根数会更少。与 candlesticks 共用账号的历史 K 线标的额度，额度用完后查询新标的会失败；没有行情或历史 K 线权限时返回带 error_code 的占位结果。",
       "properties": {
         "symbol": "证券代码",
         "period": "K 线周期：`1m`、`5m`、`15m`、`30m`、`60m`、`day`、`week`、`month`、`year`（默认 `day`）",
         "forward_adjust": "是否对拆股 / 派息进行前复权（默认 `false`，不复权）",
         "forward": "查询方向：`true` 向后（向未来），`false` 向前（向过去，默认）",
-        "time": "参考时间（`yyyy-mm-ddTHH:MM:SS`），省略则以最新时间为起点",
+        "time": "参考时间，按交易所当地时间：`yyyy-mm-ddTHH:MM:SS`（秒会被忽略）或 `yyyy-mm-dd`（00:00）。本组工具返回的 K 线 `timestamp` 可原样传入（加密货币除外，其交易所时区未知）；其他 UTC 偏移（如末尾的 Z）会被拒绝。参考时间正好是某根 K 线的开始时间时，两个方向都包含该根；落在某根 K 线内部时，向过去查询包含该根，向未来查询从下一根开始。只传日期即当天 00:00；要取某一天的 K 线，用 history_candlesticks_by_date 并令 start_date = end_date。省略则从最新一根开始。",
         "count": "K 线数量（最多 1000，默认 100）",
         "trade_sessions": "交易时段：`intraday`（仅常规时段）或 `all`（含盘前盘后，默认）"
       }
