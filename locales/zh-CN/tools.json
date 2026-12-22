@@ -113,7 +113,7 @@
     },
     "statement_list": {
       "title": "对账单列表",
-      "description": "列出可获取的账户对账单（日报/月报），返回 {list[]{dt（对账单日期，yyyy-mm-dd）, file_key}}，用 file_key 调用 statement_export 下载",
+      "description": "列出可获取的账户对账单（日报/月报），返回 {list[]{dt（对账单日期：日报为 yyyy-mm-dd，月报为 yyyy-mm）, file_key}}，用 file_key 调用 statement_export 下载",
       "properties": {
         "statement_type": "对账单类型：`\"daily\"`（默认，日报）或 `\"monthly\"`（月报）",
         "start_date": "起始日期（`yyyy-mm-dd`）。`daily` 默认 30 天前，`monthly` 默认 12 个月前",
@@ -411,7 +411,7 @@
     },
     "broker_holding": {
       "title": "券商持仓",
-      "description": "获取指定证券的主要券商持仓变动（仅港股，数据来自港交所 CCASS 参与者披露）。period 参数选择统计窗口：近 1 日（默认）、5 日、20 日或 60 日。返回 {updated_at（披露日期，如 \"2026.01.02\"）, buy[], sell[]}：窗口内净增持 / 净减持最多的参与者，每项 {name, parti_number, chg（持股净变动，卖方为负）, strong}。将 parti_number 传给 broker_holding_daily 可获取单个参与者的每日历史。非港股标的返回空数组",
+      "description": "获取指定证券的主要券商持仓变动（仅港股，数据来自港交所 CCASS 参与者披露）。period 参数选择统计窗口：近 1 日（默认）、5 日、20 日或 60 日。返回 {updated_at（披露日期，如 \"2026-01-02\"）, buy[], sell[]}：窗口内净增持 / 净减持最多的参与者，每项 {name, parti_number, chg（持股净变动，卖方为负）, strong}。将 parti_number 传给 broker_holding_daily 可获取单个参与者的每日历史。非港股标的返回空数组",
       "properties": {
         "symbol": "证券代码，例如 `\"700.HK\"`",
         "period": "时间窗口：`rct_1`（近 1 日，默认）、`rct_5`（近 5 日）、`rct_20`（近 20 日）、`rct_60`（近 60 日）"
@@ -427,7 +427,7 @@
     },
     "broker_holding_detail": {
       "title": "券商持仓明细",
-      "description": "获取指定证券的券商持仓列表，按持股数从大到小（默认 50 家，更多用 count 指定；仅港股，数据来自港交所 CCASS 参与者披露）。返回 {updated_at（披露日期，如 \"2026.01.02\"）, list[]{name, parti_number, shares{value, chg_1, chg_5, chg_20, chg_60}, ratio{value, chg_1, chg_5, chg_20, chg_60}, strong}}：持股数量及持股比例（ratio，如 \"0.0108\"），并各自给出近 1/5/20/60 日的变动。非港股标的返回空列表",
+      "description": "获取指定证券的券商持仓列表，按持股数从大到小（默认 50 家，更多用 count 指定；仅港股，数据来自港交所 CCASS 参与者披露）。返回 {updated_at（披露日期，如 \"2026-01-02\"）, list[]{name, parti_number, shares{value, chg_1, chg_5, chg_20, chg_60}, ratio{value, chg_1, chg_5, chg_20, chg_60}, strong}}：持股数量及持股比例（ratio，如 \"0.0108\"），并各自给出近 1/5/20/60 日的变动。非港股标的返回空列表",
       "properties": {
         "symbol": "证券代码，例如 `\"700.HK\"`",
         "count": "返回的券商数量，持股最多的在前。默认 50（每条约 230 字节），一只股票可能有 400 多家"

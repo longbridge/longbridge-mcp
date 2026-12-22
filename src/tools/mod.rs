@@ -4706,7 +4706,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::market::BrokerHoldingResponse>(),
-        description = "Get top broker holding changes for a symbol (HK stocks only; sourced from HKEX CCASS participant disclosure). The period argument picks the window: last 1 (default), 5, 20 or 60 days. Returns {updated_at (disclosure date, e.g. \"2026.01.02\"), buy[], sell[]}: the participants with the largest net increase / decrease over the window, each {name, parti_number, chg (net change in shares held, negative for sellers), strong}. Pass parti_number to broker_holding_daily for one participant's daily history. Non-HK symbols return empty arrays."
+        description = "Get top broker holding changes for a symbol (HK stocks only; sourced from HKEX CCASS participant disclosure). The period argument picks the window: last 1 (default), 5, 20 or 60 days. Returns {updated_at (disclosure date, e.g. \"2026-01-02\"), buy[], sell[]}: the participants with the largest net increase / decrease over the window, each {name, parti_number, chg (net change in shares held, negative for sellers), strong}. Pass parti_number to broker_holding_daily for one participant's daily history. Non-HK symbols return empty arrays."
     )]
     async fn broker_holding(
         &self,
@@ -4730,7 +4730,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::market::BrokerHoldingDetailResponse>(),
-        description = "Get the broker holding list for a symbol, largest holding first (50 brokers by default; set count for more; HK stocks only; sourced from HKEX CCASS participant disclosure). Returns {updated_at (disclosure date, e.g. \"2026.01.02\"), list[]{name, parti_number, shares{value, chg_1, chg_5, chg_20, chg_60}, ratio{value, chg_1, chg_5, chg_20, chg_60}, strong}}: shares held and the fraction of shares held (ratio, e.g. \"0.0108\"), each with its change over the last 1/5/20/60 days. Non-HK symbols return an empty list."
+        description = "Get the broker holding list for a symbol, largest holding first (50 brokers by default; set count for more; HK stocks only; sourced from HKEX CCASS participant disclosure). Returns {updated_at (disclosure date, e.g. \"2026-01-02\"), list[]{name, parti_number, shares{value, chg_1, chg_5, chg_20, chg_60}, ratio{value, chg_1, chg_5, chg_20, chg_60}, strong}}: shares held and the fraction of shares held (ratio, e.g. \"0.0108\"), each with its change over the last 1/5/20/60 days. Non-HK symbols return an empty list."
     )]
     async fn broker_holding_detail(
         &self,
@@ -4754,7 +4754,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::market::BrokerHoldingDailyResponse>(),
-        description = "Get daily holding history for a specific broker (by broker_id) in a symbol (HK stocks only; sourced from HKEX CCASS participant disclosure). Returns {list[]{date (e.g. \"2026.10.15\"), holding (shares held), chg (change vs the prior day), ratio (fraction of issued shares)}}, newest first."
+        description = "Get daily holding history for a specific broker (by broker_id) in a symbol (HK stocks only; sourced from HKEX CCASS participant disclosure). Returns {list[]{date (e.g. \"2026-10-15\"), holding (shares held), chg (change vs the prior day), ratio (fraction of issued shares)}}, newest first."
     )]
     async fn broker_holding_daily(
         &self,
@@ -6060,7 +6060,7 @@ impl Longbridge {
             open_world_hint = false
         ),
         output_schema = schema_for::<output::account::StatementListResponse>(),
-        description = "List available account statements (daily/monthly). Returns {list[]{dt (statement date, yyyy-mm-dd), file_key}}. Pass file_key to statement_export to download."
+        description = "List available account statements (daily/monthly). Returns {list[]{dt (statement date: yyyy-mm-dd for daily, yyyy-mm for monthly), file_key}}. Pass file_key to statement_export to download."
     )]
     async fn statement_list(
         &self,

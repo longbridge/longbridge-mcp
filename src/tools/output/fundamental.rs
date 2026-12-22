@@ -631,7 +631,7 @@ pub struct ValuationResponse {
     /// e.g. "pe".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indicator: Option<String>,
-    /// US-account variant only: as-of date, e.g. "Jul 7, 2026".
+    /// US-account variant only: as-of date, `yyyy-mm-dd` (e.g. "2026-07-07").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
     /// US-account variant only: currency symbol, e.g. "$".
@@ -1240,7 +1240,7 @@ pub struct FundHolderItem {
     /// Weight of the symbol in the fund's portfolio, in percent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub position_ratio: Option<String>,
-    /// Holding report date, e.g. "2026.10.12".
+    /// Holding report date, `yyyy-mm-dd` (e.g. "2026-10-12").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report_date: Option<String>,
 }
@@ -1591,7 +1591,7 @@ pub struct BusinessSegmentsHistoryPeriod {
     /// Period label, e.g. "2017.Q1".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report_txt: Option<String>,
-    /// Fiscal period start, e.g. "2016.12.31".
+    /// Fiscal period start, `yyyy-mm-dd` (e.g. "2016-12-31").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fp_start: Option<String>,
     /// Fiscal period end.
@@ -1791,7 +1791,7 @@ pub struct FinancialReportSnapshotResponse {
     /// Fiscal period within the year.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fiscal_period: Option<String>,
-    /// Fiscal period start, e.g. "2026.04.26".
+    /// Fiscal period start, `yyyy-mm-dd` (e.g. "2026-04-26").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fp_start: Option<String>,
     /// Fiscal period end.

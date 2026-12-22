@@ -114,7 +114,7 @@ pub struct BrokerHoldingResponse {
     /// Participants with the largest net decrease in holding.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sell: Option<Vec<BrokerHoldingItem>>,
-    /// Disclosure date of the data, e.g. "2026.01.02" (not RFC3339).
+    /// Disclosure date of the data, `yyyy-mm-dd` (e.g. "2026-01-02").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
 }
@@ -145,7 +145,7 @@ pub struct BrokerHoldingDetailResponse {
     /// One row per participant.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub list: Option<Vec<BrokerHoldingDetailItem>>,
-    /// Disclosure date of the data, e.g. "2026.01.02" (not RFC3339).
+    /// Disclosure date of the data, `yyyy-mm-dd` (e.g. "2026-01-02").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
 }
@@ -202,7 +202,7 @@ pub struct BrokerHoldingDailyResponse {
 /// One day in `broker_holding_daily`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct BrokerHoldingDailyItem {
-    /// Disclosure date, e.g. "2026.10.15".
+    /// Disclosure date, `yyyy-mm-dd` (e.g. "2026-10-15").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
     /// Shares held by this broker on that date.

@@ -113,7 +113,7 @@
     },
     "statement_list": {
       "title": "取引報告書一覧",
-      "description": "取得可能な口座の取引報告書（日次/月次）を一覧表示し、{list[]{dt（報告書日付、yyyy-mm-dd）, file_key}} を返します。file_key を使って statement_export を呼び出してダウンロードします",
+      "description": "取得可能な口座の取引報告書（日次/月次）を一覧表示し、{list[]{dt（報告書日付：日次は yyyy-mm-dd、月次は yyyy-mm）, file_key}} を返します。file_key を使って statement_export を呼び出してダウンロードします",
       "properties": {
         "statement_type": "報告書の種類：`\"daily\"`（デフォルト、日次）または `\"monthly\"`（月次）",
         "start_date": "開始日（`yyyy-mm-dd`）。`daily` はデフォルトで 30 日前、`monthly` はデフォルトで 12 か月前",
@@ -411,7 +411,7 @@
     },
     "broker_holding": {
       "title": "証券会社別保有状況",
-      "description": "指定銘柄の主要証券会社による保有変動を取得します（香港株のみ。データは香港取引所の CCASS 参加者開示に基づきます）。period パラメータで集計期間を選択します：直近 1 日（デフォルト）、5 日、20 日、60 日。{updated_at（開示日。例：\"2026.01.02\"）, buy[], sell[]} を返します：期間内に純増・純減が最も大きい参加者で、各項目は {name, parti_number, chg（保有株数の純変動。売り側はマイナス）, strong} です。parti_number を broker_holding_daily に渡すと、個別参加者の日次履歴を取得できます。香港株以外の銘柄では空の配列を返します",
+      "description": "指定銘柄の主要証券会社による保有変動を取得します（香港株のみ。データは香港取引所の CCASS 参加者開示に基づきます）。period パラメータで集計期間を選択します：直近 1 日（デフォルト）、5 日、20 日、60 日。{updated_at（開示日。例：\"2026-01-02\"）, buy[], sell[]} を返します：期間内に純増・純減が最も大きい参加者で、各項目は {name, parti_number, chg（保有株数の純変動。売り側はマイナス）, strong} です。parti_number を broker_holding_daily に渡すと、個別参加者の日次履歴を取得できます。香港株以外の銘柄では空の配列を返します",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`",
         "period": "期間：`rct_1`（直近 1 日、デフォルト）、`rct_5`（直近 5 日）、`rct_20`（直近 20 日）、`rct_60`（直近 60 日）"
@@ -427,7 +427,7 @@
     },
     "broker_holding_detail": {
       "title": "証券会社別保有明細",
-      "description": "指定銘柄の証券会社別保有一覧を保有株数の多い順に取得します（デフォルト 50 社。それ以上は count で指定。香港株のみ。データは香港取引所の CCASS 参加者開示に基づきます）。{updated_at（開示日。例：\"2026.01.02\"）, list[]{name, parti_number, shares{value, chg_1, chg_5, chg_20, chg_60}, ratio{value, chg_1, chg_5, chg_20, chg_60}, strong}} を返します：保有株数と保有比率（ratio。例：\"0.0108\"）、およびそれぞれの直近 1/5/20/60 日の変動です。香港株以外の銘柄では空の一覧を返します",
+      "description": "指定銘柄の証券会社別保有一覧を保有株数の多い順に取得します（デフォルト 50 社。それ以上は count で指定。香港株のみ。データは香港取引所の CCASS 参加者開示に基づきます）。{updated_at（開示日。例：\"2026-01-02\"）, list[]{name, parti_number, shares{value, chg_1, chg_5, chg_20, chg_60}, ratio{value, chg_1, chg_5, chg_20, chg_60}, strong}} を返します：保有株数と保有比率（ratio。例：\"0.0108\"）、およびそれぞれの直近 1/5/20/60 日の変動です。香港株以外の銘柄では空の一覧を返します",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`",
         "count": "返す証券会社の数。保有株数の多い順。デフォルト 50（1 件あたり約 230 バイト）。1 銘柄で 400 社以上になる場合があります"

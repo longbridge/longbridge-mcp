@@ -85,7 +85,30 @@ pub async fn statement_list(
 
     let ctx = AssetContext::new(mctx.create_config());
     let result = ctx.statements(options).await.map_err(Error::longbridge)?;
-    tool_json(&result)
+    let mut value = serde_json::to_value(&result).map_err(Error::from)?;
+    if let Some(list) = value
+        .get_mut("list")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for item in list {
+            if let Some(dt) = item.get("dt").and_then(serde_json::Value::as_i64) {
+                item["dt"] = statement_dt(dt).into();
+            }
+        }
+    }
+    tool_json(&value)
+}
+
+/// A statement date as text: a daily statement's `yyyymmdd` as
+/// `yyyy-mm-dd`, a monthly statement's `yyyymm` as `yyyy-mm`; anything else
+/// as its digits.
+fn statement_dt(dt: i64) -> String {
+    let digits = dt.to_string();
+    match digits.len() {
+        8 => format!("{}-{}-{}", &digits[0..4], &digits[4..6], &digits[6..8]),
+        6 => format!("{}-{}", &digits[0..4], &digits[4..6]),
+        _ => digits,
+    }
 }
 
 pub async fn statement_export(
@@ -104,6 +127,13 @@ pub async fn statement_export(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn statement_dates_are_iso() {
+        assert_eq!(statement_dt(20261020), "2026-10-20", "daily");
+        assert_eq!(statement_dt(202512), "2025-12", "monthly");
+        assert_eq!(statement_dt(0), "0");
+    }
 
     #[test]
     fn every_advertised_statement_type_maps() {

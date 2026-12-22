@@ -60,7 +60,7 @@ pub struct IpoSubscriptionItem {
     /// Planned proceeds, as upstream formats it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proceeds_planned: Option<String>,
-    /// Last subscription day, as upstream formats it (e.g. "2026.10.20").
+    /// Last subscription day, `yyyy-mm-dd` (e.g. "2026-10-20").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sub_end_date: Option<String>,
     /// Subscription cut-off, RFC3339 UTC (converted from unix seconds).

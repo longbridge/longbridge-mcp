@@ -352,7 +352,7 @@ pub struct EtfDocFile {
     /// Download URL.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_path: Option<String>,
-    /// Last-updated date, e.g. "06/18/2026".
+    /// Last-updated date, `yyyy-mm-dd` (e.g. "2026-06-18").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update_date: Option<String>,
     /// Backend document-type code.

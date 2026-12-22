@@ -27,8 +27,9 @@ use crate::tools::output::AttachedOrderDetailResponse;
 /// Returned by `statement_list`.
 ///
 /// Wraps a `list` array of statement entries. The SDK's `StatementItem`
-/// (`{ dt: i32, file_key: String }`) carries `dt` as a `yyyymmdd` integer;
-/// like every date-only field it is returned as ISO `yyyy-mm-dd`.
+/// (`{ dt: i32, file_key: String }`) carries `dt` as a `yyyymmdd` integer
+/// (daily) or `yyyymm` (monthly); it is returned as ISO `yyyy-mm-dd` or
+/// `yyyy-mm`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct StatementListResponse {
     /// Available statements in the requested range.
@@ -38,7 +39,8 @@ pub struct StatementListResponse {
 /// One available account statement.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct StatementItem {
-    /// Statement date, `yyyy-mm-dd` (e.g. "2024-01-15").
+    /// Statement date: `yyyy-mm-dd` for a daily statement (e.g. "2024-01-15"),
+    /// `yyyy-mm` for a monthly one (e.g. "2024-01").
     pub dt: String,
     /// Opaque file key identifying this statement. Pass to `statement_export`
     /// to obtain a pre-signed download URL.
