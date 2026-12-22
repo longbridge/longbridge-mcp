@@ -109,6 +109,11 @@ pub fn iso_date(text: &str) -> Option<String> {
 /// The year, month and day of a date in one of the upstream shapes, each
 /// zero-padded and all digits, not yet checked to be a real date.
 fn date_parts(text: &str) -> Option<(String, String, String)> {
+    // Every shape is ASCII; slicing localized text ("12天前") by byte
+    // offsets would split a character and panic.
+    if !text.is_ascii() {
+        return None;
+    }
     let bytes = text.as_bytes();
     let (year, month, day) = match bytes.len() {
         8 => (&text[0..4], &text[4..6], &text[6..8]),
@@ -161,6 +166,10 @@ mod tests {
             "Dez 21, 2026",
             "Dec 21 2026",
             "2026.12.31 (EST)",
+            "12天前",
+            "Q1财报",
+            "2 天前",
+            "2026年12月1日",
             "Today 2026.12.22 (EST)",
             "2026-12-01",
             "20261341",

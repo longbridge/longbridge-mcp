@@ -607,7 +607,8 @@ pub struct FinanceCalendarEvent {
     /// Event headline text.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
-    /// Event date, as upstream formats it.
+    /// Event date as display text (e.g. "Today 2026.12.22 (EST)"); a plain
+    /// date comes back as `yyyy-mm-dd`. Compare `datetime`, not this.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
     /// Event time, RFC3339. For `report`, `macrodata` and `closed` it is in the

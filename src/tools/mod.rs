@@ -21,6 +21,7 @@ use crate::auth::middleware::{
 };
 use crate::error::Error;
 use crate::serialize::to_tool_json;
+use crate::tools::support::iso_date::{loses_precision, normalize as normalize_dates};
 use crate::tools::support::text::truncate_chars;
 
 /// Registered name of the reverse-auth tool, used as the filter key in both
@@ -2132,7 +2133,7 @@ fn iso_dates(mut result: CallToolResult) -> CallToolResult {
         return result;
     }
     if let Some(structured) = result.structured_content.as_mut() {
-        support::iso_date::normalize(structured);
+        normalize_dates(structured);
     }
     for block in &mut result.content {
         let Some(text) = block.as_text() else {
@@ -2143,7 +2144,7 @@ fn iso_dates(mut result: CallToolResult) -> CallToolResult {
         };
         // Rewriting re-serializes the whole text; skip a result whose numbers
         // would not survive that (an integer beyond 2^53 parsed as f64).
-        if !support::iso_date::loses_precision(&value) && support::iso_date::normalize(&mut value) {
+        if !loses_precision(&value) && normalize_dates(&mut value) {
             *block = ContentBlock::text(value.to_string());
         }
     }
@@ -3262,7 +3263,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get the real-time price snapshot of securities: last price, previous close, open, high, low, volume, turnover and trade status, plus pre-market, post-market and overnight sessions when they have data. Use it for current prices; for change (ChangeValue, ChangeRate), PE or market cap use calc_indexes, for options option_quote, for warrants warrant_quote, for bars candlesticks. Returns a top-level array, one entry per symbol; timestamps are exchange local time. Symbols come back canonical (00700.HK as 700.HK); one that is unknown or lacks quote access for its market is left out with no error."
+        description = "Real-time price snapshot of securities: last price, previous close, open, high, low, volume, turnover and trade status, plus pre-market, post-market and overnight sessions with data. Use it for current prices; for change (ChangeValue, ChangeRate), PE or market cap use calc_indexes, for options option_quote, for warrants warrant_quote, for bars candlesticks. Returns a top-level array, one entry per symbol; timestamps are exchange local time. Symbols come back canonical (00700.HK as 700.HK); one unknown or without quote access is left out, no error (a request refused whole returns error_code)."
     )]
     async fn quote(
         &self,
