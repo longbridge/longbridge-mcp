@@ -217,7 +217,7 @@ pub struct IpoListedItem {
     /// Business description.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// Listing date, as upstream formats it.
+    /// Listing date, `yyyy-mm-dd` when upstream sends a date.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ipo_date: Option<String>,
     /// Issue price.
