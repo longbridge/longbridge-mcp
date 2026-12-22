@@ -1833,7 +1833,8 @@ fn news_keyword_hint(name: &str, err: &McpError) -> Option<&'static str> {
     (name == "news" && unknown_symbol).then_some(
         "Hint: news takes one security symbol with its market suffix, e.g. AAPL.US or 700.HK. \
          A bare ticker needs the suffix (TSLA -> TSLA.US); for a keyword, topic or company \
-         name, call news_search instead.",
+         name, call news_search instead. A symbol with its suffix that is still not found is \
+         in a market news does not cover: tell the user rather than retrying spellings.",
     )
 }
 

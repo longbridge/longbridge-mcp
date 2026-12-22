@@ -411,9 +411,18 @@ pub fn parse_exchange_local_datetime(
 /// timestamp means the date it wrote.
 pub fn parse_exchange_local_date(raw: &str) -> Result<Date, McpError> {
     let s = normalize_datetime(raw);
+    let well_formed = s.len() == 10
+        || time::OffsetDateTime::parse(&s, &time::format_description::well_known::Rfc3339).is_ok()
+        || [
+            PRIMITIVE_DATETIME_FORMAT,
+            PRIMITIVE_DATETIME_NO_SECONDS_FORMAT,
+            PRIMITIVE_DATETIME_SUBSECOND_FORMAT,
+        ]
+        .iter()
+        .any(|format| time::PrimitiveDateTime::parse(&s, format).is_ok());
     let date = s
         .get(..10)
-        .filter(|_| s.len() == 10 || s.as_bytes().get(10) == Some(&b'T'))
+        .filter(|_| well_formed)
         .and_then(|prefix| Date::parse(prefix, DATE_FORMAT).ok());
     date.ok_or_else(|| {
         McpError::invalid_params(
@@ -1241,7 +1250,14 @@ mod tests {
                 "{input}"
             );
         }
-        for bad in ["last friday", "2026/12/18", "2026-12-18X", ""] {
+        for bad in [
+            "last friday",
+            "2026/12/18",
+            "2026-12-18X",
+            "2026-12-18Tgarbage",
+            "2026-12-18T25:00:00",
+            "",
+        ] {
             let err = parse_exchange_local_date(bad).expect_err("not a date");
             assert!(
                 err.message.contains("yyyy-mm-dd") && err.message.contains(&format!("'{bad}'")),
