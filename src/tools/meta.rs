@@ -425,7 +425,7 @@ mod tests {
             for channel in ["lb", "lb_hk", "lb_sg", "lb_us", "lb_papertrading"] {
                 assert_eq!(
                     published.iter().any(|c| c == channel),
-                    crate::tools::is_hidden_for_account_channel(name, channel),
+                    crate::tools::is_hidden_for_account(name, channel, None),
                     "{name}: excluded_channels disagrees with the runtime filter for {channel}"
                 );
             }

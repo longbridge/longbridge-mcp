@@ -47,6 +47,28 @@ pub fn account_channel(token: &str) -> Option<String> {
     channel_claims(token).into_iter().next()
 }
 
+/// The app the token was issued for (e.g. `longbridge` for the Longbridge
+/// Hong Kong app, `longbridge_sg` for Singapore), or `None` when the token is
+/// not a JWT or names none. Read from `app_id` inside the `sub` claim (OAuth
+/// tokens), then from a top-level `app_id` claim; trimmed, empty skipped.
+/// API-key access tokens carry no app id.
+pub fn app_id(token: &str) -> Option<String> {
+    let token = token.strip_prefix("Bearer ").unwrap_or(token);
+    let claims = claims(token)?;
+    let non_empty = |v: Option<&Value>| {
+        v?.as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    claims
+        .get("sub")
+        .and_then(Value::as_str)
+        .and_then(|sub| serde_json::from_str::<Value>(sub).ok())
+        .and_then(|sub| non_empty(sub.get("app_id")))
+        .or_else(|| non_empty(claims.get("app_id")))
+}
+
 /// Whether the token is bound to a paper-trading account. Conservative: every
 /// channel claim the token carries (`ac`, `sub.account_channel`, top-level
 /// `account_channel`) must name a paper-trading channel, so a token whose
@@ -269,5 +291,26 @@ mod tests {
         let t = test_prefixed_token(r#"{"iss":"longbridge","sub":"access_token"}"#);
         assert_eq!(account_channel(&t), None, "a JWT naming no channel");
         assert_eq!(account_channel("opaque-token"), None, "not a JWT");
+    }
+
+    #[test]
+    fn app_id_reads_sub_then_top_level() {
+        let sub = test_token(r#"{"sub":"{\"app_id\":\" longbridge \"}","app_id":"x"}"#);
+        assert_eq!(
+            app_id(&sub).as_deref(),
+            Some("longbridge"),
+            "sub wins, trimmed"
+        );
+        let top = test_token(r#"{"sub":"access_token","app_id":"longbridge_sg"}"#);
+        assert_eq!(app_id(&top).as_deref(), Some("longbridge_sg"), "top-level");
+        let bearer = format!("Bearer {sub}");
+        assert_eq!(
+            app_id(&bearer).as_deref(),
+            Some("longbridge"),
+            "Bearer prefix"
+        );
+        let none = test_token(r#"{"sub":"access_token","ac":"lb_papertrading"}"#);
+        assert_eq!(app_id(&none), None, "API-key token has none");
+        assert_eq!(app_id("not a jwt"), None, "undecodable");
     }
 }
