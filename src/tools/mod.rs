@@ -16,6 +16,7 @@ use rmcp::tool;
 use rmcp::tool_handler;
 use rmcp::tool_router;
 
+use crate::auth::jwt;
 use crate::auth::middleware::{
     AgentEndpoint, BearerToken, RestrictedEndpoint, RestrictedVersion, UpstreamUnauthorized,
 };
@@ -1789,24 +1790,54 @@ fn is_hong_kong_channel(account_channel: &str) -> bool {
         .any(|hk| channel.eq_ignore_ascii_case(hk))
 }
 
-/// True when `name` is withheld from accounts on `account_channel` — i.e. it
-/// should be hidden from `tools/list` and rejected by `call_tool`.
-fn is_hidden_for_account_channel(name: &str, account_channel: &str) -> bool {
-    HK_HIDDEN_TOOLS.contains(&name) && is_hong_kong_channel(account_channel)
+/// The app id of the Longbridge Hong Kong app. A paper-trading token names
+/// the shared `lb_papertrading` channel whatever the user's region, so for a
+/// paper-trading account the app the token was issued for is what marks a
+/// Hong Kong user.
+const HK_APP_IDS: &[&str] = &["longbridge"];
+
+/// Whether a token on `account_channel`, issued for `app_id`, belongs to a
+/// Longbridge Hong Kong user: a Hong Kong channel ([`is_hong_kong_channel`]),
+/// or a paper-trading account issued for the Hong Kong app ([`HK_APP_IDS`]).
+fn is_hong_kong_account(account_channel: &str, app_id: Option<&str>) -> bool {
+    let papertrading = account_channel
+        .trim()
+        .to_ascii_lowercase()
+        .contains("papertrading");
+    let hk_app = app_id.is_some_and(|app| {
+        HK_APP_IDS
+            .iter()
+            .any(|hk| app.trim().eq_ignore_ascii_case(hk))
+    });
+    is_hong_kong_channel(account_channel) || (papertrading && hk_app)
+}
+
+/// True when `name` is withheld from this account — i.e. it should be hidden
+/// from `tools/list` and rejected by `call_tool`.
+fn is_hidden_for_account(name: &str, account_channel: &str, app_id: Option<&str>) -> bool {
+    HK_HIDDEN_TOOLS.contains(&name) && is_hong_kong_account(account_channel, app_id)
 }
 
 /// The rejection for an [`HK_HIDDEN_TOOLS`] tool called by a Hong Kong
 /// account. The text does not name the account's region, which is inferred
 /// from the token and may be wrong; the channel the token names (`""` when
-/// it names none) is returned as structured data. There is no alternative tool, so
+/// it names none) and the app id it was issued for (`null` when it names
+/// none) are returned as structured data. There is no alternative tool, so
 /// [`tool_error`] marks it `recoverable: none` with a do-not-retry hint.
-fn hk_account_rejection(name: &str, account_channel: &str) -> (String, serde_json::Value) {
+fn hk_account_rejection(
+    name: &str,
+    account_channel: &str,
+    app_id: Option<&str>,
+) -> (String, serde_json::Value) {
     let message = format!(
         "`{name}` is not available for this account. There is no alternative; do not retry."
     );
     let data = serde_json::json!({
         "error_code": "account_channel_restricted",
-        "account_channel_restricted": { "account_channel": account_channel },
+        "account_channel_restricted": {
+            "account_channel": account_channel,
+            "app_id": app_id,
+        },
     });
     (message, data)
 }
@@ -1862,17 +1893,19 @@ fn is_hidden_for_dc_region(name: &str, region: longbridge::DcRegion) -> bool {
     }
 }
 
-/// Drop from `tools` every tool an account in `region` on `account_channel`
-/// cannot call: the other data center's tools and those withheld from its
-/// channel. `call_tool` refuses the same tools by name.
+/// Drop from `tools` every tool an account in `region` on `account_channel`,
+/// issued for `app_id`, cannot call: the other data center's tools and those
+/// withheld from Hong Kong accounts. `call_tool` refuses the same tools by
+/// name.
 fn retain_visible_tools(
     tools: &mut Vec<rmcp::model::Tool>,
     region: longbridge::DcRegion,
     account_channel: &str,
+    app_id: Option<&str>,
 ) {
     tools.retain(|t| {
         !is_hidden_for_dc_region(t.name.as_ref(), region)
-            && !is_hidden_for_account_channel(t.name.as_ref(), account_channel)
+            && !is_hidden_for_account(t.name.as_ref(), account_channel, app_id)
     });
 }
 
@@ -2270,10 +2303,19 @@ fn rejected_call(
         crate::metrics::record_tool_call(label, 0.0, true);
     });
     let code = data["error_code"].as_str().unwrap_or("rejected");
+    // The account a refusal was decided on, when its structured data names
+    // it (the Hong Kong gate names the channel and app id, the paper-trading
+    // gate the channel), so refusals by channel and by paper-trading app can
+    // be told apart in the logs; "" when the refusal names neither.
+    let detail = &data[code];
+    let account_channel = detail["account_channel"].as_str().unwrap_or_default();
+    let app_id = detail["app_id"].as_str().unwrap_or_default();
     tracing::info!(
         tool = label,
         client,
         code,
+        account_channel,
+        app_id,
         "tool call rejected before routing"
     );
     complete_envelope(tool_error(
@@ -8152,18 +8194,35 @@ impl ServerHandler for Longbridge {
             }
             // Account-channel gate: tools withheld from Hong Kong accounts are
             // refused here, so hiding them from `tools/list` is not cosmetic.
-            if is_hidden_for_account_channel(request.name.as_ref(), &mctx.account_channel()) {
+            let app_id = jwt::app_id(&mctx.token);
+            if is_hidden_for_account(
+                request.name.as_ref(),
+                &mctx.account_channel(),
+                app_id.as_deref(),
+            ) {
                 // Report the channel the token actually names, not the `lb`
-                // fallback the rule applies: "" when it names none (as the Go
-                // SDK does).
-                let claimed = crate::auth::jwt::account_channel(&mctx.token).unwrap_or_default();
-                let (message, data) = hk_account_rejection(request.name.as_ref(), &claimed);
+                // fallback the rule applies: "" when it names none.
+                let claimed = jwt::account_channel(&mctx.token).unwrap_or_default();
+                let (message, data) =
+                    hk_account_rejection(request.name.as_ref(), &claimed, app_id.as_deref());
                 return Ok(CallToolResponse::from(rejected_call(
                     &request.name,
                     client,
                     message,
                     data,
                 )));
+            }
+            if HK_HIDDEN_TOOLS.contains(&request.name.as_ref()) {
+                // An allowed call of a Hong Kong-gated tool, logged with the
+                // account it was decided on: "no refusals" and "the rule never
+                // matched" must not look the same in the logs.
+                tracing::info!(
+                    tool = tool_label(request.name.as_ref()),
+                    client,
+                    account_channel = jwt::account_channel(&mctx.token).unwrap_or_default(),
+                    app_id = app_id.as_deref().unwrap_or_default(),
+                    "hong kong gated tool allowed"
+                );
             }
             // Paper-trading gate: upstream runs a paper-trading request made
             // with a real-money OAuth token against the real-money account,
@@ -8369,7 +8428,13 @@ impl ServerHandler for Longbridge {
             };
             if let Ok(mctx) = extract_context(&context) {
                 let region = mctx.dc_region().await;
-                retain_visible_tools(&mut tools, region, &mctx.account_channel());
+                let app_id = jwt::app_id(&mctx.token);
+                retain_visible_tools(
+                    &mut tools,
+                    region,
+                    &mctx.account_channel(),
+                    app_id.as_deref(),
+                );
             }
             tools
         };
@@ -8864,6 +8929,29 @@ mod tests {
             ("lb_us", ctx_for("lb_us", false), false),
             ("lb_papertrading", ctx_for("lb_papertrading", false), false),
             (
+                "lb_papertrading on the Hong Kong app",
+                plain(crate::auth::jwt::test_token(
+                    r#"{"sub":"{\"account_channel\":\"lb_papertrading\",\"app_id\":\"longbridge\"}"}"#,
+                )),
+                true,
+            ),
+            (
+                "lb_papertrading on the Singapore app",
+                plain(crate::auth::jwt::test_token(
+                    r#"{"sub":"{\"account_channel\":\"lb_papertrading\",\"app_id\":\"longbridge_sg\"}"}"#,
+                )),
+                false,
+            ),
+            (
+                "lb_sg on the Hong Kong app",
+                // A real Singapore account: only a paper-trading account takes
+                // its region from the app.
+                plain(crate::auth::jwt::test_token(
+                    r#"{"sub":"{\"account_channel\":\"lb_sg\",\"app_id\":\"longbridge\"}"}"#,
+                )),
+                false,
+            ),
+            (
                 "us_lb_apex",
                 // A US API-key access token: `us_` region prefix, channel in `ac`.
                 plain(format!(
@@ -8900,6 +8988,29 @@ mod tests {
         }
     }
 
+    /// A paper-trading account counts as Hong Kong only when its token was
+    /// issued for the Hong Kong app; a real account goes by its channel alone.
+    #[test]
+    fn hong_kong_accounts_include_hong_kong_paper_trading() {
+        let cases = [
+            ("lb", None, true),
+            ("lb_hk", Some("longbridge_sg"), true),
+            ("lb_papertrading", Some("longbridge"), true),
+            ("LB_PaperTrading", Some(" Longbridge "), true),
+            ("lb_papertrading", Some("longbridge_sg"), false),
+            ("lb_papertrading", None, false),
+            ("lb_sg", Some("longbridge"), false),
+            ("lbus", Some("longbridge"), false),
+        ];
+        for (channel, app_id, hk) in cases {
+            assert_eq!(
+                super::is_hong_kong_account(channel, app_id),
+                hk,
+                "{channel} / {app_id:?}"
+            );
+        }
+    }
+
     #[test]
     fn hk_hidden_tools_are_registered() {
         let live = super::list_tools();
@@ -8918,6 +9029,7 @@ mod tests {
         let listed = |tools: &[rmcp::model::Tool], name: &str| tools.iter().any(|t| t.name == name);
         for (label, ctx, hk) in hk_channel_cases() {
             let channel = ctx.account_channel();
+            let app_id = crate::auth::jwt::app_id(&ctx.token);
             // US channels (`lbus`, `lb_us`, `us_lb_apex`) live in the US data
             // center; every other case here is an AP account.
             let region = if channel.to_ascii_lowercase().contains("us") {
@@ -8930,7 +9042,7 @@ mod tests {
                 ("v2", super::tools_v2_endpoint()),
             ] {
                 let mut tools = base.to_vec();
-                super::retain_visible_tools(&mut tools, region, &channel);
+                super::retain_visible_tools(&mut tools, region, &channel, app_id.as_deref());
                 for name in ["signals", "signal_detail"] {
                     assert_eq!(
                         listed(&tools, name),
@@ -8946,7 +9058,7 @@ mod tests {
                 // Nothing else is withheld by channel: the only difference from
                 // the region-only filter is the two signal tools.
                 let mut region_only = base.to_vec();
-                super::retain_visible_tools(&mut region_only, region, "lb_sg");
+                super::retain_visible_tools(&mut region_only, region, "lb_sg", None);
                 let expected = region_only.len() - if hk { 2 } else { 0 };
                 assert_eq!(
                     tools.len(),
@@ -8961,16 +9073,17 @@ mod tests {
     fn signals_calls_are_refused_for_hong_kong_accounts_only() {
         for (label, ctx, hk) in hk_channel_cases() {
             let channel = ctx.account_channel();
+            let app_id = crate::auth::jwt::app_id(&ctx.token);
             for name in ["signals", "signal_detail"] {
                 assert_eq!(
-                    super::is_hidden_for_account_channel(name, &channel),
+                    super::is_hidden_for_account(name, &channel, app_id.as_deref()),
                     hk,
                     "{label}: `{name}` refused"
                 );
             }
             for name in ["security_facts", "quote", "submit_order"] {
                 assert!(
-                    !super::is_hidden_for_account_channel(name, &channel),
+                    !super::is_hidden_for_account(name, &channel, app_id.as_deref()),
                     "{label}: `{name}` must stay callable"
                 );
             }
@@ -8979,7 +9092,7 @@ mod tests {
 
     #[test]
     fn hk_account_rejection_is_terminal_with_a_no_retry_hint() {
-        let (message, data) = super::hk_account_rejection("signals", "lb");
+        let (message, data) = super::hk_account_rejection("signals", "lb", None);
         assert_eq!(
             message,
             "`signals` is not available for this account. There is no alternative; do not retry.",
@@ -9006,7 +9119,7 @@ mod tests {
         assert_eq!(envelope["recoverable"], "none", "not retryable");
         assert_eq!(
             envelope["data"],
-            serde_json::json!({ "account_channel": "lb" }),
+            serde_json::json!({ "account_channel": "lb", "app_id": null }),
             "the refused channel is returned as structured data"
         );
         assert!(
@@ -9149,6 +9262,10 @@ mod tests {
                 ("ac=lb_hk", r#"{"sub":"access_token","ac":"lb_hk"}"#),
                 ("ac=LB_HK", r#"{"sub":"access_token","ac":"LB_HK"}"#),
                 ("no channel", r#"{"sub":"access_token"}"#),
+                (
+                    "lb_papertrading on the Hong Kong app",
+                    r#"{"sub":"{\"account_channel\":\"lb_papertrading\",\"app_id\":\"longbridge\"}"}"#,
+                ),
             ] {
                 // The channel the token really names; "" for none, not the
                 // `lb` fallback the rule applies.
@@ -9156,8 +9273,10 @@ mod tests {
                     "ac=lb" => "lb",
                     "ac=lb_hk" => "lb_hk",
                     "ac=LB_HK" => "LB_HK",
+                    "lb_papertrading on the Hong Kong app" => "lb_papertrading",
                     _ => "",
                 };
+                let app_id = (label == "lb_papertrading on the Hong Kong app").then_some("longbridge");
                 for name in ["signals", "signal_detail"] {
                     let result = call_tool_end_to_end(token(payload), name, &upstream).await;
                     assert_eq!(result.is_error, Some(true), "{label}: `{name}` refused");
@@ -9176,8 +9295,8 @@ mod tests {
                     assert_eq!(envelope["recoverable"], "none", "{label}: `{name}`");
                     assert_eq!(
                         envelope["data"],
-                        serde_json::json!({ "account_channel": reported }),
-                        "{label}: `{name}` reports the token's own channel"
+                        serde_json::json!({ "account_channel": reported, "app_id": app_id }),
+                        "{label}: `{name}` reports the token's own channel and app"
                     );
                 }
             }
@@ -9187,17 +9306,18 @@ mod tests {
                 "a refused call must not open any upstream connection"
             );
 
-            let allowed = call_tool_end_to_end(
-                token(r#"{"sub":"access_token","ac":"us_lb_apex"}"#),
-                "signals",
-                &upstream,
-            )
-            .await;
-            let text = format!("{allowed:?}");
-            assert!(
-                !text.contains("account_channel_restricted"),
-                "a non-Hong Kong token is not refused: {text}"
-            );
+            for payload in [
+                r#"{"sub":"access_token","ac":"us_lb_apex"}"#,
+                // Paper trading on the Singapore app is not a Hong Kong account.
+                r#"{"sub":"{\"account_channel\":\"lb_papertrading\",\"app_id\":\"longbridge_sg\"}"}"#,
+            ] {
+                let allowed = call_tool_end_to_end(token(payload), "signals", &upstream).await;
+                let text = format!("{allowed:?}");
+                assert!(
+                    !text.contains("account_channel_restricted"),
+                    "a non-Hong Kong token is not refused ({payload}): {text}"
+                );
+            }
             assert!(
                 hits.load(Ordering::SeqCst) > 0,
                 "an allowed call reaches the fake upstream, so the zero above is meaningful"
