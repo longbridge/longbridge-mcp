@@ -1793,7 +1793,7 @@ fn is_hong_kong_channel(account_channel: &str) -> bool {
 /// the shared `lb_papertrading` channel whatever the user's region, so for a
 /// paper-trading account the app the token was issued for is what marks a
 /// Hong Kong user.
-const HK_APP_IDS: &[&str] = &["longbridge"];
+pub(crate) const HK_APP_IDS: &[&str] = &["longbridge"];
 
 /// Whether a token on `account_channel`, issued for `app_id`, belongs to a
 /// Longbridge Hong Kong user: a Hong Kong channel ([`is_hong_kong_channel`]),
@@ -1820,15 +1820,23 @@ fn is_hidden_for_account(name: &str, account_channel: &str, app_id: Option<&str>
 /// The rejection for an [`HK_HIDDEN_TOOLS`] tool called by a Hong Kong
 /// account. The text does not name the account's region, which is inferred
 /// from the token and may be wrong; the channel the token names (`""` when
-/// it names none) is returned as structured data. There is no alternative tool, so
+/// it names none) and the app id it was issued for (`null` when it names
+/// none) are returned as structured data. There is no alternative tool, so
 /// [`tool_error`] marks it `recoverable: none` with a do-not-retry hint.
-fn hk_account_rejection(name: &str, account_channel: &str) -> (String, serde_json::Value) {
+fn hk_account_rejection(
+    name: &str,
+    account_channel: &str,
+    app_id: Option<&str>,
+) -> (String, serde_json::Value) {
     let message = format!(
         "`{name}` is not available for this account. There is no alternative; do not retry."
     );
     let data = serde_json::json!({
         "error_code": "account_channel_restricted",
-        "account_channel_restricted": { "account_channel": account_channel },
+        "account_channel_restricted": {
+            "account_channel": account_channel,
+            "app_id": app_id,
+        },
     });
     (message, data)
 }
@@ -8186,7 +8194,8 @@ impl ServerHandler for Longbridge {
                 // fallback the rule applies: "" when it names none (as the Go
                 // SDK does).
                 let claimed = crate::auth::jwt::account_channel(&mctx.token).unwrap_or_default();
-                let (message, data) = hk_account_rejection(request.name.as_ref(), &claimed);
+                let (message, data) =
+                    hk_account_rejection(request.name.as_ref(), &claimed, app_id.as_deref());
                 return Ok(CallToolResponse::from(rejected_call(
                     &request.name,
                     client,
@@ -9062,7 +9071,7 @@ mod tests {
 
     #[test]
     fn hk_account_rejection_is_terminal_with_a_no_retry_hint() {
-        let (message, data) = super::hk_account_rejection("signals", "lb");
+        let (message, data) = super::hk_account_rejection("signals", "lb", None);
         assert_eq!(
             message,
             "`signals` is not available for this account. There is no alternative; do not retry.",
@@ -9089,7 +9098,7 @@ mod tests {
         assert_eq!(envelope["recoverable"], "none", "not retryable");
         assert_eq!(
             envelope["data"],
-            serde_json::json!({ "account_channel": "lb" }),
+            serde_json::json!({ "account_channel": "lb", "app_id": null }),
             "the refused channel is returned as structured data"
         );
         assert!(
@@ -9232,6 +9241,10 @@ mod tests {
                 ("ac=lb_hk", r#"{"sub":"access_token","ac":"lb_hk"}"#),
                 ("ac=LB_HK", r#"{"sub":"access_token","ac":"LB_HK"}"#),
                 ("no channel", r#"{"sub":"access_token"}"#),
+                (
+                    "lb_papertrading on the Hong Kong app",
+                    r#"{"sub":"{\"account_channel\":\"lb_papertrading\",\"app_id\":\"longbridge\"}"}"#,
+                ),
             ] {
                 // The channel the token really names; "" for none, not the
                 // `lb` fallback the rule applies.
@@ -9239,8 +9252,10 @@ mod tests {
                     "ac=lb" => "lb",
                     "ac=lb_hk" => "lb_hk",
                     "ac=LB_HK" => "LB_HK",
+                    "lb_papertrading on the Hong Kong app" => "lb_papertrading",
                     _ => "",
                 };
+                let app_id = (label == "lb_papertrading on the Hong Kong app").then_some("longbridge");
                 for name in ["signals", "signal_detail"] {
                     let result = call_tool_end_to_end(token(payload), name, &upstream).await;
                     assert_eq!(result.is_error, Some(true), "{label}: `{name}` refused");
@@ -9259,8 +9274,8 @@ mod tests {
                     assert_eq!(envelope["recoverable"], "none", "{label}: `{name}`");
                     assert_eq!(
                         envelope["data"],
-                        serde_json::json!({ "account_channel": reported }),
-                        "{label}: `{name}` reports the token's own channel"
+                        serde_json::json!({ "account_channel": reported, "app_id": app_id }),
+                        "{label}: `{name}` reports the token's own channel and app"
                     );
                 }
             }
@@ -9270,17 +9285,18 @@ mod tests {
                 "a refused call must not open any upstream connection"
             );
 
-            let allowed = call_tool_end_to_end(
-                token(r#"{"sub":"access_token","ac":"us_lb_apex"}"#),
-                "signals",
-                &upstream,
-            )
-            .await;
-            let text = format!("{allowed:?}");
-            assert!(
-                !text.contains("account_channel_restricted"),
-                "a non-Hong Kong token is not refused: {text}"
-            );
+            for payload in [
+                r#"{"sub":"access_token","ac":"us_lb_apex"}"#,
+                // Paper trading on the Singapore app is not a Hong Kong account.
+                r#"{"sub":"{\"account_channel\":\"lb_papertrading\",\"app_id\":\"longbridge_sg\"}"}"#,
+            ] {
+                let allowed = call_tool_end_to_end(token(payload), "signals", &upstream).await;
+                let text = format!("{allowed:?}");
+                assert!(
+                    !text.contains("account_channel_restricted"),
+                    "a non-Hong Kong token is not refused ({payload}): {text}"
+                );
+            }
             assert!(
                 hits.load(Ordering::SeqCst) > 0,
                 "an allowed call reaches the fake upstream, so the zero above is meaningful"

@@ -210,7 +210,7 @@ Twenty-five categories spanning market data, trading, research and account manag
 | **Screener** | 5 | Stock screener search, indicators, strategy recommendation/management |
 | **Portfolio** | 4 | Exchange rates, profit/loss analysis (summary, detail, realized) |
 | **Reward** | 3 | Reward records, coupons and coupon orders |
-| **Signal** | 3 | Trading signals, signal detail, security facts (signals and signal detail are not available to Hong Kong accounts, channel `lb` / `lb_hk`) |
+| **Signal** | 3 | Trading signals, signal detail, security facts (signals and signal detail are not available to Hong Kong accounts: channel `lb` / `lb_hk`, or a paper-trading account on the Hong Kong app, `app_id` `longbridge`) |
 | **Macrodata** | 2 | Macroeconomic indicator list and detail |
 | **Search** | 2 | News search, community topic search |
 | **Statement** | 2 | Account statement listing and export |
