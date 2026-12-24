@@ -11,12 +11,26 @@
 //! - `excluded_channels`: the account channels (the token's channel claim,
 //!   e.g. `lb_hk`) the tool is withheld from; empty when every channel may
 //!   use it. Taken from the same list `tools/list` and `call_tool` filter on.
-//! - `excluded_papertrading_apps`: the app ids (the token's `app_id` claim,
-//!   e.g. `longbridge`) whose paper-trading accounts (a channel containing
-//!   `papertrading`) the tool is also withheld from; empty when none. A
-//!   paper-trading token names a shared channel whatever the user's region,
-//!   so the app it was issued for decides. Together with `excluded_channels`
-//!   this is the whole rule `tools/list` and `call_tool` apply.
+//! - `excluded_papertrading_apps`: the app ids (e.g. `longbridge`) whose
+//!   paper-trading accounts the tool is also withheld from; empty when none.
+//!   A paper-trading token names a shared channel whatever the user's
+//!   region, so the app it was issued for decides. An account matches when
+//!   its channel contains `papertrading` and its app id equals one of these.
+//!   Together with `excluded_channels` this is the whole rule `tools/list`
+//!   and `call_tool` apply, and both labels are matched the same way:
+//!   - the channel is the token's first non-empty channel claim (`ac`, then
+//!     `account_channel` inside the JSON-string `sub` claim, then a top-level
+//!     `account_channel`), `lb` when it names none; other channel claims are
+//!     not consulted;
+//!   - the app id is `app_id` inside `sub`, else a top-level `app_id`;
+//!     API-key tokens name none, so they never match by app;
+//!   - values are trimmed and compared case-insensitively (ASCII);
+//!     `excluded_channels` compares whole channels, the paper-trading test is
+//!     a substring match.
+//!
+//!   A call refused by either label gets `error_code`
+//!   `account_channel_restricted`, with the token's `account_channel` and
+//!   `app_id` as structured data.
 //! - `requires_account`: whether the tool needs an opened securities account,
 //!   i.e. it reads or changes the brokerage account: assets, positions,
 //!   balances, cash, statements, orders and executions, fund holdings and

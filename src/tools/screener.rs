@@ -146,7 +146,7 @@ fn screener_strategy_id<'a>(name: &str, raw: &'a str) -> Result<&'a str, McpErro
         format!(
             "{name} must be a numeric screener strategy id from screener_recommend_strategies or \
              screener_user_strategies (strategys[].id), got {raw:?}. Ids such as \
-             \"buffett-value\" are strategy-signal ids: use them with the signals tool."
+             \"buffett-value\" are strategy-signal ids, not screener strategies."
         ),
         None,
     ))

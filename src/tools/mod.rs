@@ -16,6 +16,7 @@ use rmcp::tool;
 use rmcp::tool_handler;
 use rmcp::tool_router;
 
+use crate::auth::jwt;
 use crate::auth::middleware::{
     AgentEndpoint, BearerToken, RestrictedEndpoint, RestrictedVersion, UpstreamUnauthorized,
 };
@@ -1793,7 +1794,7 @@ fn is_hong_kong_channel(account_channel: &str) -> bool {
 /// the shared `lb_papertrading` channel whatever the user's region, so for a
 /// paper-trading account the app the token was issued for is what marks a
 /// Hong Kong user.
-pub(crate) const HK_APP_IDS: &[&str] = &["longbridge"];
+const HK_APP_IDS: &[&str] = &["longbridge"];
 
 /// Whether a token on `account_channel`, issued for `app_id`, belongs to a
 /// Longbridge Hong Kong user: a Hong Kong channel ([`is_hong_kong_channel`]),
@@ -2302,10 +2303,18 @@ fn rejected_call(
         crate::metrics::record_tool_call(label, 0.0, true);
     });
     let code = data["error_code"].as_str().unwrap_or("rejected");
+    // The account a refusal was decided on, when the refusal names it (the
+    // Hong Kong gate does), so refusals by channel and by paper-trading app
+    // can be told apart in the logs; "" otherwise.
+    let detail = &data[code];
+    let account_channel = detail["account_channel"].as_str().unwrap_or_default();
+    let app_id = detail["app_id"].as_str().unwrap_or_default();
     tracing::info!(
         tool = label,
         client,
         code,
+        account_channel,
+        app_id,
         "tool call rejected before routing"
     );
     complete_envelope(tool_error(
@@ -8184,16 +8193,15 @@ impl ServerHandler for Longbridge {
             }
             // Account-channel gate: tools withheld from Hong Kong accounts are
             // refused here, so hiding them from `tools/list` is not cosmetic.
-            let app_id = crate::auth::jwt::app_id(&mctx.token);
+            let app_id = jwt::app_id(&mctx.token);
             if is_hidden_for_account(
                 request.name.as_ref(),
                 &mctx.account_channel(),
                 app_id.as_deref(),
             ) {
                 // Report the channel the token actually names, not the `lb`
-                // fallback the rule applies: "" when it names none (as the Go
-                // SDK does).
-                let claimed = crate::auth::jwt::account_channel(&mctx.token).unwrap_or_default();
+                // fallback the rule applies: "" when it names none.
+                let claimed = jwt::account_channel(&mctx.token).unwrap_or_default();
                 let (message, data) =
                     hk_account_rejection(request.name.as_ref(), &claimed, app_id.as_deref());
                 return Ok(CallToolResponse::from(rejected_call(
@@ -8407,7 +8415,7 @@ impl ServerHandler for Longbridge {
             };
             if let Ok(mctx) = extract_context(&context) {
                 let region = mctx.dc_region().await;
-                let app_id = crate::auth::jwt::app_id(&mctx.token);
+                let app_id = jwt::app_id(&mctx.token);
                 retain_visible_tools(
                     &mut tools,
                     region,
