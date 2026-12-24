@@ -55,12 +55,6 @@ pub fn account_channel(token: &str) -> Option<String> {
 pub fn app_id(token: &str) -> Option<String> {
     let token = token.strip_prefix("Bearer ").unwrap_or(token);
     let claims = claims(token)?;
-    let non_empty = |v: Option<&Value>| {
-        v?.as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-    };
     claims
         .get("sub")
         .and_then(Value::as_str)
@@ -81,16 +75,20 @@ pub fn is_papertrading(token: &str) -> bool {
 
 /// The non-blank channel claims of the token, trimmed, in precedence order:
 /// `ac`, `account_channel` inside `sub`, top-level `account_channel`.
+/// A claim's string value, trimmed; `None` when absent, not a string, or
+/// empty once trimmed.
+fn non_empty(value: Option<&Value>) -> Option<String> {
+    value?
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
 fn channel_claims(token: &str) -> Vec<String> {
     let token = token.strip_prefix("Bearer ").unwrap_or(token);
     let Some(claims) = claims(token) else {
         return Vec::new();
-    };
-    let non_empty = |v: Option<&Value>| {
-        v?.as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
     };
     let from_sub = claims
         .get("sub")
@@ -312,5 +310,13 @@ mod tests {
         let none = test_token(r#"{"sub":"access_token","ac":"lb_papertrading"}"#);
         assert_eq!(app_id(&none), None, "API-key token has none");
         assert_eq!(app_id("not a jwt"), None, "undecodable");
+        let empty_sub = test_token(r#"{"sub":"{\"app_id\":\"  \"}","app_id":"longbridge"}"#);
+        assert_eq!(
+            app_id(&empty_sub).as_deref(),
+            Some("longbridge"),
+            "an empty sub app id falls back to the top-level one"
+        );
+        let non_string = test_token(r#"{"sub":"{\"app_id\":7}","app_id":["longbridge"]}"#);
+        assert_eq!(app_id(&non_string), None, "non-string app ids are skipped");
     }
 }

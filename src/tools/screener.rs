@@ -136,7 +136,7 @@ pub struct ScreenerStrategyParam {
 
 /// A screener strategy id, which is numeric. Upstream answers any other id
 /// with a bare "internal server error"; the usual mistake is a strategy-signal
-/// id such as `buffett-value`, which belongs to the `signals` tool.
+/// id such as `buffett-value`, which is a strategy-signal id instead.
 fn screener_strategy_id<'a>(name: &str, raw: &'a str) -> Result<&'a str, McpError> {
     let id = parse::path_segment(name, raw)?;
     if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) {

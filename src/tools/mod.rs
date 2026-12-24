@@ -2303,9 +2303,10 @@ fn rejected_call(
         crate::metrics::record_tool_call(label, 0.0, true);
     });
     let code = data["error_code"].as_str().unwrap_or("rejected");
-    // The account a refusal was decided on, when the refusal names it (the
-    // Hong Kong gate does), so refusals by channel and by paper-trading app
-    // can be told apart in the logs; "" otherwise.
+    // The account a refusal was decided on, when its structured data names
+    // it (the Hong Kong gate names the channel and app id, the paper-trading
+    // gate the channel), so refusals by channel and by paper-trading app can
+    // be told apart in the logs; "" when the refusal names neither.
     let detail = &data[code];
     let account_channel = detail["account_channel"].as_str().unwrap_or_default();
     let app_id = detail["app_id"].as_str().unwrap_or_default();
@@ -8210,6 +8211,18 @@ impl ServerHandler for Longbridge {
                     message,
                     data,
                 )));
+            }
+            if HK_HIDDEN_TOOLS.contains(&request.name.as_ref()) {
+                // An allowed call of a Hong Kong-gated tool, logged with the
+                // account it was decided on: "no refusals" and "the rule never
+                // matched" must not look the same in the logs.
+                tracing::info!(
+                    tool = tool_label(request.name.as_ref()),
+                    client,
+                    account_channel = jwt::account_channel(&mctx.token).unwrap_or_default(),
+                    app_id = app_id.as_deref().unwrap_or_default(),
+                    "hong kong gated tool allowed"
+                );
             }
             // Paper-trading gate: upstream runs a paper-trading request made
             // with a real-money OAuth token against the real-money account,
