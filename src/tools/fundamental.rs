@@ -8,6 +8,7 @@ use rmcp::schemars::JsonSchema;
 use rmcp::serde::Deserialize;
 use serde_json::Value;
 
+use crate::metrics::record_enrichment_failure;
 use crate::serialize::{convert_unix_paths, round_decimals};
 use crate::tools::McpContext;
 use crate::tools::quote::calc_index_rows;
@@ -588,7 +589,7 @@ pub async fn industry_valuation(
     // digits of bogus precision (e.g. bps "145.6260066297869181464524"), on both
     // the top-level metrics and every `history` row; cap at 6 dp.
     round_decimals(&mut value, 6);
-    enrich_pe_ttm(mctx, &mut value).await;
+    enrich_pe_ttm(mctx, "industry_valuation", &mut value).await;
     localize_tool_output("industry_valuation", &mut value, None);
     value_result(&value)
 }
@@ -597,7 +598,7 @@ pub async fn industry_valuation(
 /// industry dataset's `pe`, whose earnings basis is unspecified (NVDA.US: `pe`
 /// 28.47 while price / EPS is 15.2). One batched upstream call for the whole
 /// list; when it fails the list is returned without `pe_ttm`, never an error.
-async fn enrich_pe_ttm(mctx: &McpContext, value: &mut Value) {
+async fn enrich_pe_ttm(mctx: &McpContext, tool: &str, value: &mut Value) {
     let symbols = fundamental_labels::list_symbols(value);
     if symbols.is_empty() {
         return;
@@ -608,7 +609,8 @@ async fn enrich_pe_ttm(mctx: &McpContext, value: &mut Value) {
             fundamental_labels::attach_pe_ttm(value, &pe_ttm);
         }
         Err(err) => {
-            tracing::warn!(error = ?err, "pe_ttm enrichment via calc_indexes failed");
+            tracing::warn!(tool, error = ?err, "pe_ttm enrichment via calc_indexes failed");
+            record_enrichment_failure(tool, "pe_ttm");
         }
     }
 }
@@ -1908,7 +1910,7 @@ pub async fn valuation_comparison(
         value["note"] = note.into();
     }
     crate::serialize::round_decimals(&mut value, 6);
-    enrich_pe_ttm(mctx, &mut value).await;
+    enrich_pe_ttm(mctx, "valuation_comparison", &mut value).await;
     localize_tool_output("valuation_comparison", &mut value, None);
     crate::tools::tool_json(&value)
 }
