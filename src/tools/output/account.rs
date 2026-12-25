@@ -669,6 +669,14 @@ pub struct ProfitAnalysisResponse {
     /// Date the summary was last updated, as upstream sends it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_date: Option<String>,
+    /// Date `sublist.items` were last updated (copied from
+    /// `sublist.updated_date`); often earlier than `updated_date`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub items_updated_date: Option<String>,
+    /// Present when the two dates differ: the items' profits need not add up
+    /// to `sum_profit`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// Profit by asset class and trading summary.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profits: Option<ProfitBreakdown>,
@@ -773,8 +781,8 @@ pub struct ProfitSublist {
     pub updated_date: Option<String>,
 }
 
-/// P&L of one security over the period. Amounts are decimal strings in
-/// `currency`.
+/// P&L of one security over the period. Amounts are decimal strings in the
+/// item's own `currency`, which can differ from the summary's.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ProfitSublistItem {
     /// Security symbol.

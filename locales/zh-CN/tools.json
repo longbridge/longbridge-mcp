@@ -81,7 +81,7 @@
     },
     "profit_analysis": {
       "title": "盈亏分析",
-      "description": "获取组合盈亏分析汇总。start_date/end_date（yyyy-mm-dd）须成对传入，只传其中之一会返回空结果",
+      "description": "获取账户盈亏：sum_profit 与收益率（以 currency 计），以及 sublist.items[] 中各证券的盈亏和费用（以该证券自身币种计）。各证券明细币种不一，且可能晚一天更新（items_updated_date 与 updated_date 并列，两者不同时附 note），因此切勿将明细相加来核对 sum_profit；请同时注明两个日期。汇总费用或盈亏请用本工具，不要逐笔调用 order_detail。start_date/end_date（yyyy-mm-dd）可选，但须成对传入，只传其中之一会返回空结果",
       "properties": {
         "start_date": "起始日期（`yyyy-mm-dd`）。必须与 `end_date` 成对传入，只传其一会返回空结果",
         "end_date": "结束日期（`yyyy-mm-dd`）。必须与 `start_date` 成对传入，只传其一会返回空结果"
@@ -89,7 +89,7 @@
     },
     "profit_analysis_detail": {
       "title": "盈亏分析明细",
-      "description": "获取指定标的详细盈亏分析。start_date/end_date（yyyy-mm-dd）须成对传入，只传其中之一会返回空结果",
+      "description": "获取单个证券的盈亏：profit、标的与衍生品明细（含入账/出账金额）、累计费用及 fee_details（买入、卖出费用），以该证券币种计。查询某只证券的费用与盈亏请用本工具，不要对其委托逐笔调用 order_detail；全部证券见 profit_analysis。start_date/end_date（yyyy-mm-dd）可选，但须成对传入，只传其中之一会返回空结果",
       "properties": {
         "symbol": "证券代码，例如 `\"700.HK\"`",
         "start_date": "起始日期（`yyyy-mm-dd`）。必须与 `end_date` 成对传入，只传其一会返回空结果",
@@ -122,7 +122,7 @@
     },
     "stock_positions": {
       "title": "股票持仓",
-      "description": "获取各渠道当前股票持仓：代码、数量、可卖数量、日初数量、成本价和币种。用于查询账户持有什么；现金见 account_balance，基金见 fund_positions。不含市值：用 quantity 乘以 quote 的 last_done。quantity 减 available_quantity 为冻结或挂单中的数量（例如未成交卖单）。无参数。美国账户返回美国专用格式：没有 available_quantity，但附带最新价和当日盈亏，现金、期权、加密货币和购买力在 us 下。"
+      "description": "获取各渠道当前股票持仓：代码、数量、可卖数量 available_quantity（其余为挂单中冻结的数量）、日初数量、成本价和币种。现金见 account_balance，基金见 fund_positions。不含市值：用 quantity 乘以 quote 的 last_done。cost_price 取决于平均成本或摊薄成本设置；摊薄成本会扣除已实现盈利，因此可能为 0 或负数（并非数据错误）。无参数。美国账户返回美国专用格式：没有 available_quantity，但附带最新价和当日盈亏；现金、期权、加密货币和购买力在 us 下。"
     },
     "dca_history": {
       "title": "定投执行历史",
@@ -171,7 +171,7 @@
     },
     "history_orders": {
       "title": "历史委托",
-      "description": "列出账户在 start_time 至 end_time 之间提交的订单，不含今日。今日订单用 today_orders，单笔订单的成交与费用用 order_detail，成交明细用 history_executions。只写 yyyy-mm-dd 时按 UTC 自然日。返回顶层数组 {order_id, symbol, side, status, quantity, price, submitted_at}：默认返回全部订单（美股账户最多 500 条），或用 page/page_size 取其中一页（返回满一页时可能还有下一页）。美股账户返回美股专用格式：日期按纽约自然日，区间覆盖今日时包含今日，且昨日 20:00 ET 起的订单也会出现在 today_orders 中（按 order_id 去重）。",
+      "description": "列出在 start_time 至 end_time 之间提交的订单，不含今日（今日用 today_orders）；成交明细用 history_executions。汇总多笔委托的费用或盈亏请用 profit_analysis，不要逐笔调用 order_detail。只写 yyyy-mm-dd 时按 UTC 自然日。返回顶层数组 {order_id, symbol, side, status, quantity, price, submitted_at}：默认返回全部订单（美股账户最多 500 条），或用 page/page_size 取其中一页（返回满一页时可能还有下一页）。美股账户返回美股专用格式：日期按纽约自然日，区间覆盖今日时包含今日，且昨日 20:00 ET 起的订单也会出现在 today_orders 中（按 order_id 去重）。",
       "properties": {
         "symbol": "按证券筛选（可选）",
         "start_time": "起始时间：RFC3339（如 2026-09-01T00:00:00Z），或日期（yyyy-mm-dd，表示当天 UTC 0 点；美股账户按纽约时间）",
@@ -183,7 +183,7 @@
     },
     "order_detail": {
       "title": "委托详情",
-      "description": "按 order_id 获取单笔委托的完整详情：状态、数量、价格、成交、费用、状态历史以及止盈/止损附加单。已知 order_id 时使用；查找委托请用 today_orders 或 history_orders。要按附加单自身 ID 查询，传入该 ID 并设 is_attached=true，返回该附加单，其 charge_detail 为 null。返回单个对象。美国账户返回美国专用格式：order_id 须为字母数字，is_attached 无效，没有 time_in_force 和费用字段，费用在 us_charge_detail 下。",
+      "description": "按 order_id 获取单笔委托的完整详情：状态、数量、价格、成交、费用、状态历史以及止盈/止损附加单。查找委托请用 today_orders 或 history_orders。仅用于单笔委托：不要对大量委托逐笔调用来汇总费用或盈亏（会触发限频），请用 profit_analysis 或 profit_analysis_detail。要按附加单自身 ID 查询，传入该 ID 并设 is_attached=true（charge_detail 为 null）。美国账户返回美国专用格式：order_id 须为字母数字，is_attached 无效，没有 time_in_force 和费用字段，费用在 us_charge_detail 下。",
       "properties": {
         "order_id": "委托单号：母单单号，或（配合 is_attached=true）止盈/止损附加单单号",
         "is_attached": "设为 true 表示 order_id 是止盈/止损附加单单号，返回该附加单本身（charge_detail 为 null）；查询母单时省略或传 false。美股账户下无效"
@@ -489,7 +489,7 @@
     },
     "constituent": {
       "title": "指数成份股 / ETF 资产分布",
-      "description": "列出指数成分股，或 ETF 的资产配置。指数（如 HSI.HK、.DJI.US）：{total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, total_shares, ...}}。ETF（如 QQQ.US、2800.HK）：info[] 按 asset_type 分组，1 持仓、2 地区、3 资产类别、4 行业，每组 {report_date, lists[]{name, position_ratio}}；持仓组另含 symbol。优先按 ETF 查询。查询哪些基金持有某只股票请用 fund_holder。",
+      "description": "列出指数成分股，或 ETF 的资产配置。指数（如 HSI.HK、.NDX.US）：{total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, ...}}，按市值从大到小，最多 520 只；返回数量少于 total 时附 returned（upstream_capped 或 size_capped 说明原因）。成分股较多时每行只保留 row_fields 所列字段；可用 _jq，如 .stocks|map(.symbol)。ETF（如 QQQ.US、2800.HK）：info[] 按 asset_type 分组，1 持仓、2 地区、3 资产类别、4 行业，每组 {report_date, lists[]{name, position_ratio}}。优先按 ETF 查询。查询哪些基金持有某只股票请用 fund_holder。",
       "properties": {
         "symbol": "指数或 ETF 代码，例如 `\"HSI.HK\"`、`\"QQQ.US\"`"
       }
@@ -539,7 +539,7 @@
     },
     "exchange_rate": {
       "title": "汇率",
-      "description": "获取券商账户折算汇率（用于将资产折算为账户币种），覆盖全部支持币种，返回 {exchanges[]{base_currency, other_currency, average_rate}}：average_rate 为 1 单位 other_currency 折合的 base_currency（如 base USD、other HKD、0.12743 即 1 HKD = 0.12743 USD）。美股账户返回美股账户自身的汇率，结构相同，每个币种对一条（优先 reference 汇率，否则 am），spec_key 标明汇率类型。如需公开市场参考汇率或历史汇率，请用 fx_rate"
+      "description": "获取券商账户折算汇率（用于将资产折算为账户币种），返回 {exchanges[]{base_currency, other_currency, average_rate}}：average_rate 为 1 单位 other_currency 折合的 base_currency（如 base USD、other HKD、0.12743）。模拟账户返回模拟盘的固定折算汇率（如 USD/HKD 7.0001），并带 paper_trading: true 和 note：切勿当作市场汇率引用。美股账户返回美股专用格式：每个币种对一条（优先 reference 汇率，否则 am），spec_key 标明汇率类型。如需市场参考汇率或历史汇率，请用 fx_rate"
     },
     "fx_rate": {
       "title": "外汇参考汇率",

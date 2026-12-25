@@ -81,7 +81,7 @@
     },
     "profit_analysis": {
       "title": "損益分析",
-      "description": "ポートフォリオの損益分析サマリーを取得します。start_date/end_date（yyyy-mm-dd）はペアで渡す必要があり、片方のみの場合は空の結果を返します",
+      "description": "口座の損益を取得します：sum_profit と収益率（currency 建て）、および sublist.items[] に各銘柄の損益と手数料（その銘柄自身の通貨建て）。銘柄明細は通貨がまちまちで、1 日遅れることもあります（items_updated_date が updated_date と並び、両者が異なると note が付きます）。明細を合計して sum_profit と突き合わせないでください。両方の日付を示してください。手数料や損益の集計には order_detail を 1 件ずつ呼ばず、このツールを使います。start_date/end_date（yyyy-mm-dd）は任意ですがペアで渡す必要があり、片方のみの場合は空の結果を返します",
       "properties": {
         "start_date": "開始日（`yyyy-mm-dd`）。`end_date` とペアで渡す必要があり、片方のみの場合は空の結果を返します",
         "end_date": "終了日（`yyyy-mm-dd`）。`start_date` とペアで渡す必要があり、片方のみの場合は空の結果を返します"
@@ -89,7 +89,7 @@
     },
     "profit_analysis_detail": {
       "title": "損益分析明細",
-      "description": "指定銘柄の詳細な損益分析を取得します。start_date/end_date（yyyy-mm-dd）はペアで渡す必要があり、片方のみの場合は空の結果を返します",
+      "description": "1 銘柄の損益を取得します：profit、現物とデリバティブの内訳（入金・出金額）、累計手数料と fee_details（買付・売却手数料）を、その銘柄の通貨建てで返します。1 銘柄の手数料と損益は、その注文に order_detail を繰り返し呼ばずにこのツールで取得してください。全銘柄は profit_analysis にあります。start_date/end_date（yyyy-mm-dd）は任意ですがペアで渡す必要があり、片方のみの場合は空の結果を返します",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`",
         "start_date": "開始日（`yyyy-mm-dd`）。`end_date` とペアで渡す必要があり、片方のみの場合は空の結果を返します",
@@ -122,7 +122,7 @@
     },
     "stock_positions": {
       "title": "保有株式",
-      "description": "全チャネルの現在の株式保有を取得します：銘柄、数量、売却可能数量、当日開始時数量、取得単価、通貨。口座の保有内容を調べるときに使います。現金は account_balance、投資信託は fund_positions にあります。時価は含まれないため、quantity に quote の last_done を掛けてください。quantity から available_quantity を引いた分は凍結中または注文中です（例：未約定の売り注文）。パラメータはありません。米国口座では米国専用の形式になり、available_quantity がない代わりに最新価格と当日損益が付き、現金・オプション・暗号資産・買付余力は us の下にあります。"
+      "description": "全チャネルの株式保有を取得します：銘柄、数量、売却可能数量 available_quantity（残りは注文中で凍結された数量）、当日開始時数量、取得単価、通貨。現金は account_balance、投資信託は fund_positions にあります。時価は含まれないため、quantity に quote の last_done を掛けてください。cost_price は平均取得単価または希薄化単価の設定に従います。希薄化単価は実現益を差し引くため 0 や負の値になることがあり、データの誤りではありません。パラメータはありません。米国口座では米国専用の形式になり、available_quantity がない代わりに最新価格と当日損益が付き、現金・オプション・暗号資産・買付余力は us の下にあります。"
     },
     "dca_history": {
       "title": "積立実行履歴",
@@ -171,7 +171,7 @@
     },
     "history_orders": {
       "title": "過去の注文",
-      "description": "start_time から end_time までに発注された口座の注文を、当日を除いて一覧表示します。当日の注文は today_orders、1件の注文の約定と手数料は order_detail、約定明細は history_executions を使います。yyyy-mm-dd のみの指定は UTC の1日です。トップレベル配列 {order_id, symbol, side, status, quantity, price, submitted_at} を返します。既定は全注文（US 口座は最大 500 件）、page/page_size で1ページを指定できます（1 ページ分が満杯なら続きがある可能性があります）。US 口座では US 専用の形式になり、日付はニューヨークの1日、期間に当日が含まれれば当日も返し、前日 20:00 ET 以降の注文は today_orders にも現れます（order_id で重複を除いてください）。",
+      "description": "start_time から end_time までに発注された注文を、当日を除いて一覧表示します（当日は today_orders）。約定明細は history_executions です。多数の注文の手数料や損益の集計には profit_analysis を使い、order_detail を 1 件ずつ呼ばないでください。yyyy-mm-dd のみの指定は UTC の1日です。トップレベル配列 {order_id, symbol, side, status, quantity, price, submitted_at} を返します。既定は全注文（US 口座は最大 500 件）、page/page_size で1ページを指定できます（1 ページ分が満杯なら続きがある可能性があります）。US 口座では US 専用の形式になり、日付はニューヨークの1日、期間に当日が含まれれば当日も返し、前日 20:00 ET 以降の注文は today_orders にも現れます（order_id で重複を除いてください）。",
       "properties": {
         "symbol": "銘柄で絞り込み（任意）",
         "start_time": "開始時刻：RFC3339（例：2026-09-01T00:00:00Z）、または日付（yyyy-mm-dd、当日 UTC 0 時を表す。米国株口座はニューヨーク時間）",
@@ -183,7 +183,7 @@
     },
     "order_detail": {
       "title": "注文詳細",
-      "description": "order_id で 1 件の注文の完全な詳細を取得します：状態、数量、価格、約定、手数料、状態履歴、利確/損切りの付随注文。order_id が分かっているときに使い、注文を探すには today_orders か history_orders を使ってください。付随注文を自身の ID で読むには、その ID と is_attached=true を渡します（charge_detail は null で返ります）。オブジェクトを 1 つ返します。米国口座では米国専用の形式になります：order_id は英数字のみ、is_attached は無視、time_in_force と手数料項目はなく、手数料は us_charge_detail の下にあります。",
+      "description": "order_id で 1 件の注文の完全な詳細を取得します：状態、数量、価格、約定、手数料、状態履歴、利確/損切りの付随注文。注文を探すには today_orders か history_orders を使ってください。1 件の注文専用です。多数の注文に繰り返し呼んで手数料や損益を集計しないでください（レート制限にかかります）。profit_analysis か profit_analysis_detail を使います。付随注文を自身の ID で読むには、その ID と is_attached=true を渡します（charge_detail は null）。米国口座では米国専用の形式になります：order_id は英数字のみ、is_attached は無視、time_in_force と手数料項目はなく、手数料は us_charge_detail の下にあります。",
       "properties": {
         "order_id": "注文番号：親注文の番号、または（is_attached=true と併用して）利確/損切り付随注文の番号",
         "is_attached": "true に設定すると order_id が利確/損切り付随注文の番号であることを示し、その付随注文自体を返します（charge_detail は null）。親注文を照会する場合は省略するか false を渡します。米国株口座では無効です"
@@ -489,7 +489,7 @@
     },
     "constituent": {
       "title": "指数構成銘柄 / ETF 資産配分",
-      "description": "指数の構成銘柄、または ETF の資産配分を一覧表示します。指数（例：HSI.HK、.DJI.US）：{total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, total_shares, ...}}。ETF（例：QQQ.US、2800.HK）：info[] を asset_type 別（1 保有銘柄、2 地域、3 資産クラス、4 業種）にまとめ、各グループは {report_date, lists[]{name, position_ratio}}、保有銘柄グループには symbol も付きます。ETF として先に照会します。ある銘柄を保有するファンドは fund_holder を使います。",
+      "description": "指数の構成銘柄、または ETF の資産配分を一覧表示します。指数（例：HSI.HK、.NDX.US）：{total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, ...}}。時価総額の大きい順に最大 520 件で、total より少ない場合は returned が付きます（理由は upstream_capped または size_capped）。件数が多いと各行は row_fields に示す項目だけになります。_jq（例：.stocks|map(.symbol)）を使ってください。ETF（例：QQQ.US、2800.HK）：info[] を asset_type 別（1 保有銘柄、2 地域、3 資産クラス、4 業種）にまとめ、各グループは {report_date, lists[]{name, position_ratio}}。ETF として先に照会します。ある銘柄を保有するファンドは fund_holder を使います。",
       "properties": {
         "symbol": "指数または ETF のコード。例：`\"HSI.HK\"`、`\"QQQ.US\"`"
       }
@@ -539,7 +539,7 @@
     },
     "exchange_rate": {
       "title": "為替レート",
-      "description": "証券会社アカウントの換算為替レート（資産をアカウント通貨に換算するために使用）を取得します。対応する全通貨をカバーし、{exchanges[]{base_currency, other_currency, average_rate}} を返します：average_rate は other_currency 1 単位あたりの base_currency の額です（例：base が USD、other が HKD で 0.12743 の場合、1 HKD = 0.12743 USD）。米国株アカウントでは米国株アカウント自身の為替レートを同じ構造で通貨ペアごとに 1 件返し（reference レートを優先、なければ am）、spec_key でレートの種類を示します。公開市場の参考レートや過去のレートが必要な場合は fx_rate を使用してください"
+      "description": "証券会社アカウントの換算為替レート（資産をアカウント通貨に換算するために使用）を取得し、{exchanges[]{base_currency, other_currency, average_rate}} を返します：average_rate は other_currency 1 単位あたりの base_currency の額です（例：base USD、other HKD、0.12743）。デモ口座ではシミュレーターの固定換算レート（例：USD/HKD 7.0001）を返し、paper_trading: true と note が付きます。市場レートとして引用しないでください。米国株アカウントでは米国専用の形式で通貨ペアごとに 1 件返し（reference レートを優先、なければ am）、spec_key でレートの種類を示します。市場の参考レートや過去のレートは fx_rate を使用してください"
     },
     "fx_rate": {
       "title": "外国為替参考レート",

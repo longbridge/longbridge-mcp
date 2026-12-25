@@ -5,10 +5,11 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::schemars::JsonSchema;
 use rmcp::serde::Deserialize;
 
+use crate::auth::jwt::is_papertrading;
 use crate::error::Error;
-use crate::serialize::convert_unix_paths;
+use crate::serialize::{convert_unix_paths, drop_keys};
 use crate::tools::support::http_client::{
-    http_get_tool, http_get_tool_dropping, http_get_tool_unix,
+    http_get_tool, http_get_tool_unix, http_get_value, value_result,
 };
 use crate::tools::support::us_align;
 use crate::tools::tool_json;
@@ -49,24 +50,46 @@ fn date_to_unix(s: &str, end_of_day: bool) -> Result<i64, McpError> {
 }
 
 pub async fn exchange_rate(mctx: &crate::tools::McpContext) -> Result<CallToolResult, McpError> {
+    let paper = is_papertrading(&mctx.token);
     if mctx.dc_region().await == DcRegion::Us {
         // `/v1/asset/exchange_rates` is not deployed in the US data center (it
         // fails with `code 12`); US accounts read the US account's own rates.
         let (ctx, _) = TradeContext::new(mctx.create_config());
         let result = ctx.us_exchange_rates().await.map_err(Error::longbridge)?;
-        return tool_json(&us_align::exchange_rates(&result.exchanges));
+        let mut value = us_align::exchange_rates(&result.exchanges);
+        mark_papertrading_rates(&mut value, paper);
+        return tool_json(&value);
     }
     let client = mctx.create_http_client();
+    let mut value = http_get_value(&client, "/v1/asset/exchange_rates", &[]).await?;
     // Longbridge's asset FX feed is a single mid-reference rate: `bid_rate` and
     // `offer_rate` always equal `average_rate` (verified across all supported
     // currencies), so they carry no spread information. Keep only `average_rate`.
-    http_get_tool_dropping(
-        &client,
-        "/v1/asset/exchange_rates",
-        &[],
-        &["bid_rate", "offer_rate"],
-    )
-    .await
+    drop_keys(&mut value, &["bid_rate", "offer_rate"]);
+    mark_papertrading_rates(&mut value, paper);
+    value_result(&value)
+}
+
+/// What `exchange_rate` tells the model on a paper-trading account, whose rates
+/// are the simulated account's fixed conversion rates (e.g. USD/HKD 7.0001).
+pub const PAPERTRADING_RATES_NOTE: &str = "Paper-trading account: these are the simulated \
+     account's fixed conversion rates, not market exchange rates. Do not quote them as \
+     the market rate; use fx_rate for market reference rates.";
+
+/// Marks an `exchange_rate` response from a paper-trading token with
+/// `paper_trading: true` and [`PAPERTRADING_RATES_NOTE`]; a real-money
+/// response is left as is.
+fn mark_papertrading_rates(value: &mut serde_json::Value, paper: bool) {
+    if !paper {
+        return;
+    }
+    if let Some(map) = value.as_object_mut() {
+        map.insert("paper_trading".to_owned(), serde_json::Value::Bool(true));
+        map.insert(
+            "note".to_owned(),
+            serde_json::Value::String(PAPERTRADING_RATES_NOTE.to_owned()),
+        );
+    }
 }
 
 pub async fn profit_analysis(
@@ -144,10 +167,47 @@ pub async fn profit_analysis(
 
     let mut value = serde_json::Value::Object(merged);
     convert_unix_paths(&mut value, &["start_time", "end_time", "trade_update_time"]);
+    surface_profit_as_of_dates(&mut value);
 
     Ok(CallToolResult::success(vec![ContentBlock::text(
         value.to_string(),
     )]))
+}
+
+/// Puts the per-security items' as-of date next to the summary's.
+///
+/// The summary (`updated_date`) and `sublist.items` (`sublist.updated_date`)
+/// come from two upstream endpoints that refresh separately; the items are
+/// often a day behind, so their profits need not add up to `sum_profit`.
+/// Copies the items' date to a top-level `items_updated_date` and, when the
+/// two dates differ, adds a `note` saying so. Nothing is recomputed.
+fn surface_profit_as_of_dates(value: &mut serde_json::Value) {
+    let date = |v: Option<&serde_json::Value>| {
+        v.and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|d| !d.is_empty())
+            .map(str::to_owned)
+    };
+    let Some(map) = value.as_object_mut() else {
+        return;
+    };
+    let summary = date(map.get("updated_date"));
+    let Some(items) = date(map.get("sublist").and_then(|s| s.get("updated_date"))) else {
+        return;
+    };
+    if let Some(summary) = summary.filter(|summary| *summary != items) {
+        map.insert(
+            "note".to_owned(),
+            serde_json::Value::String(format!(
+                "sublist items are as of {items}, the summary as of {summary}: the items' \
+                 profits need not add up to sum_profit."
+            )),
+        );
+    }
+    map.insert(
+        "items_updated_date".to_owned(),
+        serde_json::Value::String(items),
+    );
 }
 
 pub async fn profit_analysis_detail(
@@ -244,6 +304,83 @@ pub async fn profit_analysis_realized(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rates() -> serde_json::Value {
+        serde_json::json!({"exchanges": [
+            {"base_currency": "HKD", "other_currency": "USD", "average_rate": 7.0001}
+        ]})
+    }
+
+    #[test]
+    fn profit_analysis_surfaces_the_items_as_of_date() {
+        let mut value = serde_json::json!({
+            "updated_date": "2026-12-25",
+            "sum_profit": "9446.69",
+            "sublist": {"updated_date": "2026-12-24", "items": []}
+        });
+        surface_profit_as_of_dates(&mut value);
+        assert_eq!(
+            value["items_updated_date"], "2026-12-24",
+            "the items' date sits next to the summary's"
+        );
+        let note = value["note"].as_str().expect("differing dates get a note");
+        assert!(
+            note.contains("2026-12-24") && note.contains("2026-12-25"),
+            "the note names both dates: {note}"
+        );
+        assert_eq!(value["sum_profit"], "9446.69", "no figure is recomputed");
+    }
+
+    #[test]
+    fn profit_analysis_adds_no_note_when_the_dates_agree() {
+        let mut value = serde_json::json!({
+            "updated_date": "2026-12-24",
+            "sublist": {"updated_date": "2026-12-24"}
+        });
+        surface_profit_as_of_dates(&mut value);
+        assert_eq!(value["items_updated_date"], "2026-12-24", "date surfaced");
+        assert!(value.get("note").is_none(), "same day: nothing to explain");
+
+        let bare = serde_json::json!({"updated_date": "2026-12-24", "sublist": {"items": []}});
+        let mut value = bare.clone();
+        surface_profit_as_of_dates(&mut value);
+        assert_eq!(value, bare, "no items date: unchanged");
+    }
+
+    #[test]
+    fn exchange_rate_marks_papertrading_tokens() {
+        use crate::auth::jwt::test_prefixed_token;
+
+        let paper = test_prefixed_token(r#"{"ac":"lb_papertrading"}"#);
+        let mut value = rates();
+        mark_papertrading_rates(&mut value, is_papertrading(&paper));
+        assert_eq!(
+            value["paper_trading"],
+            serde_json::Value::Bool(true),
+            "a paper-trading token is flagged"
+        );
+        let note = value["note"].as_str().expect("a paper-trading note");
+        assert!(note.contains("fx_rate"), "the note points to fx_rate");
+        assert_eq!(
+            value["exchanges"],
+            rates()["exchanges"],
+            "the rates themselves are untouched"
+        );
+    }
+
+    #[test]
+    fn exchange_rate_leaves_real_money_tokens_unmarked() {
+        use crate::auth::jwt::test_prefixed_token;
+
+        for token in [
+            test_prefixed_token(r#"{"ac":"lb"}"#),
+            "opaque-token".to_owned(),
+        ] {
+            let mut value = rates();
+            mark_papertrading_rates(&mut value, is_papertrading(&token));
+            assert_eq!(value, rates(), "a real-money response is unchanged");
+        }
+    }
 
     #[test]
     fn map_realized_pl_category_translates_friendly_names_to_backend_codes() {

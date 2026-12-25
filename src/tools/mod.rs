@@ -1856,11 +1856,14 @@ fn dc_region_rejection(name: &str, region: longbridge::DcRegion) -> (String, ser
 }
 
 /// `news` takes a security symbol; a keyword or company name passed in its
-/// place comes back as an unknown symbol. Point the model at `news_search`
+/// place comes back as an unknown symbol, and an empty one (a client asking
+/// for market-wide news) as a missing symbol. Point the model at `news_search`
 /// instead of the generic hint, which tells it to give up.
 fn news_keyword_hint(name: &str, err: &McpError) -> Option<&'static str> {
     let msg = err.message.to_lowercase();
-    let unknown_symbol = msg.contains("symbol not found") || msg.contains("invalid symbol");
+    let unknown_symbol = msg.contains("symbol not found")
+        || msg.contains("invalid symbol")
+        || msg.contains("symbol is required");
     (name == "news" && unknown_symbol).then_some(
         "Hint: news takes one security symbol with its market suffix, e.g. AAPL.US or 700.HK. \
          A bare ticker needs the suffix (TSLA -> TSLA.US); for a keyword, topic or company \
@@ -3942,7 +3945,7 @@ impl Longbridge {
         title = "Stock Positions",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = schema_for::<output::StockPositionsResponse>(),
-        description = "Get current stock holdings across all channels: symbol, quantity, sellable quantity, start-of-day quantity, cost price and currency. Use it for what the account holds; cash is in account_balance, funds in fund_positions. No market value: multiply quantity by last_done from quote. quantity minus available_quantity is frozen or pending (e.g. in open sell orders). No parameters. US accounts get a US-specific variant: no available_quantity, but last price and today's P/L, with cash, options, crypto and buying power under us."
+        description = "Get stock holdings across all channels: symbol, quantity, sellable available_quantity (the rest is frozen or pending in open orders), start-of-day quantity, cost price and currency. Cash is in account_balance, funds in fund_positions. No market value: multiply quantity by last_done from quote. cost_price follows the average or diluted cost setting; diluted cost nets realized gains, so it can be 0 or negative (not a data error). No parameters. US accounts get a US-specific variant: no available_quantity, but last price and today's P/L; cash, options, crypto and buying power are under us."
     )]
     async fn stock_positions(
         &self,
@@ -4039,7 +4042,7 @@ impl Longbridge {
         title = "Order Detail",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = schema_for::<output::OrderDetailResponse>(),
-        description = "Get one order's full detail by order_id: status, quantities, prices, fills, fees, status history and attached take-profit/stop-loss legs. Use it when the order_id is known; to find orders use today_orders or history_orders. To read an attached leg by its own ID, pass it with is_attached=true; the leg comes back with charge_detail null. Returns one object. US accounts get a US-specific variant: order_id must be alphanumeric, is_attached is ignored, time_in_force and the fee fields are absent and fees come under us_charge_detail."
+        description = "Get one order's full detail by order_id: status, quantities, prices, fills, fees, status history and take-profit/stop-loss legs. To find orders use today_orders or history_orders. One order only: never loop it over many orders to total fees or P&L (it hits rate limits); use profit_analysis or profit_analysis_detail. For an attached leg, pass its ID with is_attached=true (charge_detail null). US accounts get a US-specific variant: order_id must be alphanumeric, is_attached is ignored, time_in_force and the fee fields are absent and fees come under us_charge_detail."
     )]
     async fn order_detail(
         &self,
@@ -4115,7 +4118,7 @@ impl Longbridge {
             open_world_hint = false
         ),
         output_schema = schema_for::<Vec<output::account::OrderRow>>(),
-        description = "List the account's orders submitted between start_time and end_time, excluding today. Use today_orders for today, order_detail for one order's fills and charges, history_executions for fills. A bare yyyy-mm-dd is a UTC day. Returns a top-level array of {order_id, symbol, side, status, quantity, price, submitted_at}: every order (US: up to 500), or one page with page/page_size (a full page may have more). US accounts get a US-specific variant: a bare date is a New York day, a range covering today includes it, and orders from 20:00 ET yesterday also appear in today_orders (dedupe by order_id)."
+        description = "List orders submitted between start_time and end_time, excluding today (today_orders); fills: history_executions. For fees or P&L over many orders use profit_analysis, not order_detail each. A bare yyyy-mm-dd is a UTC day. Returns a top-level array of {order_id, symbol, side, status, quantity, price, submitted_at}: every order (US: up to 500), or one page via page/page_size (a full page may have more). US accounts get a US-specific variant: a bare date is a New York day, a range covering today includes it, and orders from 20:00 ET yesterday also appear in today_orders (dedupe by order_id)."
     )]
     async fn history_orders(
         &self,
@@ -4904,7 +4907,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "List the members of an index, or the asset allocation of an ETF. Index (e.g. HSI.HK, .DJI.US): {total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, total_shares, ...}}. ETF (e.g. QQQ.US, 2800.HK): info[] grouped by asset_type 1 holdings, 2 region, 3 asset class, 4 industry, each {report_date, lists[]{name, position_ratio}}; holdings add symbol. The ETF form is tried first. For the funds that hold a stock use fund_holder."
+        description = "List the members of an index, or an ETF's asset allocation. Index (e.g. HSI.HK, .NDX.US): {total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, ...}}, largest market cap first, at most 520; returned marks fewer than total (upstream_capped or size_capped). Long lists keep only the row_fields named; use _jq like .stocks|map(.symbol). ETF (e.g. QQQ.US, 2800.HK): info[] grouped by asset_type 1 holdings, 2 region, 3 asset class, 4 industry, each {report_date, lists[]{name, position_ratio}}. ETF tried first. Funds holding a stock: fund_holder."
     )]
     async fn constituent(
         &self,
@@ -5616,7 +5619,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get the broker's account-conversion exchange rates for all supported currencies (the rates used to value assets in an account's currency). Returns {exchanges[]{base_currency, other_currency, average_rate}}: average_rate is the value of 1 other_currency in base_currency (e.g. base USD, other HKD, 0.12743 = 1 HKD is 0.12743 USD). US accounts get a US-specific variant: the US account's rates in the same shape, one row per pair (the reference rate, else am) with spec_key naming the rate type. For public market reference rates or history, use fx_rate."
+        description = "Get the broker's account-conversion exchange rates (used to value assets in the account currency). Returns {exchanges[]{base_currency, other_currency, average_rate}}: average_rate is the value of 1 other_currency in base_currency (base USD, other HKD, 0.12743). A paper-trading account gets the simulator's fixed rates (e.g. USD/HKD 7.0001), flagged paper_trading: true with a note: never quote them as market rates. US accounts get a US-specific variant: one row per pair (the reference rate, else am) with spec_key naming the rate type. For market reference rates or history, use fx_rate."
     )]
     async fn exchange_rate(
         &self,
@@ -5658,7 +5661,7 @@ impl Longbridge {
             open_world_hint = false
         ),
         output_schema = schema_for::<output::account::ProfitAnalysisResponse>(),
-        description = "Get portfolio profit and loss analysis summary. start_date/end_date: optional date range in yyyy-mm-dd format. Both must be provided together — passing only one returns empty results."
+        description = "Get the account's profit and loss: sum_profit and returns in currency, plus sublist.items[] with each security's P&L and fees in that security's own currency. Items are in mixed currencies and may lag a day (items_updated_date next to updated_date, with a note when they differ), so never sum them to reconcile sum_profit; quote both dates. Use this, not order_detail per order, for fee or P&L summaries. start_date/end_date (yyyy-mm-dd) are optional but must be given together; passing only one returns empty results."
     )]
     async fn profit_analysis(
         &self,
@@ -5682,7 +5685,7 @@ impl Longbridge {
             open_world_hint = false
         ),
         output_schema = schema_for::<output::account::ProfitAnalysisDetailResponse>(),
-        description = "Get detailed profit and loss analysis for a specific symbol. start_date/end_date: optional date range in yyyy-mm-dd format. Both must be provided together — passing only one returns empty results."
+        description = "Get one security's profit and loss: profit, underlying and derivative breakdowns with credited/debited amounts, cumulative fees and fee_details (buy and sell fees) in the security's currency. Use it for one symbol's fees and P&L instead of summing order_detail over its orders; profit_analysis lists every security. start_date/end_date (yyyy-mm-dd) are optional but must be given together; passing only one returns empty results."
     )]
     async fn profit_analysis_detail(
         &self,
@@ -11131,7 +11134,10 @@ mod tool_error_tests {
             .expect_err("a space is not allowed in a symbol");
         let cjk = crate::tools::support::parse::path_segment("symbol", "海南自贸区")
             .expect_err("a CJK keyword is not a symbol");
-        for err in [&upstream, &local, &cjk] {
+        // An empty symbol (a client asking for market-wide news) too.
+        let empty = crate::tools::support::parse::path_segment("symbol", "")
+            .expect_err("an empty symbol is refused");
+        for err in [&upstream, &local, &cjk, &empty] {
             let hint = hint_of("news", err);
             assert!(
                 hint.contains("news_search") && hint.contains("TSLA.US"),
@@ -12692,7 +12698,47 @@ mod output_contract_fixture_tests {
             "history_candlesticks_by_offset",
             include_str!("fixtures/market/candlesticks.expected.json"),
         ),
+        (
+            "constituent",
+            include_str!("fixtures/market/constituent_capped.expected.json"),
+        ),
     ];
+
+    /// `constituent` publishes the markers it sets on a capped or slimmed
+    /// list, with their types, so the schema cannot drift from the tool.
+    #[test]
+    fn constituent_schema_declares_its_cap_markers() {
+        let schema = output_schema_map()
+            .get("constituent")
+            .expect("constituent publishes an output schema");
+        let properties = schema
+            .get("properties")
+            .and_then(|p| p.as_object())
+            .expect("constituent schema lists properties");
+        let types = |key: &str| {
+            let property = properties
+                .get(key)
+                .unwrap_or_else(|| panic!("constituent schema must describe `{key}`"));
+            serde_json::to_string(&property["type"]).expect("serializes")
+        };
+        assert!(
+            types("upstream_capped").contains("boolean"),
+            "upstream_capped is a bool"
+        );
+        assert!(
+            types("size_capped").contains("boolean"),
+            "size_capped is a bool"
+        );
+        assert!(types("returned").contains("integer"), "returned is a count");
+        assert!(
+            types("row_fields").contains("array"),
+            "row_fields lists fields"
+        );
+        assert!(
+            !properties.contains_key("truncated"),
+            "the old marker name is gone (it read as the generic `_truncated`)"
+        );
+    }
 
     /// Every kept expected output validates against its tool's published
     /// schema, so a schema change that would push real responses into the
