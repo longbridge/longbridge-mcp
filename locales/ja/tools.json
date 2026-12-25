@@ -1151,7 +1151,7 @@
     },
     "financial_report_latest": {
       "title": "最新決算報告",
-      "description": "企業の最新決算の主要数値を取得します。売上高、純利益、EPS は会計年度初めからの累計で、単独四半期ではありません（\"2027.3Q\" は第 3 四半期までの 9 か月。月数は period_months）。ほかに総資産、総負債、BPS、および ROE と純利益率（いずれも TTM）。単独四半期の数値は financial_report に report_period qf を渡して取得します。返り値は {report, report_txt, period_scope, period_months, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}。比率は \"%\" 付きで yoy は空。yoy は小数（0.1627 = +16.27%）で、前年の同じ累計期間との比較です。",
+      "description": "企業の最新決算の主要数値を取得します。売上高、純利益、EPS は会計年度初めからの累計で、単独四半期ではありません（\"2027.3Q\" は第 3 四半期までの 9 か月。認識できる期間コードでは period_months に月数）。総資産、総負債、BPS は期末値、ROE と純利益率は TTM です。単独四半期は financial_report に report_period qf を、実績と予想の比較は financial_report_snapshot を使います。返り値は {report, report_txt, period_scope, period_months, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}。比率は \"%\" 付きで yoy は空。yoy は小数（0.1627 = +16.27%）で、前年の同じ累計期間との比較です。",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`"
       }

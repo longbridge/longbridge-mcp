@@ -7028,7 +7028,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::FinancialReportLatestResponse>(),
-        description = "Get the headline figures of a company's latest financial report: revenue, net profit and EPS, which are fiscal year-to-date cumulative, not single-quarter (\"2027.3Q\" is nine months; period_months says how many), plus total assets, total debts, BPS, and ROE and net profit margin, both TTM. Single quarters: financial_report report_period qf. Returns {report, report_txt, period_scope, period_months, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}; ratios carry a \"%\" suffix and empty yoy; yoy is a fraction (0.1627 = +16.27%) over the same span a year earlier."
+        description = "Get a company's latest financial report headlines. Revenue, net profit and EPS are fiscal year-to-date, not single-quarter (\"2027.3Q\" = nine months; period_months, set for recognised codes); assets, debts and BPS are period-end; ROE and net profit margin are TTM. Single quarters: financial_report report_period qf; actual vs forecast: financial_report_snapshot. Returns {report, report_txt, period_scope, period_months, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}; ratios carry \"%\" and empty yoy; yoy is a fraction (0.1627 = +16.27%) vs the same span last year."
     )]
     async fn financial_report_latest(
         &self,

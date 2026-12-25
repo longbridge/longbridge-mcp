@@ -7,8 +7,8 @@ use rmcp::schemars::JsonSchema;
 use rmcp::serde::Deserialize;
 
 use crate::error::Error;
+use crate::tools::McpContext;
 use crate::tools::support::exchange_time::{localize_result, localize_tool_output};
-use crate::tools::support::fundamental_labels::rename_dividend_per_share;
 use crate::tools::support::http_client::{
     http_get_tool, http_get_tool_unix, http_get_tool_unix_dropping, http_post_raw,
     http_post_tool_reshape, http_post_value,
@@ -386,6 +386,24 @@ pub async fn static_info(
     let mut results = serde_json::Value::Array(results);
     crate::serialize::round_decimals(&mut results, 6);
     tool_json(&results)
+}
+
+/// Rename `static_info`'s `dividend_yield` to `dividend_per_share`, keeping
+/// the value: upstream fills it with the dividend per share in the trading
+/// currency (179.HK: 0.61 = HKD 0.61 a share, a ~4.2% yield at HKD 14.39).
+/// Applies to each row of the top-level array.
+fn rename_dividend_per_share(value: &mut Value) {
+    let Some(rows) = value.as_array_mut() else {
+        return;
+    };
+    for row in rows {
+        let Some(obj) = row.as_object_mut() else {
+            continue;
+        };
+        if let Some(dps) = obj.remove("dividend_yield") {
+            obj.insert("dividend_per_share".to_owned(), dps);
+        }
+    }
 }
 
 /// True when an extended-hours session has actually traded. The upstream fills
@@ -1938,10 +1956,10 @@ pub async fn calc_indexes(
 /// value). Shared by `calc_indexes` and the tools that enrich their rows with
 /// a calc index (`industry_valuation`, `valuation_comparison`).
 pub async fn calc_index_rows(
-    mctx: &crate::tools::McpContext,
+    mctx: &McpContext,
     symbols: Vec<String>,
     indexes: &[CalcIndex],
-) -> Result<serde_json::Value, McpError> {
+) -> Result<Value, McpError> {
     // WS→HTTP (id 520, POST /quote/calc-indexes). Body uses `symbols` (plural) +
     // `calc_index` proto ints. Unwrap `security_calc_index`, rename `change_val`
     // → `change_value`, drop `volume_str`. The backend fills unrequested fields
@@ -2294,6 +2312,28 @@ pub async fn option_volume_daily(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn static_info_dividend_yield_becomes_dividend_per_share() {
+        let mut value = serde_json::json!([
+            {"symbol": "179.HK", "currency": "HKD", "dividend_yield": "0.61"},
+            {"symbol": "BTCUSD.BKKT", "name": "Bitcoin"}
+        ]);
+        super::rename_dividend_per_share(&mut value);
+        assert_eq!(
+            value[0]["dividend_per_share"],
+            serde_json::json!("0.61"),
+            "value kept"
+        );
+        assert!(
+            value[0].get("dividend_yield").is_none(),
+            "misleading key removed"
+        );
+        assert!(
+            value[1].get("dividend_per_share").is_none(),
+            "rows without it untouched"
+        );
+    }
+
     #[test]
     fn calc_rows_keep_requested_fields_and_null_the_missing_ones() {
         let mut v = serde_json::json!([

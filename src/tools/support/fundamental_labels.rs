@@ -7,14 +7,12 @@
 //!
 //! - [`label_latest_report`]: `financial_report_latest` figures are fiscal
 //!   year-to-date (a "2027.3Q" report covers nine months), and its net profit
-//!   margin is trailing twelve months.
+//!   margin and ROE are trailing twelve months.
 //! - [`segment_yoy_to_fraction`] / [`segment_history_yoy`]: segment growth
 //!   arrives in percent, and the quarterly history's `yoy` is really
 //!   quarter-over-quarter.
 //! - [`drop_inconsistent_rpt_date`]: `business_segments` often reports a
 //!   release date a year before the period it describes.
-//! - [`rename_dividend_per_share`]: `static_info`'s `dividend_yield` holds the
-//!   dividend per share.
 //! - [`pe_ttm_by_symbol`] / [`attach_pe_ttm`]: add the TTM PE from
 //!   `calc_indexes` next to the industry dataset's `pe`.
 
@@ -364,24 +362,6 @@ fn set_growth(obj: &mut Map<String, Value>, yoy: Option<Decimal>, qoq: Option<Op
     obj.insert("yoy".to_owned(), figure(yoy));
 }
 
-/// Rename `static_info`'s `dividend_yield` to `dividend_per_share`, keeping
-/// the value: upstream fills it with the dividend per share in the trading
-/// currency (179.HK: 0.61 = HKD 0.61 a share, a ~4.2% yield at HKD 14.39).
-/// Applies to each row of the top-level array.
-pub fn rename_dividend_per_share(value: &mut Value) {
-    let Some(rows) = value.as_array_mut() else {
-        return;
-    };
-    for row in rows {
-        let Some(obj) = row.as_object_mut() else {
-            continue;
-        };
-        if let Some(dps) = obj.remove("dividend_yield") {
-            obj.insert("dividend_per_share".to_owned(), dps);
-        }
-    }
-}
-
 /// The `pe_ttm_ratio` of each row of a `calc_indexes` result, by symbol
 /// (upper-cased). Rows without a value are left out.
 pub fn pe_ttm_by_symbol(rows: &Value) -> HashMap<String, String> {
@@ -518,6 +498,26 @@ mod tests {
             value["indicators"][3]["indicator_name"],
             json!("Profit Margin (TTM)"),
             "suffix added once"
+        );
+    }
+
+    #[test]
+    fn unseen_period_code_gets_no_period_labels() {
+        let mut value = nvda_latest();
+        value["report"] = json!("2027.Q3");
+        label_latest_report(&mut value);
+        assert!(
+            value.get("period_scope").is_none(),
+            "no scope for an unseen code"
+        );
+        assert!(
+            value.get("period_months").is_none(),
+            "no months for an unseen code"
+        );
+        assert_eq!(
+            value["indicators"][3]["indicator_name"],
+            json!("Profit Margin (TTM)"),
+            "TTM labels do not depend on the period code"
         );
     }
 
@@ -827,24 +827,6 @@ mod tests {
             "no qoq for a semi-annual series"
         );
         assert!(latest["business"][0].get("qoq").is_none(), "no segment qoq");
-    }
-
-    #[test]
-    fn static_info_dividend_yield_becomes_dividend_per_share() {
-        let mut value = json!([
-            {"symbol": "179.HK", "currency": "HKD", "dividend_yield": "0.61"},
-            {"symbol": "BTCUSD.BKKT", "name": "Bitcoin"}
-        ]);
-        rename_dividend_per_share(&mut value);
-        assert_eq!(value[0]["dividend_per_share"], json!("0.61"), "value kept");
-        assert!(
-            value[0].get("dividend_yield").is_none(),
-            "misleading key removed"
-        );
-        assert!(
-            value[1].get("dividend_per_share").is_none(),
-            "rows without it untouched"
-        );
     }
 
     #[test]

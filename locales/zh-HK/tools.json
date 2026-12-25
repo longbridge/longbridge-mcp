@@ -1151,7 +1151,7 @@
     },
     "financial_report_latest": {
       "title": "最新財務報告",
-      "description": "取得公司最新一期財報的核心數據：營收、淨利潤和 EPS 是財年年初至今的累計值，不是單季值（\"2027.3Q\" 為前三季共 9 個月，period_months 給出月數）；另有總資產、總負債、BPS，以及 ROE 和淨利率（均為 TTM）。要單季數據請用 financial_report 並傳 report_period qf。返回 {report, report_txt, period_scope, period_months, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}；比率帶 \"%\" 後綴且 yoy 為空；yoy 為小數（0.1627 = +16.27%），與上年同一累計期比較。",
+      "description": "取得公司最新一期財報的核心數據。營收、淨利潤和 EPS 是財年年初至今的累計值，不是單季值（\"2027.3Q\" 為前三季共 9 個月；可識別的報告期代碼會給出 period_months）；總資產、總負債和 BPS 為期末值；ROE 和淨利率為 TTM。單季數據用 financial_report 並傳 report_period qf；實際值與預期對比用 financial_report_snapshot。返回 {report, report_txt, period_scope, period_months, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}；比率帶 \"%\" 後綴且 yoy 為空；yoy 為小數（0.1627 = +16.27%），與上年同一累計期比較。",
       "properties": {
         "symbol": "證券代碼，例如 `\"700.HK\"`"
       }

@@ -8,7 +8,8 @@ use rmcp::schemars::JsonSchema;
 use rmcp::serde::Deserialize;
 use serde_json::Value;
 
-use crate::serialize::convert_unix_paths;
+use crate::serialize::{convert_unix_paths, round_decimals};
+use crate::tools::McpContext;
 use crate::tools::quote::calc_index_rows;
 use crate::tools::support::exchange_time::{localize_result, localize_tool_output};
 use crate::tools::support::fundamental_labels;
@@ -586,7 +587,7 @@ pub async fn industry_valuation(
     // Valuation ratios and per-share figures arrive with up to ~22 fractional
     // digits of bogus precision (e.g. bps "145.6260066297869181464524"), on both
     // the top-level metrics and every `history` row; cap at 6 dp.
-    crate::serialize::round_decimals(&mut value, 6);
+    round_decimals(&mut value, 6);
     enrich_pe_ttm(mctx, &mut value).await;
     localize_tool_output("industry_valuation", &mut value, None);
     value_result(&value)
@@ -596,7 +597,7 @@ pub async fn industry_valuation(
 /// industry dataset's `pe`, whose earnings basis is unspecified (NVDA.US: `pe`
 /// 28.47 while price / EPS is 15.2). One batched upstream call for the whole
 /// list; when it fails the list is returned without `pe_ttm`, never an error.
-async fn enrich_pe_ttm(mctx: &crate::tools::McpContext, value: &mut Value) {
+async fn enrich_pe_ttm(mctx: &McpContext, value: &mut Value) {
     let symbols = fundamental_labels::list_symbols(value);
     if symbols.is_empty() {
         return;
