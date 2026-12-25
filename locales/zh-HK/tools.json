@@ -777,7 +777,7 @@
     },
     "industry_valuation": {
       "title": "行業估值",
-      "description": "獲取同行業可比公司的估值對比，返回 list[]{symbol, name, market, currency, price_close, market_value, pe, pb, ps, div_yld（股息率）, roe, roa, net_margin, eps, bps, dps, div_payout_ratio, net_income, …, history[]{date, pe, pb, ps}}；div_yld、roe、roa、div_payout_ratio 為百分數。時間戳為交易所當地時間（港股/A 股/新加坡 +08:00，美股為美東時區）。",
+      "description": "獲取同行業可比公司的估值對比，返回 list[]{symbol, name, market, currency, price_close, market_value, pe, pe_ttm, pb, ps, div_yld（股息率）, roe, roa, net_margin, eps, bps, dps, div_payout_ratio, net_income, …, history[]{date, pe, pb, ps}}；div_yld、roe、roa、div_payout_ratio 為百分數。pe 來自行業數據集，盈利口徑未說明；當前 PE 請引用 pe_ttm（calc_indexes 的 PeTtmRatio）。時間戳為交易所當地時間（港股/A 股/新加坡 +08:00，美股為美東時區）。",
       "properties": {
         "symbol": "證券代碼，例如 `\"700.HK\"`"
       }
@@ -996,7 +996,7 @@
     },
     "static_info": {
       "title": "證券基礎信息",
-      "description": "取得證券的基礎資料：簡體、繁體和英文名稱，交易所、幣種、每手股數、總股本與流通股本、EPS、EPS TTM、BPS、每股股息（欄位 dividend_yield，並非息率）、衍生品類型和所屬板塊。用於查每手股數、股本或上市交易所；即時價格用 quote，估值指標用 calc_indexes，公司簡介用 company。返回頂層陣列，每個標的一條。美國帳戶查詢 .BKKT 加密貨幣時改走加密貨幣概覽，返回結構不同。",
+      "description": "取得證券的基礎資料：簡體、繁體和英文名稱，交易所、幣種、每手股數、總股本與流通股本、EPS、EPS TTM、BPS、每股股息（dividend_per_share；息率用 calc_indexes 的 DividendRatioTtm）、衍生品類型和所屬板塊。用於查每手股數、股本或上市交易所；即時價格用 quote，估值指標用 calc_indexes，公司簡介用 company。返回頂層陣列，每個標的一條。美國帳戶查詢 .BKKT 加密貨幣時改走加密貨幣概覽，返回結構不同。",
       "properties": {
         "symbols": "證券代碼，例如 `[\"700.HK\", \"AAPL.US\"]`"
       }
@@ -1073,14 +1073,14 @@
     },
     "valuation": {
       "title": "估值",
-      "description": "查看股票 PE 在過去一年中所處的位置：1 年的每日 PE 序列、中位數和合理區間，以及含分位數和行業排名的摘要。用於了解 PE 的歷史背景。當前 PE 請用 calc_indexes 的 PeTtmRatio（TTM，按最新價）；同業比較用 industry_valuation。本序列未標明是 TTM 還是靜態口徑，最後一個值可能與 PeTtmRatio 不同，不要混用。返回 {range, metrics.pe{low, median, high, desc, list[]}}；low/high 是合理區間的邊界，不是序列的極值。美股賬戶查詢 `.US` 標的會得到當前 PE 快照，沒有序列。",
+      "description": "查看股票 PE 在過去一年中所處的位置：1 年的每日 PE 序列、中位數和合理區間，以及含分位數和行業排名的摘要。用於了解 PE 的歷史背景。當前 PE 請用 calc_indexes 的 PeTtmRatio（TTM，按最新價）；同業比較用 industry_valuation。本序列未標明是 TTM 還是靜態口徑，最後一個值可能與 PeTtmRatio 不同，不要混用。返回 {range, metrics.pe{low, median, high, desc, list[]}}；low/high 約為 list 的第 20/80 百分位，不是最小/最大值。美股賬戶查詢 `.US` 標的會得到當前 PE 快照，沒有序列。",
       "properties": {
         "symbol": "證券代碼，例如 `\"700.HK\"`"
       }
     },
     "valuation_history": {
       "title": "估值歷史",
-      "description": "獲取股票在長期視角下的 PE 估值：當前 PE 及摘要、range 年回看期內的合理估值區間和序列，以及同行業公司。用於多年維度的分位和同業比較；1 年每日 PE 序列請用 valuation，當前 PE TTM 請用 calc_indexes。返回 overview{indicator, metrics.pe, range, date}、history{range, metrics.pe{low, median, high, list[]}}、peers.pe{industry_median, list[]}、stocks。low/high 是區間邊界，不是序列極值。僅 PE，不含 PB、PS 或股息率。",
+      "description": "獲取股票在長期視角下的 PE 估值：當前 PE 及摘要、range 年回看期內的合理估值區間和序列，以及同行業公司。用於多年維度的分位和同業比較；1 年每日 PE 序列請用 valuation，當前 PE TTM 請用 calc_indexes。返回 overview{indicator, metrics.pe, range, date}、history{range, metrics.pe{low, median, high, list[]}}、peers.pe{industry_median, list[]}、stocks。low/high 約為序列的第 20/80 百分位，不是最小/最大值。僅 PE，不含 PB、PS 或股息率。",
       "properties": {
         "symbol": "證券代碼，例如 `\"700.HK\"`"
       }
@@ -1141,7 +1141,7 @@
     },
     "financial_statement": {
       "title": "財務報表",
-      "description": "按報告期取得一張財務報表（損益表、資產負債表或現金流量表）的全部明細科目，最新在前。要完整查看一張表用本工具；financial_report 把科目做成跨報表的時間序列，financial_report_latest 只提供最新一期的核心數據。kind 必填：每次一張表，沒有合併取值。季度數據為單季值；不提供 TTM。report_period 取枚舉以外的值會被拒絕，並列出可用取值。返回 {report, currency, list[]{fields[]{name, field, value, yoy}}}。指數、ETF 等沒有公司記錄的標的會得到無數據結果，不要重試。",
+      "description": "按報告期取得一張財務報表（損益表、資產負債表或現金流量表）的全部明細科目，最新在前。要完整查看一張表用本工具；financial_report 把科目做成跨報表的時間序列，financial_report_latest 只提供最新一期的核心數據。kind 必填：每次一張表，沒有合併取值。季度數據為單季值；不提供 TTM。report_period 取枚舉以外的值會被拒絕，並列出可用取值。返回 {report, currency, list[]{fields[]{name, field, value, yoy（小數）}}}。指數、ETF 等沒有公司記錄的標的會得到無數據結果，不要重試。",
       "properties": {
         "symbol": "證券代碼，例如 `\"AAPL.US\"`",
         "kind": "報表類型（必填，每次一張）：`IS`（損益表）、`BS`（資產負債表）、`CF`（現金流量表）",
@@ -1151,7 +1151,7 @@
     },
     "financial_report_latest": {
       "title": "最新財務報告",
-      "description": "取得公司最新一期財報的核心數據：營收、淨利潤、總資產、總負債、EPS、BPS、ROE 和淨利率，各附按年變化。要快速查看最新一期用本工具；financial_report_snapshot 另提供實際值與預期對比，financial_statement 和 financial_report 提供完整科目及更早的報告期。只需傳 symbol。返回 {report（如 \"2026.H1\"）, report_txt, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}；比率帶 \"%\" 後綴且 yoy 為空；yoy 為小數（0.1627 = +16.27%）。",
+      "description": "取得公司最新一期財報的核心數據：營收、淨利潤和 EPS 是財年年初至今的累計值，不是單季值（\"2027.3Q\" 為前三季共 9 個月，period_months 給出月數）；另有總資產、總負債、BPS、ROE 和淨利率（TTM）。要單季數據請用 financial_report 並傳 report_period qf。返回 {report, report_txt, period_scope, period_months, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}；比率帶 \"%\" 後綴且 yoy 為空；yoy 為小數（0.1627 = +16.27%），與上年同一累計期比較。",
       "properties": {
         "symbol": "證券代碼，例如 `\"700.HK\"`"
       }
@@ -1329,14 +1329,14 @@
     },
     "business_segments": {
       "title": "主營業務分部",
-      "description": "獲取指定證券當期主營業務分部營收構成，返回 {total, currency, report_txt, fp_start, fp_end, rpt_date, business: [{id, name, value, percent, yoy}], regionals: [結構相同；可能為空]}",
+      "description": "取得最新一期按業務線和地區劃分的營收構成。查當前結構用本工具；歷史各期用 business_segments_history。返回 {total, currency, report_txt, fp_start, fp_end, rpt_date, business[]{id, name, value, percent, yoy}, regionals[]（結構相同；可能為空）}。percent 為佔比（百分數）；yoy 為同比小數（0.0619 = +6.19%）。rpt_date 早於 fp_end 時（上游日期不一致）不返回。",
       "properties": {
         "symbol": "證券代碼，例如 `\"AAPL.US\"`"
       }
     },
     "business_segments_history": {
       "title": "主營業務分部歷史",
-      "description": "獲取主營業務分部營收歷史趨勢，返回 historical[]{date, total, currency, business[{name, percent, value}], regionals[{name, percent, value}]}",
+      "description": "取得過去各期的主營業務分部營收，最早在前；report_period 取 qf（季報）、saf 或 af。返回 {historical[]{date, report_txt, total, yoy, qoq, currency, business[]{id, name, value, percent, yoy, qoq}, regionals[]}}。yoy 為同比小數，對比序列中日期早一年的那一期（同一分部按 id 匹配，無 id 按 name），序列中沒有該期時為 null；qoq 僅季報序列有，為相對上一季度的變化（小數）。",
       "properties": {
         "symbol": "證券代碼，例如 `\"AAPL.US\"`",
         "report_period": "報告期：`qf`（季報）、`saf`（中報）、`af`（年報）"
@@ -1393,7 +1393,7 @@
     },
     "valuation_comparison": {
       "title": "多股股票對比",
-      "description": "股票估值對比。模式A（單股）：只傳 symbol，服務端自動返回該股票及同行業推薦對標股。模式B（多股）：傳 symbol 作為主股 + comparison_symbols（逗號分隔，如 'MSFT.US,GOOGL.US'，一次最多 15 個）進行指定股票對比；超過 5 個時默認不返回 history（可傳 history=true，此時每隻只保留最近 20 個點），失敗或無數據的標的列在 failed_symbols / missing_symbols。currency: USD/HKD/CNY。返回 list[]{symbol, name, market_value, price_close, pe, pb, ps, history[]{date, pe, pb, ps}}。時間戳為交易所當地時間（港股/A 股/新加坡 +08:00，美股為美東時區）。",
+      "description": "股票估值對比。模式A（單股）：只傳 symbol，服務端自動返回該股票及同行業推薦對標股。模式B（多股）：傳 symbol 作為主股 + comparison_symbols（逗號分隔，如 'MSFT.US,GOOGL.US'，一次最多 15 個）進行指定股票對比；超過 5 個時默認不返回 history（可傳 history=true，此時每隻只保留最近 20 個點），失敗或無數據的標的列在 failed_symbols / missing_symbols。currency: USD/HKD/CNY。返回 list[]{symbol, name, market_value, price_close, pe, pe_ttm, pb, ps, history[]{date, pe, pb, ps}}；pe 口徑未說明，當前 PE 請引用 pe_ttm。時間戳為交易所當地時間（港股/A 股/新加坡 +08:00，美股為美東時區）。",
       "properties": {
         "symbol": "要比較的證券代碼，如 AAPL.US",
         "currency": "貨幣單位：USD/HKD/CNY",

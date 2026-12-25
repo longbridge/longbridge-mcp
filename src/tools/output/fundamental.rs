@@ -655,16 +655,18 @@ pub struct ValuationMetrics {
 /// The `metrics.pe` block of `valuation`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ValuationMetric {
-    /// Lower bound of the fair-value band, decimal string. Not the
-    /// period's minimum: take extremes from `list`. Generic shape only.
+    /// Lower bound of the fair-value band, decimal string: about the 20th
+    /// percentile of `list`, not the period's minimum (take extremes from
+    /// `list`). Generic shape only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub low: Option<String>,
     /// Median PE of the lookback window, decimal string. Generic shape
     /// only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub median: Option<String>,
-    /// Upper bound of the fair-value band, decimal string. Not the
-    /// period's maximum: take extremes from `list`. Generic shape only.
+    /// Upper bound of the fair-value band, decimal string: about the 80th
+    /// percentile of `list`, not the period's maximum (take extremes from
+    /// `list`). Generic shape only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub high: Option<String>,
     /// Plain-text summary of where the current value sits (percentile,
@@ -782,13 +784,15 @@ pub struct ValuationHistoryMetrics {
 /// `history.metrics`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ValuationBand {
-    /// Lower bound of the historical fair range.
+    /// Lower bound of the historical fair range: about the 20th percentile
+    /// of `list`, not its minimum.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub low: Option<String>,
     /// Historical median.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub median: Option<String>,
-    /// Upper bound of the historical fair range.
+    /// Upper bound of the historical fair range: about the 80th percentile
+    /// of `list`, not its maximum.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub high: Option<String>,
     /// Plain-text summary of where the current value sits.
@@ -876,9 +880,15 @@ pub struct IndustryValuationItem {
     /// Trading volume.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub volume: Option<String>,
-    /// Price-to-earnings.
+    /// Price-to-earnings from the industry dataset; its earnings basis is
+    /// unspecified and can differ widely from TTM. Quote `pe_ttm` for the
+    /// current PE.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pe: Option<String>,
+    /// PE TTM at the latest price (`calc_indexes` `PeTtmRatio`). Absent
+    /// when the security has none or that lookup failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pe_ttm: Option<String>,
     /// Price-to-book.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pb: Option<String>,
@@ -1414,9 +1424,21 @@ pub struct OperatingIndicator {
 /// financial report.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct FinancialReportLatestResponse {
-    /// Report period code, e.g. "2026.H1".
+    /// Report period code: `<fiscal year>[.<period>]`, e.g. "2026" (full
+    /// year), "2027.Q1", "2026.H1" (first half), "2027.3Q" (first three
+    /// quarters).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report: Option<String>,
+    /// Always "cumulative": revenue, net profit and EPS (and their `yoy`)
+    /// accumulate from the start of the fiscal year to the period end; they
+    /// are not single-quarter figures. Absent when `report` is empty or not
+    /// a known period code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub period_scope: Option<String>,
+    /// Months of the fiscal year the cumulative figures cover: 3 (Q1), 6
+    /// (H1), 9 (3Q) or 12 (full year).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub period_months: Option<i64>,
     /// Report period label, e.g. "2026 财年中报".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report_txt: Option<String>,
@@ -1435,14 +1457,17 @@ pub struct FinancialReportIndicator {
     /// "roe".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field_name: Option<String>,
-    /// Localized indicator name.
+    /// Localized indicator name; " (TTM)" is appended for
+    /// `net_profit_margin`, a trailing-twelve-month ratio.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indicator_name: Option<String>,
-    /// Value; ratio indicators carry a "%" suffix, e.g. "20.93%".
+    /// Value; ratio indicators carry a "%" suffix, e.g. "20.93%". Revenue,
+    /// net profit and EPS are fiscal year-to-date; total assets, total debts
+    /// and BPS are period-end balances.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indicator_value: Option<String>,
-    /// Year-over-year change as a fraction (0.1627 = +16.27%); empty
-    /// for ratio indicators.
+    /// Year-over-year change as a fraction (0.1627 = +16.27%), comparing
+    /// the same year-to-date span; empty for ratio indicators.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub yoy: Option<String>,
 }
@@ -1604,10 +1629,15 @@ pub struct BusinessSegmentsHistoryPeriod {
     /// Total revenue for the period.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total: Option<String>,
-    /// Year-over-year change of `total`, in percent. Absent for the
-    /// first period.
+    /// Year-over-year change of `total` as a fraction (0.12 = +12%),
+    /// against the period dated one year earlier in this series; null when
+    /// that period is not in the series.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub yoy: Option<String>,
+    /// Quarterly (`qf`) series only: change of `total` over the previous
+    /// quarter, as a fraction. Absent for the first period.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qoq: Option<String>,
     /// Reporting currency.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub currency: Option<String>,
@@ -1641,10 +1671,17 @@ pub struct SegmentBreakdown {
     /// Share of total revenue, decimal string as upstream sends it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub percent: Option<String>,
-    /// Year-over-year change, decimal string as upstream sends it (up to
-    /// 6 dp). Absent when there is no prior-year base.
+    /// Year-over-year change as a fraction (0.0619 = +6.19%, up to 6 dp).
+    /// In `business_segments_history` it compares the same segment (by
+    /// `id`, else `name`) with the period dated one year earlier in the
+    /// series, and is null when that period or segment is absent; in
+    /// `business_segments` it is absent when there is no prior-year base.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub yoy: Option<String>,
+    /// `business_segments_history` quarterly (`qf`) series only: change
+    /// over the previous quarter, as a fraction.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub qoq: Option<String>,
 }
 
 /// Returned by `institutional_views`. Rating-distribution history (`elist`)
@@ -2116,8 +2153,14 @@ pub struct ValuationComparisonItem {
     pub market_value: String,
     /// Latest close price, decimal string in `currency`.
     pub price_close: String,
-    /// Price-to-earnings ratio, decimal string (up to 6 dp).
+    /// Price-to-earnings ratio from the industry dataset, decimal string (up
+    /// to 6 dp); its earnings basis is unspecified and can differ widely
+    /// from TTM. Quote `pe_ttm` for the current PE.
     pub pe: String,
+    /// PE TTM at the latest price (`calc_indexes` `PeTtmRatio`), decimal
+    /// string. Absent when the security has none or that lookup failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pe_ttm: Option<String>,
     /// Price-to-book ratio, decimal string (up to 6 dp).
     pub pb: String,
     /// Price-to-sales ratio, decimal string (up to 6 dp).
@@ -2176,11 +2219,12 @@ pub struct BusinessSegmentsResponse {
     /// Fiscal period end, `yyyy-mm-dd` when upstream sends a date.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fp_end: Option<String>,
-    /// Report release date, `yyyy-mm-dd` when upstream sends a date.
+    /// Report release date, `yyyy-mm-dd`. Omitted when upstream's date is
+    /// earlier than `fp_end` (it often carries the prior year's date).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rpt_date: Option<String>,
-    /// Year-over-year change of `total`, decimal string as upstream sends
-    /// it. Absent when there is no prior-year base.
+    /// Year-over-year change of `total`, as a fraction. Absent when there
+    /// is no prior-year base.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub yoy: Option<String>,
     /// Revenue by business line.

@@ -34,7 +34,9 @@ pub struct FinancialReportField {
     /// generic `financial_statement` path drops it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value_type: Option<String>,
-    /// Year-over-year change. Empty string when not applicable.
+    /// Year-over-year change as a fraction (1.032137 = +103.21%), unlike
+    /// `financial_report`'s percent figures. Empty string when not
+    /// applicable.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub yoy: Option<String>,
     /// Row identifier.

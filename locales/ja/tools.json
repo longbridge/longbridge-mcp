@@ -777,7 +777,7 @@
     },
     "industry_valuation": {
       "title": "業種バリュエーション",
-      "description": "同業種の比較対象企業とのバリュエーション比較を取得します。list[]{symbol, name, market, currency, price_close, market_value, pe, pb, ps, div_yld（配当利回り）, roe, roa, net_margin, eps, bps, dps, div_payout_ratio, net_income, …, history[]{date, pe, pb, ps}} を返します。div_yld、roe、roa、div_payout_ratio はパーセント値です",
+      "description": "同業種の比較対象企業とのバリュエーション比較を取得します。list[]{symbol, name, market, currency, price_close, market_value, pe, pe_ttm, pb, ps, div_yld（配当利回り）, roe, roa, net_margin, eps, bps, dps, div_payout_ratio, net_income, …, history[]{date, pe, pb, ps}} を返します。div_yld、roe、roa、div_payout_ratio はパーセント値です。pe は業種データセットの値で利益の基準は不明です。現在の PE には pe_ttm（calc_indexes の PeTtmRatio）を引用してください",
       "properties": {
         "symbol": "銘柄コード（例：`\"700.HK\"`）"
       }
@@ -996,7 +996,7 @@
     },
     "static_info": {
       "title": "証券基本情報",
-      "description": "証券の基本情報を取得します：簡体字・繁体字・英語の名称、取引所、通貨、売買単位、発行済株式数と流通株式数、EPS、EPS TTM、BPS、1株当たり配当（項目 dividend_yield、利回りではない）、デリバティブの種類、市場区分。売買単位、株式数、上場取引所を調べるときに使います。リアルタイム価格は quote、バリュエーション指標は calc_indexes、会社概要は company を使います。トップレベル配列で 1 銘柄 1 件です。米国口座で .BKKT の暗号資産を照会すると暗号資産の概要から取得し、構造が異なります。",
+      "description": "証券の基本情報を取得します：簡体字・繁体字・英語の名称、取引所、通貨、売買単位、発行済株式数と流通株式数、EPS、EPS TTM、BPS、1株当たり配当（dividend_per_share。利回りは calc_indexes の DividendRatioTtm）、デリバティブの種類、市場区分。売買単位、株式数、上場取引所を調べるときに使います。リアルタイム価格は quote、バリュエーション指標は calc_indexes、会社概要は company を使います。トップレベル配列で 1 銘柄 1 件です。米国口座で .BKKT の暗号資産を照会すると暗号資産の概要から取得し、構造が異なります。",
       "properties": {
         "symbols": "銘柄コード。例：`[\"700.HK\", \"AAPL.US\"]`"
       }
@@ -1073,14 +1073,14 @@
     },
     "valuation": {
       "title": "バリュエーション",
-      "description": "株式の PE が過去 1 年のどこにあるかを取得します。1 年分の日次 PE 系列、その中央値と適正レンジ、パーセンタイルと業種内順位を含む要約を返します。PE の過去推移を見るときに使います。現在の PE には calc_indexes の PeTtmRatio（TTM、最新価格ベース）を、同業比較には industry_valuation を使ってください。この系列は TTM か静的かが明示されておらず、最後の値が PeTtmRatio と異なることがあるため、混在させないでください。返り値は {range, metrics.pe{low, median, high, desc, list[]}}。low/high はレンジの境界で、系列の最小・最大ではありません。米国口座が `.US` 銘柄を照会すると現在の PE のスナップショットになり、系列はありません。",
+      "description": "株式の PE が過去 1 年のどこにあるかを取得します。1 年分の日次 PE 系列、その中央値と適正レンジ、パーセンタイルと業種内順位を含む要約を返します。PE の過去推移を見るときに使います。現在の PE には calc_indexes の PeTtmRatio（TTM、最新価格ベース）を、同業比較には industry_valuation を使ってください。この系列は TTM か静的かが明示されておらず、最後の値が PeTtmRatio と異なることがあるため、混在させないでください。返り値は {range, metrics.pe{low, median, high, desc, list[]}}。low/high は list のおよそ 20/80 パーセンタイルで、最小・最大ではありません。米国口座が `.US` 銘柄を照会すると現在の PE のスナップショットになり、系列はありません。",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
     },
     "valuation_history": {
       "title": "バリュエーション履歴",
-      "description": "銘柄の PE バリュエーションを長期的な観点で取得します：現在の PE と要約、range 年の期間の適正レンジと系列、同業他社。複数年でのパーセンタイルや同業比較に使います。1 年分の日次 PE 系列は valuation、現在の PE TTM は calc_indexes。overview{indicator, metrics.pe, range, date}、history{range, metrics.pe{low, median, high, list[]}}、peers.pe{industry_median, list[]}、stocks を返します。low/high はレンジの境界で、系列の最小・最大ではありません。PE のみで、PB、PS、配当利回りは含みません。",
+      "description": "銘柄の PE バリュエーションを長期的な観点で取得します：現在の PE と要約、range 年の期間の適正レンジと系列、同業他社。複数年でのパーセンタイルや同業比較に使います。1 年分の日次 PE 系列は valuation、現在の PE TTM は calc_indexes。overview{indicator, metrics.pe, range, date}、history{range, metrics.pe{low, median, high, list[]}}、peers.pe{industry_median, list[]}、stocks を返します。low/high は系列のおよそ 20/80 パーセンタイルで、最小・最大ではありません。PE のみで、PB、PS、配当利回りは含みません。",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
@@ -1141,7 +1141,7 @@
     },
     "financial_statement": {
       "title": "財務諸表",
-      "description": "財務諸表 1 種類（損益計算書、貸借対照表、キャッシュフロー計算書のいずれか）の全科目を報告期ごとに新しい順で取得します。1 つの諸表を詳しく見るときに使います。financial_report は科目を諸表横断の時系列で、financial_report_latest は最新期の主要数値のみを返します。kind は必須で、1 回の呼び出しで 1 種類（まとめて取得する値はありません）。四半期の値は単独四半期で、TTM はありません。report_period に列挙外の値を渡すと拒否され、使える値が示されます。返り値は {report, currency, list[]{fields[]{name, field, value, yoy}}}。指数や ETF など企業レコードのない銘柄はデータなしの結果になるので、再試行しないでください。",
+      "description": "財務諸表 1 種類（損益計算書、貸借対照表、キャッシュフロー計算書のいずれか）の全科目を報告期ごとに新しい順で取得します。1 つの諸表を詳しく見るときに使います。financial_report は科目を諸表横断の時系列で、financial_report_latest は最新期の主要数値のみを返します。kind は必須で、1 回の呼び出しで 1 種類（まとめて取得する値はありません）。四半期の値は単独四半期で、TTM はありません。report_period に列挙外の値を渡すと拒否され、使える値が示されます。返り値は {report, currency, list[]{fields[]{name, field, value, yoy（小数）}}}。指数や ETF など企業レコードのない銘柄はデータなしの結果になるので、再試行しないでください。",
       "properties": {
         "symbol": "銘柄コード。例：`\"AAPL.US\"`",
         "kind": "財務諸表の種類（必須、1 回に 1 つ）：`IS`（損益計算書）、`BS`（貸借対照表）、`CF`（キャッシュフロー計算書）",
@@ -1151,7 +1151,7 @@
     },
     "financial_report_latest": {
       "title": "最新決算報告",
-      "description": "企業の最新決算の主要数値（売上高、純利益、総資産、総負債、EPS、BPS、ROE、純利益率）を前年比とともに取得します。最新期をすばやく確認するときに使います。financial_report_snapshot は実績と予想の比較を、financial_statement と financial_report は全科目と過去の期を返します。引数は symbol のみ。返り値は {report（例 \"2026.H1\"）, report_txt, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}。比率には \"%\" が付き yoy は空、yoy は小数（0.1627 = +16.27%）です。",
+      "description": "企業の最新決算の主要数値を取得します。売上高、純利益、EPS は会計年度初めからの累計で、単独四半期ではありません（\"2027.3Q\" は第 3 四半期までの 9 か月。月数は period_months）。ほかに総資産、総負債、BPS、ROE、純利益率（TTM）。単独四半期の数値は financial_report に report_period qf を渡して取得します。返り値は {report, report_txt, period_scope, period_months, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}。比率は \"%\" 付きで yoy は空。yoy は小数（0.1627 = +16.27%）で、前年の同じ累計期間との比較です。",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
@@ -1329,14 +1329,14 @@
     },
     "business_segments": {
       "title": "事業セグメント",
-      "description": "指定銘柄の当期の事業セグメント別売上構成を取得します。{total, currency, report_txt, fp_start, fp_end, rpt_date, business: [{id, name, value, percent, yoy}], regionals: [同一構造。空の場合あり]} を返します",
+      "description": "最新期の売上高を事業別・地域別に取得します。現在の構成を見るときに使い、過去の期は business_segments_history を使います。返り値は {total, currency, report_txt, fp_start, fp_end, rpt_date, business[]{id, name, value, percent, yoy}, regionals[]（同じ構造。空の場合あり）}。percent は構成比（パーセント）、yoy は前年比の小数（0.0619 = +6.19%）。rpt_date が fp_end より前の場合（上流の日付の不整合）は返しません。",
       "properties": {
         "symbol": "銘柄コード。例：`\"AAPL.US\"`"
       }
     },
     "business_segments_history": {
       "title": "事業セグメント履歴",
-      "description": "事業セグメント別売上の過去推移を取得します。historical[]{date, total, currency, business[{name, percent, value}], regionals[{name, percent, value}]} を返します",
+      "description": "過去の各期の事業セグメント売上高を古い順に取得します。report_period は qf（四半期）、saf、af。返り値は {historical[]{date, report_txt, total, yoy, qoq, currency, business[]{id, name, value, percent, yoy, qoq}, regionals[]}}。yoy は系列内で日付が 1 年前の期（同じセグメントを id、なければ name で照合）との前年比の小数で、その期が系列にない場合は null。qoq は四半期系列のみで、前四半期比の小数です。",
       "properties": {
         "symbol": "銘柄コード。例：`\"AAPL.US\"`",
         "report_period": "決算期間：`qf`（四半期決算）、`saf`（中間決算）、`af`（通期決算）"
@@ -1393,7 +1393,7 @@
     },
     "valuation_comparison": {
       "title": "複数銘柄比較",
-      "description": "銘柄のバリュエーション比較。モード A（単一銘柄）：symbol のみを渡すと、サーバー側がその銘柄と同業界の推奨比較銘柄を自動で返します。モード B（複数銘柄）：symbol を主銘柄として渡し、comparison_symbols（カンマ区切り、例：'MSFT.US,GOOGL.US'、1 回最大 15 銘柄）を指定して比較します。5 銘柄を超えると既定で history を省略します（history=true で含め、その場合は各銘柄の直近 20 点のみ）。失敗またはデータなしの銘柄は failed_symbols / missing_symbols に入ります。currency: USD/HKD/CNY。list[]{symbol, name, market_value, price_close, pe, pb, ps, history[]{date, pe, pb, ps}} を返します。",
+      "description": "銘柄のバリュエーション比較。モード A（単一銘柄）：symbol のみを渡すと、サーバー側がその銘柄と同業界の推奨比較銘柄を自動で返します。モード B（複数銘柄）：symbol を主銘柄として渡し、comparison_symbols（カンマ区切り、例：'MSFT.US,GOOGL.US'、1 回最大 15 銘柄）を指定して比較します。5 銘柄を超えると既定で history を省略します（history=true で含め、その場合は各銘柄の直近 20 点のみ）。失敗またはデータなしの銘柄は failed_symbols / missing_symbols に入ります。currency: USD/HKD/CNY。list[]{symbol, name, market_value, price_close, pe, pe_ttm, pb, ps, history[]{date, pe, pb, ps}} を返します。pe の利益の基準は不明なため、現在の PE には pe_ttm を引用してください。",
       "properties": {
         "symbol": "比較する銘柄コード。例：AAPL.US",
         "currency": "通貨単位：USD/HKD/CNY",

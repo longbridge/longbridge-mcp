@@ -1,0 +1,12 @@
+{
+  "list": [
+    {
+      "net_income": "226257000000", "symbol": "NVDA.US", "name": "NVIDIA", "market": "US", "currency": "USD",
+      "price_close": "141.83", "market_value": "3418103000000", "volume": "16602243033",
+      "pe": "28.468297", "pe_ttm": "15.11", "pb": "12.817918", "ps": "9.447284", "div_yld": "0.535853",
+      "roe": "117.3644", "net_margin": "62.5351", "eps": "9.309127", "bps": "11.081993", "dps": "0.04",
+      "history": [{"date": "2026-12-24T00:00:00-05:00", "pe": "28.468297", "pb": "12.817918", "ps": "9.447284"}]
+    },
+    {"symbol": "AVGO.US", "name": "Broadcom", "market": "US", "currency": "USD", "pe": "41.917927", "pb": "16.942611"}
+  ]
+}

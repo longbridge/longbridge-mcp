@@ -373,11 +373,13 @@ pub async fn static_info(
                 }
             }
         }
+        // Upstream's `dividend_yield` holds the dividend per share.
+        crate::tools::support::fundamental_labels::rename_dividend_per_share(&mut arr);
         if let serde_json::Value::Array(items) = arr {
             results.extend(items);
         }
     }
-    // eps/eps_ttm/bps/dividend_yield arrive with ~16 fractional digits of bogus
+    // eps/eps_ttm/bps/dividend_per_share arrive with ~16 fractional digits of bogus
     // precision (e.g. eps "27.3458639853059994"); cap at 6 dp. Integer share
     // counts and non-numeric fields are left untouched.
     let mut results = serde_json::Value::Array(results);
@@ -1925,6 +1927,20 @@ pub async fn calc_indexes(
         .iter()
         .map(|s| parse::parse_calc_index(s))
         .collect::<Result<_, _>>()?;
+    let value = calc_index_rows(mctx, p.symbols, &indexes).await?;
+    tool_json(&value)
+}
+
+/// Fetch `indexes` for `symbols` in one upstream call and return the
+/// `calc_indexes` rows: a top-level array, one object per symbol holding
+/// `symbol` and the requested index fields (`null` when the security has no
+/// value). Shared by `calc_indexes` and the tools that enrich their rows with
+/// a calc index (`industry_valuation`, `valuation_comparison`).
+pub async fn calc_index_rows(
+    mctx: &crate::tools::McpContext,
+    symbols: Vec<String>,
+    indexes: &[longbridge::quote::CalcIndex],
+) -> Result<serde_json::Value, McpError> {
     // WS→HTTP (id 520, POST /quote/calc-indexes). Body uses `symbols` (plural) +
     // `calc_index` proto ints. Unwrap `security_calc_index`, rename `change_val`
     // → `change_value`, drop `volume_str`. The backend fills unrequested fields
@@ -1938,7 +1954,7 @@ pub async fn calc_indexes(
     let mut value = http_post_value(
         &client,
         "/quote/calc-indexes",
-        serde_json::json!({ "symbols": p.symbols, "calc_index": index_ints }),
+        serde_json::json!({ "symbols": symbols, "calc_index": index_ints }),
         Some("security_calc_index"),
         &[("change_val", "change_value")],
         &["volume_str"],
@@ -1973,7 +1989,7 @@ pub async fn calc_indexes(
         .filter_map(|i| parse::calc_index_field(*i))
         .collect();
     keep_requested_calc_fields(&mut value, &fields);
-    tool_json(&value)
+    Ok(value)
 }
 
 /// Keep only the requested index fields on each calc-index row, with `null`
