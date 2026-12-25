@@ -4042,7 +4042,7 @@ impl Longbridge {
         title = "Order Detail",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = schema_for::<output::OrderDetailResponse>(),
-        description = "Get one order's full detail by order_id: status, quantities, prices, fills, fees, status history and take-profit/stop-loss legs. For a single order only: never loop it over many orders to total fees or P&L (it hits rate limits); use profit_analysis (per-security P&L and fees) or profit_analysis_detail (one security's fees). For an attached leg, pass its ID with is_attached=true (charge_detail null). US accounts get a US-specific variant: order_id must be alphanumeric, is_attached is ignored, time_in_force and the fee fields are absent and fees come under us_charge_detail."
+        description = "Get one order's full detail by order_id: status, quantities, prices, fills, fees, status history and take-profit/stop-loss legs. To find orders use today_orders or history_orders. One order only: never loop it over many orders to total fees or P&L (it hits rate limits); use profit_analysis or profit_analysis_detail. For an attached leg, pass its ID with is_attached=true (charge_detail null). US accounts get a US-specific variant: order_id must be alphanumeric, is_attached is ignored, time_in_force and the fee fields are absent and fees come under us_charge_detail."
     )]
     async fn order_detail(
         &self,
@@ -4118,7 +4118,7 @@ impl Longbridge {
             open_world_hint = false
         ),
         output_schema = schema_for::<Vec<output::account::OrderRow>>(),
-        description = "List the account's orders submitted between start_time and end_time, excluding today (today_orders); fills are in history_executions. For fees or P&L over many orders use profit_analysis, not order_detail per order. A bare yyyy-mm-dd is a UTC day. Returns a top-level array of {order_id, symbol, side, status, quantity, price, submitted_at}: every order (US: up to 500), or one page with page/page_size. US accounts get a US-specific variant: a bare date is a New York day, a range covering today includes it, and orders from 20:00 ET yesterday also appear in today_orders (dedupe by order_id)."
+        description = "List orders submitted between start_time and end_time, excluding today (today_orders); fills: history_executions. For fees or P&L over many orders use profit_analysis, not order_detail each. A bare yyyy-mm-dd is a UTC day. Returns a top-level array of {order_id, symbol, side, status, quantity, price, submitted_at}: every order (US: up to 500), or one page via page/page_size (a full page may have more). US accounts get a US-specific variant: a bare date is a New York day, a range covering today includes it, and orders from 20:00 ET yesterday also appear in today_orders (dedupe by order_id)."
     )]
     async fn history_orders(
         &self,
@@ -5661,7 +5661,7 @@ impl Longbridge {
             open_world_hint = false
         ),
         output_schema = schema_for::<output::account::ProfitAnalysisResponse>(),
-        description = "Get the account's profit and loss: sum_profit and returns in currency, plus sublist.items[] with each security's P&L and fees in its own currency. The items come from a separate feed that is often a day behind: items_updated_date sits next to updated_date and a note appears when they differ, so the items need not add up to sum_profit; quote both dates and do not reconcile them. Use this, not order_detail per order, for fee or P&L summaries. start_date/end_date (yyyy-mm-dd) are optional but must be given together; passing only one returns empty results."
+        description = "Get the account's profit and loss: sum_profit and returns in currency, plus sublist.items[] with each security's P&L and fees in that security's own currency. Items are in mixed currencies and may lag a day (items_updated_date next to updated_date, with a note when they differ), so never sum them to reconcile sum_profit; quote both dates. Use this, not order_detail per order, for fee or P&L summaries. start_date/end_date (yyyy-mm-dd) are optional but must be given together; passing only one returns empty results."
     )]
     async fn profit_analysis(
         &self,

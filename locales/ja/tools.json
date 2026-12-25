@@ -81,7 +81,7 @@
     },
     "profit_analysis": {
       "title": "損益分析",
-      "description": "口座の損益を取得します：sum_profit と収益率（currency 建て）、および sublist.items[] に各銘柄の損益と手数料（各銘柄の通貨建て）。銘柄明細は別のデータ源から来て、通常 1 日遅れで更新されます。items_updated_date が updated_date と並んで返り、両者が異なると note が付くため、明細の合計は sum_profit と一致しないことがあります。両方の日付を示し、自分で突き合わせないでください。手数料や損益の集計には order_detail を 1 件ずつ呼ばず、このツールを使います。start_date/end_date（yyyy-mm-dd）は任意ですがペアで渡す必要があり、片方のみの場合は空の結果を返します",
+      "description": "口座の損益を取得します：sum_profit と収益率（currency 建て）、および sublist.items[] に各銘柄の損益と手数料（その銘柄自身の通貨建て）。銘柄明細は通貨がまちまちで、1 日遅れることもあります（items_updated_date が updated_date と並び、両者が異なると note が付きます）。明細を合計して sum_profit と突き合わせないでください。両方の日付を示してください。手数料や損益の集計には order_detail を 1 件ずつ呼ばず、このツールを使います。start_date/end_date（yyyy-mm-dd）は任意ですがペアで渡す必要があり、片方のみの場合は空の結果を返します",
       "properties": {
         "start_date": "開始日（`yyyy-mm-dd`）。`end_date` とペアで渡す必要があり、片方のみの場合は空の結果を返します",
         "end_date": "終了日（`yyyy-mm-dd`）。`start_date` とペアで渡す必要があり、片方のみの場合は空の結果を返します"
@@ -171,7 +171,7 @@
     },
     "history_orders": {
       "title": "過去の注文",
-      "description": "start_time から end_time までに発注された口座の注文を、当日を除いて一覧表示します（当日は today_orders）。約定明細は history_executions です。多数の注文の手数料や損益の集計には profit_analysis を使い、order_detail を 1 件ずつ呼ばないでください。yyyy-mm-dd のみの指定は UTC の1日です。トップレベル配列 {order_id, symbol, side, status, quantity, price, submitted_at} を返します。既定は全注文（US 口座は最大 500 件）、page/page_size で1ページを指定できます。US 口座では US 専用の形式になり、日付はニューヨークの1日、期間に当日が含まれれば当日も返し、前日 20:00 ET 以降の注文は today_orders にも現れます（order_id で重複を除いてください）。",
+      "description": "start_time から end_time までに発注された注文を、当日を除いて一覧表示します（当日は today_orders）。約定明細は history_executions です。多数の注文の手数料や損益の集計には profit_analysis を使い、order_detail を 1 件ずつ呼ばないでください。yyyy-mm-dd のみの指定は UTC の1日です。トップレベル配列 {order_id, symbol, side, status, quantity, price, submitted_at} を返します。既定は全注文（US 口座は最大 500 件）、page/page_size で1ページを指定できます（1 ページ分が満杯なら続きがある可能性があります）。US 口座では US 専用の形式になり、日付はニューヨークの1日、期間に当日が含まれれば当日も返し、前日 20:00 ET 以降の注文は today_orders にも現れます（order_id で重複を除いてください）。",
       "properties": {
         "symbol": "銘柄で絞り込み（任意）",
         "start_time": "開始時刻：RFC3339（例：2026-09-01T00:00:00Z）、または日付（yyyy-mm-dd、当日 UTC 0 時を表す。米国株口座はニューヨーク時間）",
@@ -183,7 +183,7 @@
     },
     "order_detail": {
       "title": "注文詳細",
-      "description": "order_id で 1 件の注文の完全な詳細を取得します：状態、数量、価格、約定、手数料、状態履歴、利確/損切りの付随注文。1 件の注文専用です。多数の注文に繰り返し呼んで手数料や損益を集計しないでください（レート制限にかかります）。profit_analysis（銘柄ごとの損益と手数料）か profit_analysis_detail（1 銘柄の手数料内訳）を使います。付随注文を自身の ID で読むには、その ID と is_attached=true を渡します（charge_detail は null）。米国口座では米国専用の形式になります：order_id は英数字のみ、is_attached は無視、time_in_force と手数料項目はなく、手数料は us_charge_detail の下にあります。",
+      "description": "order_id で 1 件の注文の完全な詳細を取得します：状態、数量、価格、約定、手数料、状態履歴、利確/損切りの付随注文。注文を探すには today_orders か history_orders を使ってください。1 件の注文専用です。多数の注文に繰り返し呼んで手数料や損益を集計しないでください（レート制限にかかります）。profit_analysis か profit_analysis_detail を使います。付随注文を自身の ID で読むには、その ID と is_attached=true を渡します（charge_detail は null）。米国口座では米国専用の形式になります：order_id は英数字のみ、is_attached は無視、time_in_force と手数料項目はなく、手数料は us_charge_detail の下にあります。",
       "properties": {
         "order_id": "注文番号：親注文の番号、または（is_attached=true と併用して）利確/損切り付随注文の番号",
         "is_attached": "true に設定すると order_id が利確/損切り付随注文の番号であることを示し、その付随注文自体を返します（charge_detail は null）。親注文を照会する場合は省略するか false を渡します。米国株口座では無効です"

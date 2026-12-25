@@ -513,12 +513,22 @@ fn fit_constituents(value: &mut serde_json::Value) {
         }
     }
 
-    // The slimmest rows still do not fit: keep the largest prefix that does.
-    // Reserve room for the markers added below.
-    let markers = r#","returned":99999,"size_capped":true"#.len();
-    if json_len(value) + markers > CONSTITUENT_BYTE_BUDGET
+    // Bytes `"returned":N` adds when `n` rows are below `total`.
+    let returned_len = |n: usize| {
+        if below_total(n) {
+            r#","returned":"#.len() + n.to_string().len()
+        } else {
+            0
+        }
+    };
+    let kept = value["stocks"].as_array().map_or(0, Vec::len);
+    // Only once every slim tier was tried and the rows, with their markers,
+    // still do not fit: keep the largest prefix that does, reserving room for
+    // the markers added below.
+    if json_len(value) + returned_len(kept) > CONSTITUENT_BYTE_BUDGET
         && let Some(rows) = value["stocks"].as_array()
     {
+        let markers = r#","returned":99999,"size_capped":true"#.len();
         let mut used = json_len(value) - json_len(&value["stocks"]) + 2 + markers;
         let keep = rows
             .iter()
@@ -534,7 +544,7 @@ fn fit_constituents(value: &mut serde_json::Value) {
     }
 
     let returned = value["stocks"].as_array().map_or(0, Vec::len);
-    if below_total(returned) {
+    if below_total(returned) || value.get("size_capped").is_some() {
         value["returned"] = returned.into();
     }
 }
@@ -1240,6 +1250,44 @@ mod tests {
             value["stocks"][0]["symbol"], "600000.SH",
             "the largest (first) members are kept"
         );
+    }
+
+    #[test]
+    fn a_list_just_under_the_budget_is_not_cut() {
+        // Full rows that fit with less room to spare than the markers take.
+        let mut value = constituent_rows(120, english_row);
+        value.as_object_mut().expect("object").remove("total");
+        let gap = CONSTITUENT_BYTE_BUDGET - json_len(&value);
+        let padded = "x".repeat(gap - 10);
+        value["stocks"][0]["name"] = format!("Example Corp 000{padded}").into();
+        assert!(
+            json_len(&value) > CONSTITUENT_BYTE_BUDGET - 36
+                && json_len(&value) <= CONSTITUENT_BYTE_BUDGET,
+            "within the marker window: {}",
+            json_len(&value)
+        );
+        let before = value.clone();
+        fit_constituents(&mut value);
+        assert_eq!(value, before, "a list that fits is neither slimmed nor cut");
+    }
+
+    #[test]
+    fn a_size_capped_list_without_total_still_counts_its_rows() {
+        let mut value = constituent_rows(520, |i| {
+            (
+                format!("{:06}.SH", 600_000 + i),
+                format!("中华人民共和国测试股份有限公司{i}"),
+            )
+        });
+        value.as_object_mut().expect("object").remove("total");
+        fit_constituents(&mut value);
+        assert_eq!(value["size_capped"], true, "rows were cut to fit");
+        let kept = value["stocks"].as_array().map_or(0, Vec::len);
+        assert_eq!(
+            value["returned"], kept,
+            "returned is written without a total"
+        );
+        assert!(json_len(&value) <= CONSTITUENT_BYTE_BUDGET, "still fits");
     }
 
     #[test]

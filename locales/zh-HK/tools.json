@@ -81,7 +81,7 @@
     },
     "profit_analysis": {
       "title": "盈虧分析",
-      "description": "獲取賬戶盈虧：sum_profit 與收益率（以 currency 計），以及 sublist.items[] 中各證券的盈虧和費用（以各自幣種計）。各證券明細來自另一數據源，通常晚一天更新：items_updated_date 與 updated_date 並列，兩者不同時附 note，因此明細之和不一定等於 sum_profit；請同時註明兩個日期，不要自行對賬。彙總費用或盈虧請用本工具，不要逐筆調用 order_detail。start_date/end_date（yyyy-mm-dd）可選，但須成對傳入，只傳其中之一會返回空結果",
+      "description": "獲取賬戶盈虧：sum_profit 與收益率（以 currency 計），以及 sublist.items[] 中各證券的盈虧和費用（以該證券自身幣種計）。各證券明細幣種不一，且可能晚一天更新（items_updated_date 與 updated_date 並列，兩者不同時附 note），因此切勿將明細相加來核對 sum_profit；請同時註明兩個日期。彙總費用或盈虧請用本工具，不要逐筆調用 order_detail。start_date/end_date（yyyy-mm-dd）可選，但須成對傳入，只傳其中之一會返回空結果",
       "properties": {
         "start_date": "起始日期（`yyyy-mm-dd`）。必須與 `end_date` 成對傳入，只傳其一會返回空結果",
         "end_date": "結束日期（`yyyy-mm-dd`）。必須與 `start_date` 成對傳入，只傳其一會返回空結果"
@@ -171,7 +171,7 @@
     },
     "history_orders": {
       "title": "歷史委託",
-      "description": "列出賬戶在 start_time 至 end_time 之間提交的訂單，不含今日（今日用 today_orders）；成交明細用 history_executions。彙總多筆委託的費用或盈虧請用 profit_analysis，不要逐筆調用 order_detail。只寫 yyyy-mm-dd 時按 UTC 自然日。返回頂層數組 {order_id, symbol, side, status, quantity, price, submitted_at}：預設返回全部訂單（美股賬戶最多 500 條），或用 page/page_size 取其中一頁。美股賬戶返回美股專用格式：日期按紐約自然日，區間覆蓋今日時包含今日，且昨日 20:00 ET 起的訂單亦會出現在 today_orders 中（按 order_id 去重）。",
+      "description": "列出在 start_time 至 end_time 之間提交的訂單，不含今日（今日用 today_orders）；成交明細用 history_executions。彙總多筆委託的費用或盈虧請用 profit_analysis，不要逐筆調用 order_detail。只寫 yyyy-mm-dd 時按 UTC 自然日。返回頂層數組 {order_id, symbol, side, status, quantity, price, submitted_at}：預設返回全部訂單（美股賬戶最多 500 條），或用 page/page_size 取其中一頁（返回滿一頁時可能還有下一頁）。美股賬戶返回美股專用格式：日期按紐約自然日，區間覆蓋今日時包含今日，且昨日 20:00 ET 起的訂單亦會出現在 today_orders 中（按 order_id 去重）。",
       "properties": {
         "symbol": "按證券篩選（可選）",
         "start_time": "起始時間：RFC3339（如 2026-09-01T00:00:00Z），或日期（yyyy-mm-dd，表示當天 UTC 0 點；美股賬戶按紐約時間）",
@@ -183,7 +183,7 @@
     },
     "order_detail": {
       "title": "委託詳情",
-      "description": "按 order_id 獲取單筆委託的完整詳情：狀態、數量、價格、成交、費用、狀態歷史以及止盈/止損附加單。僅用於單筆委託：不要對大量委託逐筆調用來彙總費用或盈虧（會觸發限頻），請用 profit_analysis（各標的盈虧與費用）或 profit_analysis_detail（單個標的的費用明細）。要按附加單自身 ID 查詢，傳入該 ID 並設 is_attached=true（charge_detail 為 null）。美國帳戶返回美國專用格式：order_id 須為字母數字，is_attached 無效，沒有 time_in_force 和費用欄位，費用在 us_charge_detail 下。",
+      "description": "按 order_id 獲取單筆委託的完整詳情：狀態、數量、價格、成交、費用、狀態歷史以及止盈/止損附加單。查找委託請用 today_orders 或 history_orders。僅用於單筆委託：不要對大量委託逐筆調用來彙總費用或盈虧（會觸發限頻），請用 profit_analysis 或 profit_analysis_detail。要按附加單自身 ID 查詢，傳入該 ID 並設 is_attached=true（charge_detail 為 null）。美國帳戶返回美國專用格式：order_id 須為字母數字，is_attached 無效，沒有 time_in_force 和費用欄位，費用在 us_charge_detail 下。",
       "properties": {
         "order_id": "委託單號：母單單號，或（配合 is_attached=true）止盈/止損附加單單號",
         "is_attached": "設為 true 表示 order_id 是止盈/止損附加單單號，返回該附加單本身（charge_detail 為 null）；查詢母單時省略或傳 false。美股賬戶下無效"
