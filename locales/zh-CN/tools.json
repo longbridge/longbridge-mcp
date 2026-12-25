@@ -122,7 +122,7 @@
     },
     "stock_positions": {
       "title": "股票持仓",
-      "description": "获取各渠道当前股票持仓：代码、数量、可卖数量、日初数量、成本价和币种。现金见 account_balance，基金见 fund_positions。不含市值：用 quantity 乘以 quote 的 last_done。cost_price 取决于账户的平均成本或摊薄成本设置；摊薄成本会扣除已实现盈利，因此可能为 0 或负数（并非数据错误）；盈亏请用 profit_analysis_detail。无参数。美国账户返回美国专用格式：没有 available_quantity，但附带最新价和当日盈亏，现金、期权、加密货币和购买力在 us 下。"
+      "description": "获取各渠道当前股票持仓：代码、数量、可卖数量 available_quantity（其余为挂单中冻结的数量）、日初数量、成本价和币种。现金见 account_balance，基金见 fund_positions。不含市值：用 quantity 乘以 quote 的 last_done。cost_price 取决于平均成本或摊薄成本设置；摊薄成本会扣除已实现盈利，因此可能为 0 或负数（并非数据错误）。无参数。美国账户返回美国专用格式：没有 available_quantity，但附带最新价和当日盈亏；现金、期权、加密货币和购买力在 us 下。"
     },
     "dca_history": {
       "title": "定投执行历史",
@@ -489,7 +489,7 @@
     },
     "constituent": {
       "title": "指数成份股 / ETF 资产分布",
-      "description": "列出指数成分股，或 ETF 的资产配置。指数（如 HSI.HK、.NDX.US）：{total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, ...}}，按市值从大到小返回全部成分股，最多 600 只；更大的指数（如 .IXIC.US）另附 returned 和 truncated: true。ETF（如 QQQ.US、2800.HK）：info[] 按 asset_type 分组，1 持仓、2 地区、3 资产类别、4 行业，每组 {report_date, lists[]{name, position_ratio}}。优先按 ETF 查询。查询哪些基金持有某只股票请用 fund_holder。",
+      "description": "列出指数成分股，或 ETF 的资产配置。指数（如 HSI.HK、.NDX.US）：{total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, ...}}，按市值从大到小，最多 520 只；返回数量少于 total 时附 returned（upstream_capped 或 size_capped 说明原因）。成分股较多时每行只保留 row_fields 所列字段；可用 _jq，如 .stocks|map(.symbol)。ETF（如 QQQ.US、2800.HK）：info[] 按 asset_type 分组，1 持仓、2 地区、3 资产类别、4 行业，每组 {report_date, lists[]{name, position_ratio}}。优先按 ETF 查询。查询哪些基金持有某只股票请用 fund_holder。",
       "properties": {
         "symbol": "指数或 ETF 代码，例如 `\"HSI.HK\"`、`\"QQQ.US\"`"
       }

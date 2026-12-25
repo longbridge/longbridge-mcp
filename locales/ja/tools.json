@@ -122,7 +122,7 @@
     },
     "stock_positions": {
       "title": "保有株式",
-      "description": "全チャネルの現在の株式保有を取得します：銘柄、数量、売却可能数量、当日開始時数量、取得単価、通貨。現金は account_balance、投資信託は fund_positions にあります。時価は含まれないため、quantity に quote の last_done を掛けてください。cost_price は口座の平均取得単価または希薄化単価の設定に従います。希薄化単価は実現益を差し引くため 0 や負の値になることがあり、データの誤りではありません。損益は profit_analysis_detail を使います。パラメータはありません。米国口座では米国専用の形式になり、available_quantity がない代わりに最新価格と当日損益が付き、現金・オプション・暗号資産・買付余力は us の下にあります。"
+      "description": "全チャネルの株式保有を取得します：銘柄、数量、売却可能数量 available_quantity（残りは注文中で凍結された数量）、当日開始時数量、取得単価、通貨。現金は account_balance、投資信託は fund_positions にあります。時価は含まれないため、quantity に quote の last_done を掛けてください。cost_price は平均取得単価または希薄化単価の設定に従います。希薄化単価は実現益を差し引くため 0 や負の値になることがあり、データの誤りではありません。パラメータはありません。米国口座では米国専用の形式になり、available_quantity がない代わりに最新価格と当日損益が付き、現金・オプション・暗号資産・買付余力は us の下にあります。"
     },
     "dca_history": {
       "title": "積立実行履歴",
@@ -489,7 +489,7 @@
     },
     "constituent": {
       "title": "指数構成銘柄 / ETF 資産配分",
-      "description": "指数の構成銘柄、または ETF の資産配分を一覧表示します。指数（例：HSI.HK、.NDX.US）：{total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, ...}}。時価総額の大きい順に全構成銘柄を最大 600 件返し、それより大きな指数（例：.IXIC.US）では returned と truncated: true が付きます。ETF（例：QQQ.US、2800.HK）：info[] を asset_type 別（1 保有銘柄、2 地域、3 資産クラス、4 業種）にまとめ、各グループは {report_date, lists[]{name, position_ratio}}。ETF として先に照会します。ある銘柄を保有するファンドは fund_holder を使います。",
+      "description": "指数の構成銘柄、または ETF の資産配分を一覧表示します。指数（例：HSI.HK、.NDX.US）：{total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, ...}}。時価総額の大きい順に最大 520 件で、total より少ない場合は returned が付きます（理由は upstream_capped または size_capped）。件数が多いと各行は row_fields に示す項目だけになります。_jq（例：.stocks|map(.symbol)）を使ってください。ETF（例：QQQ.US、2800.HK）：info[] を asset_type 別（1 保有銘柄、2 地域、3 資産クラス、4 業種）にまとめ、各グループは {report_date, lists[]{name, position_ratio}}。ETF として先に照会します。ある銘柄を保有するファンドは fund_holder を使います。",
       "properties": {
         "symbol": "指数または ETF のコード。例：`\"HSI.HK\"`、`\"QQQ.US\"`"
       }

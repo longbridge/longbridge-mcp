@@ -1,0 +1,15 @@
+{
+  "total": 3377,
+  "rise_num": 1630,
+  "fall_num": 1602,
+  "flat_num": 145,
+  "upstream_capped": true,
+  "size_capped": true,
+  "returned": 3,
+  "row_fields": ["symbol", "name", "chg"],
+  "stocks": [
+    {"symbol": "AAPL.US", "name": "Apple", "chg": "0.0095"},
+    {"symbol": "GOOGL.US", "name": "Alphabet-A", "chg": "-0.0042"},
+    {"symbol": "MSFT.US", "name": "Microsoft", "chg": "0.0031"}
+  ]
+}

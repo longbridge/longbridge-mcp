@@ -402,17 +402,18 @@ pub async fn constituent(
     // Per-constituent noise: `intro` (long blurb), `market` (derivable from
     // symbol), constant `delay`/`trade_status`.
     drop_keys(&mut value, &["intro", "market", "delay", "trade_status"]);
-    mark_upstream_cap(&mut value);
-    fit_constituent_rows(&mut value);
+    fit_constituents(&mut value);
     value_result(&value)
 }
 
 /// Most constituents `constituent` asks upstream for. Upstream pages
 /// `/v1/quote/index-constituents` with `offset`/`limit` and returns only 20
 /// without them (`.NDX.US`: 20 of 101). Probed in production: the limit is
-/// honoured with no cap seen (`.IXIC.US` returns all 3377 at 5000), so one
-/// request covers the S&P 500 (499); a broader index keeps its largest 600.
-const CONSTITUENT_LIMIT: &str = "600";
+/// honoured with no cap seen (`.IXIC.US` returns all 3377 at 5000). 520 covers
+/// the S&P 500 (~503), and that many rows fit in the slimmest row form even
+/// with English names longer than the S&P average (~63 bytes a row); a
+/// broader index keeps its largest 520.
+const CONSTITUENT_LIMIT: &str = "520";
 
 /// The `/v1/quote/index-constituents` query, as the Longbridge CLI sends it
 /// (`longbridge-terminal`, `cli/quote.rs` `cmd_constituent`): `offset`,
@@ -441,74 +442,101 @@ fn count_of(value: Option<&serde_json::Value>) -> Option<u64> {
     }
 }
 
-/// When upstream holds more constituents than it sent (an index larger than
-/// [`CONSTITUENT_LIMIT`]), says so next to `total`: `returned` (the number of
-/// `stocks`) and `upstream_capped: true`. A complete list is left as is.
-fn mark_upstream_cap(value: &mut serde_json::Value) {
-    let Some(map) = value.as_object_mut() else {
-        return;
-    };
-    let returned = map
-        .get("stocks")
-        .and_then(serde_json::Value::as_array)
-        .map(Vec::len);
-    let total = count_of(map.get("total"));
-    if let (Some(returned), Some(total)) = (returned, total)
-        && (returned as u64) < total
-    {
-        map.insert("returned".to_owned(), returned.into());
-        map.insert("upstream_capped".to_owned(), true.into());
-    }
-}
-
-/// Bytes a constituent list may take before its rows are slimmed: the
-/// server-wide result limit, less headroom for the envelope fields added
-/// after the tool returns.
+/// Bytes a constituent list may take. The size limit
+/// (`response_limit::limit_with`) measures only the result text;
+/// `structuredContent` is rebuilt from that text afterwards and `_meta` is
+/// not counted. That text is this value re-serialized after the tool returns
+/// (`iso_dates`, redundant counter-id removal), so the 2,000 bytes of headroom
+/// keep a list sized here clear of the generic trimmer even if the
+/// re-serialization comes out slightly longer.
 const CONSTITUENT_BYTE_BUDGET: usize = MAX_RESPONSE_BYTES - 2_000;
 
 /// Row fields kept, in order of preference, when the full rows (~234 bytes
-/// each in production) do not fit: about 80 and 60 bytes per row. Measured
-/// on `.SPX.US` (499 rows): full 157 KB, the first set 39 KB, the second
-/// 28 KB.
+/// each in production) do not fit: about 80 and 57 bytes per row with English
+/// names. Measured on production `.SPX.US` (499 rows): full 157 KB, the first
+/// set 39 KB, the second 28 KB.
 const CONSTITUENT_SLIM_FIELDS: &[&[&str]] = &[
     &["symbol", "name", "last_done", "chg"],
     &["symbol", "name", "chg"],
 ];
 
-/// Keeps a large constituent list under the result limit by slimming every
-/// row, so the whole membership fits instead of the generic trimmer cutting
-/// the list short. Rows that fit are left whole; otherwise each row keeps the
-/// first field set of [`CONSTITUENT_SLIM_FIELDS`] that fits (the last one if
-/// none does, leaving the rest to the generic trimmer), named in
-/// `row_fields`.
-fn fit_constituent_rows(value: &mut serde_json::Value) {
-    let size = |v: &serde_json::Value| serde_json::to_string(v).map_or(usize::MAX, |s| s.len());
-    if size(value) <= CONSTITUENT_BYTE_BUDGET {
-        return;
-    }
-    let Some(stocks) = value.get("stocks").and_then(serde_json::Value::as_array) else {
+/// Serialized size of `value`, in bytes.
+fn json_len(value: &serde_json::Value) -> usize {
+    serde_json::to_string(value).map_or(usize::MAX, |s| s.len())
+}
+
+/// Keeps an index's constituent list under the result limit, so it is never
+/// cut by the generic trimmer, and marks what is missing.
+///
+/// - Rows that fit are left whole. Otherwise every row keeps the first field
+///   set of [`CONSTITUENT_SLIM_FIELDS`] that fits, named in `row_fields`.
+/// - If even the slimmest rows do not fit (long, e.g. CJK, names), the
+///   largest-market-cap prefix that fits is kept and `size_capped: true` set.
+/// - `upstream_capped: true` when upstream sent fewer rows than `total` (an
+///   index over [`CONSTITUENT_LIMIT`] members).
+/// - `returned`, set last, is the number of rows actually in `stocks`, present
+///   whenever it is below `total`.
+fn fit_constituents(value: &mut serde_json::Value) {
+    let Some(received) = value
+        .get("stocks")
+        .and_then(serde_json::Value::as_array)
+        .map(Vec::len)
+    else {
         return;
     };
-    let mut slimmed = value.clone();
-    for (i, fields) in CONSTITUENT_SLIM_FIELDS.iter().enumerate() {
-        let rows: Vec<serde_json::Value> = stocks
-            .iter()
-            .map(|row| {
-                let kept = fields
-                    .iter()
-                    .filter_map(|f| row.get(*f).map(|v| ((*f).to_owned(), v.clone())))
-                    .collect::<serde_json::Map<_, _>>();
-                serde_json::Value::Object(kept)
-            })
-            .collect();
-        slimmed["stocks"] = serde_json::Value::Array(rows);
-        strip_trailing_zeros(&mut slimmed["stocks"]);
-        slimmed["row_fields"] = serde_json::json!(fields);
-        if size(&slimmed) <= CONSTITUENT_BYTE_BUDGET || i + 1 == CONSTITUENT_SLIM_FIELDS.len() {
-            break;
+    let total = count_of(value.get("total"));
+    let below_total = |n: usize| total.is_some_and(|t| (n as u64) < t);
+    let upstream_capped = below_total(received);
+    if upstream_capped && let Some(map) = value.as_object_mut() {
+        map.insert("upstream_capped".to_owned(), true.into());
+    }
+
+    if json_len(value) > CONSTITUENT_BYTE_BUDGET {
+        let full = value["stocks"].as_array().cloned().unwrap_or_default();
+        for fields in CONSTITUENT_SLIM_FIELDS {
+            let rows: Vec<serde_json::Value> = full
+                .iter()
+                .map(|row| {
+                    let kept = fields
+                        .iter()
+                        .filter_map(|f| row.get(*f).map(|v| ((*f).to_owned(), v.clone())))
+                        .collect::<serde_json::Map<_, _>>();
+                    serde_json::Value::Object(kept)
+                })
+                .collect();
+            value["stocks"] = serde_json::Value::Array(rows);
+            strip_trailing_zeros(&mut value["stocks"]);
+            value["row_fields"] = serde_json::json!(fields);
+            if json_len(value) <= CONSTITUENT_BYTE_BUDGET {
+                break;
+            }
         }
     }
-    *value = slimmed;
+
+    // The slimmest rows still do not fit: keep the largest prefix that does.
+    // Reserve room for the markers added below.
+    let markers = r#","returned":99999,"size_capped":true"#.len();
+    if json_len(value) + markers > CONSTITUENT_BYTE_BUDGET
+        && let Some(rows) = value["stocks"].as_array()
+    {
+        let mut used = json_len(value) - json_len(&value["stocks"]) + 2 + markers;
+        let keep = rows
+            .iter()
+            .take_while(|row| {
+                used += json_len(row) + 1;
+                used <= CONSTITUENT_BYTE_BUDGET
+            })
+            .count();
+        if let Some(rows) = value["stocks"].as_array_mut() {
+            rows.truncate(keep);
+        }
+        value["size_capped"] = true.into();
+    }
+
+    let returned = value["stocks"].as_array().map_or(0, Vec::len);
+    if below_total(returned) {
+        value["returned"] = returned.into();
+    }
 }
 
 /// Fetch an ETF's asset allocation via the SDK `FundamentalContext`.
@@ -1093,13 +1121,14 @@ mod tests {
     fn constituent_marks_an_upstream_cap() {
         for total in [serde_json::json!(3377), serde_json::json!("3377")] {
             let mut value = serde_json::json!({"total": total, "stocks": [{"symbol": "AAPL.US"}]});
-            mark_upstream_cap(&mut value);
+            fit_constituents(&mut value);
             assert_eq!(value["returned"], 1, "returned counts stocks");
             assert_eq!(value["upstream_capped"], true, "fewer stocks than total");
             assert!(
                 value.get("truncated").is_none(),
                 "not the generic marker's name"
             );
+            assert!(value.get("size_capped").is_none(), "nothing cut to fit");
         }
     }
 
@@ -1107,23 +1136,23 @@ mod tests {
     fn constituent_leaves_a_complete_list_unmarked() {
         let complete = serde_json::json!({"total": "1", "stocks": [{"symbol": "AAPL.US"}]});
         let mut value = complete.clone();
-        mark_upstream_cap(&mut value);
+        fit_constituents(&mut value);
         assert_eq!(value, complete, "a complete list is unchanged");
         let etf = serde_json::json!({"info": []});
         let mut value = etf.clone();
-        mark_upstream_cap(&mut value);
-        fit_constituent_rows(&mut value);
+        fit_constituents(&mut value);
         assert_eq!(value, etf, "an ETF allocation is unchanged");
     }
 
     /// An index response of `n` rows shaped like production's (~234 bytes per
-    /// row), with names longer than the S&P 500's average (11.7 bytes).
-    fn constituent_rows(n: usize) -> serde_json::Value {
+    /// row) with the given symbol and name per row.
+    fn constituent_rows(n: usize, row: impl Fn(usize) -> (String, String)) -> serde_json::Value {
         let stocks: Vec<serde_json::Value> = (0..n)
             .map(|i| {
+                let (symbol, name) = row(i);
                 serde_json::json!({
-                    "symbol": format!("Z{i:03}.US"),
-                    "name": format!("Example Corp {i:03}"),
+                    "symbol": symbol,
+                    "name": name,
                     "last_done": "1234.560",
                     "prev_close": "1220.120",
                     "chg": "-0.0123",
@@ -1141,17 +1170,21 @@ mod tests {
         })
     }
 
+    /// Names longer than the S&P 500's average (11.7 bytes).
+    fn english_row(i: usize) -> (String, String) {
+        (format!("Z{i:03}.US"), format!("Example Corp {i:03}"))
+    }
+
     #[test]
     fn an_s_and_p_sized_constituent_list_fits_whole() {
-        let mut value = constituent_rows(503);
-        let full = serde_json::to_string(&value).expect("serializes").len();
+        let mut value = constituent_rows(503, english_row);
+        let full = json_len(&value);
         assert!(full > MAX_RESPONSE_BYTES, "full rows overflow: {full}");
-        fit_constituent_rows(&mut value);
-        let text = serde_json::to_string(&value).expect("serializes");
+        fit_constituents(&mut value);
         assert!(
-            text.len() <= CONSTITUENT_BYTE_BUDGET,
+            json_len(&value) <= CONSTITUENT_BYTE_BUDGET,
             "503 slimmed rows fit: {}",
-            text.len()
+            json_len(&value)
         );
         let stocks = value["stocks"].as_array().expect("stocks");
         assert_eq!(stocks.len(), 503, "every member is kept");
@@ -1163,14 +1196,57 @@ mod tests {
             "rows keep the essentials only"
         );
         assert!(value["row_fields"].is_array(), "the kept fields are named");
+        assert!(value.get("returned").is_none(), "nothing is missing");
         assert_eq!(value["total"], 503, "totals are untouched");
     }
 
     #[test]
+    fn a_full_request_of_english_rows_fits_whole() {
+        let limit: usize = CONSTITUENT_LIMIT.parse().expect("a number");
+        let mut value = constituent_rows(limit, english_row);
+        fit_constituents(&mut value);
+        assert_eq!(
+            value["stocks"].as_array().map(Vec::len),
+            Some(limit),
+            "CONSTITUENT_LIMIT rows fit in the slimmest form"
+        );
+        assert!(value.get("size_capped").is_none(), "no row cut to fit");
+    }
+
+    #[test]
+    fn long_cjk_names_are_cut_to_fit_and_counted() {
+        let mut value = constituent_rows(520, |i| {
+            (
+                format!("{:06}.SH", 600_000 + i),
+                format!("中华人民共和国测试股份有限公司{i}"),
+            )
+        });
+        fit_constituents(&mut value);
+        let text = serde_json::to_string(&value).expect("serializes");
+        assert!(
+            text.len() <= CONSTITUENT_BYTE_BUDGET,
+            "the result fits the budget: {}",
+            text.len()
+        );
+        let kept = value["stocks"].as_array().map_or(0, Vec::len);
+        assert!(kept > 0 && kept < 520, "some rows are cut: {kept}");
+        assert_eq!(
+            value["returned"], kept,
+            "returned is the rows actually kept"
+        );
+        assert_eq!(value["size_capped"], true, "cut to fit is marked");
+        assert!(value.get("upstream_capped").is_none(), "upstream sent all");
+        assert_eq!(
+            value["stocks"][0]["symbol"], "600000.SH",
+            "the largest (first) members are kept"
+        );
+    }
+
+    #[test]
     fn a_constituent_list_that_fits_keeps_its_full_rows() {
-        let mut value = constituent_rows(101);
+        let mut value = constituent_rows(101, english_row);
         let before = value.clone();
-        fit_constituent_rows(&mut value);
+        fit_constituents(&mut value);
         assert_eq!(value, before, "an NDX-sized list is returned whole");
     }
 
@@ -1185,10 +1261,9 @@ mod tests {
     use super::{
         AH_PREMIUM_PERIOD_VALUES, CONSTITUENT_BYTE_BUDGET, CONSTITUENT_LIMIT,
         INDUSTRY_RANK_INDICATOR_VALUES, INDUSTRY_RANK_SORT_TYPE_VALUES, MAX_RESPONSE_BYTES,
-        TOP_MOVERS_SORT_VALUES, ah_premium_line_type, constituent_query, fit_constituent_rows,
-        flatten_blank_industry_groups, hoist_intraday_prev_closes, mark_upstream_cap,
-        rank_key_and_market, top_broker_holdings, top_movers_sort, trade_status_label,
-        upstream_code,
+        TOP_MOVERS_SORT_VALUES, ah_premium_line_type, constituent_query, fit_constituents,
+        flatten_blank_industry_groups, hoist_intraday_prev_closes, json_len, rank_key_and_market,
+        top_broker_holdings, top_movers_sort, trade_status_label, upstream_code,
     };
 
     #[test]

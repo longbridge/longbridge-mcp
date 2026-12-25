@@ -4907,7 +4907,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "List the members of an index, or an ETF's asset allocation. Index (e.g. HSI.HK, .NDX.US): {total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, ...}}, largest market cap first, up to 600 (more: returned, upstream_capped). Long lists keep only the row_fields named (e.g. symbol, name, chg) and may be trimmed; use _jq like .stocks|map(.symbol). ETF (e.g. QQQ.US, 2800.HK): info[] grouped by asset_type 1 holdings, 2 region, 3 asset class, 4 industry, each {report_date, lists[]{name, position_ratio}}. ETF tried first. Funds holding a stock: fund_holder."
+        description = "List the members of an index, or an ETF's asset allocation. Index (e.g. HSI.HK, .NDX.US): {total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, ...}}, largest market cap first, at most 520; returned marks fewer than total (upstream_capped or size_capped). Long lists keep only the row_fields named; use _jq like .stocks|map(.symbol). ETF (e.g. QQQ.US, 2800.HK): info[] grouped by asset_type 1 holdings, 2 region, 3 asset class, 4 industry, each {report_date, lists[]{name, position_ratio}}. ETF tried first. Funds holding a stock: fund_holder."
     )]
     async fn constituent(
         &self,
@@ -12682,7 +12682,47 @@ mod output_contract_fixture_tests {
             "history_candlesticks_by_offset",
             include_str!("fixtures/market/candlesticks.expected.json"),
         ),
+        (
+            "constituent",
+            include_str!("fixtures/market/constituent_capped.expected.json"),
+        ),
     ];
+
+    /// `constituent` publishes the markers it sets on a capped or slimmed
+    /// list, with their types, so the schema cannot drift from the tool.
+    #[test]
+    fn constituent_schema_declares_its_cap_markers() {
+        let schema = output_schema_map()
+            .get("constituent")
+            .expect("constituent publishes an output schema");
+        let properties = schema
+            .get("properties")
+            .and_then(|p| p.as_object())
+            .expect("constituent schema lists properties");
+        let types = |key: &str| {
+            let property = properties
+                .get(key)
+                .unwrap_or_else(|| panic!("constituent schema must describe `{key}`"));
+            serde_json::to_string(&property["type"]).expect("serializes")
+        };
+        assert!(
+            types("upstream_capped").contains("boolean"),
+            "upstream_capped is a bool"
+        );
+        assert!(
+            types("size_capped").contains("boolean"),
+            "size_capped is a bool"
+        );
+        assert!(types("returned").contains("integer"), "returned is a count");
+        assert!(
+            types("row_fields").contains("array"),
+            "row_fields lists fields"
+        );
+        assert!(
+            !properties.contains_key("truncated"),
+            "the old marker name is gone (it read as the generic `_truncated`)"
+        );
+    }
 
     /// Every kept expected output validates against its tool's published
     /// schema, so a schema change that would push real responses into the
