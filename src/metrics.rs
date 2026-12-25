@@ -192,6 +192,21 @@ static TOOL_BACKOFF_RETRIES_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
     counter
 });
 
+static ENRICHMENT_FAILURES_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
+    let counter = IntCounterVec::new(
+        Opts::new(
+            "mcp_enrichment_failures_total",
+            "Tool calls whose optional enrichment (an extra upstream lookup that \
+             adds fields to the rows) failed; the tool still returned its result \
+             without those fields. enrichment names the lookup, e.g. pe_ttm.",
+        ),
+        &["tool", "enrichment"],
+    )
+    .unwrap();
+    REGISTRY.register(Box::new(counter.clone())).unwrap();
+    counter
+});
+
 static SKILL_REQUESTS_TOTAL: LazyLock<IntCounterVec> = LazyLock::new(|| {
     let counter = IntCounterVec::new(
         Opts::new(
@@ -342,6 +357,14 @@ pub fn record_backoff_retry(tool_name: &str) {
     let client = CURRENT_CLIENT.try_with(|c| *c).unwrap_or("unknown");
     TOOL_BACKOFF_RETRIES_TOTAL
         .with_label_values(&[tool_name, client])
+        .inc();
+}
+
+/// Record a failed optional enrichment of `tool`'s result, e.g. the `pe_ttm`
+/// lookup of `industry_valuation`; the tool still answered without it.
+pub fn record_enrichment_failure(tool: &str, enrichment: &str) {
+    ENRICHMENT_FAILURES_TOTAL
+        .with_label_values(&[tool, enrichment])
         .inc();
 }
 
@@ -567,6 +590,15 @@ mod tests {
             .with_label_values(&["legacy_test_tool", "size"])
             .get();
         assert_eq!(after - before, 1, "one rewrite counts once");
+    }
+
+    #[test]
+    fn record_enrichment_failure_increments() {
+        let labels = ["enrichment_test_tool", "pe_ttm"];
+        let before = ENRICHMENT_FAILURES_TOTAL.with_label_values(&labels).get();
+        record_enrichment_failure("enrichment_test_tool", "pe_ttm");
+        let after = ENRICHMENT_FAILURES_TOTAL.with_label_values(&labels).get();
+        assert_eq!(after - before, 1, "one failure counts once");
     }
 
     #[test]

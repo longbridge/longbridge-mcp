@@ -7,6 +7,7 @@ use rmcp::schemars::JsonSchema;
 use rmcp::serde::Deserialize;
 
 use crate::error::Error;
+use crate::tools::McpContext;
 use crate::tools::support::exchange_time::{localize_result, localize_tool_output};
 use crate::tools::support::http_client::{
     http_get_tool, http_get_tool_unix, http_get_tool_unix_dropping, http_post_raw,
@@ -373,16 +374,36 @@ pub async fn static_info(
                 }
             }
         }
+        // Upstream's `dividend_yield` holds the dividend per share.
+        rename_dividend_per_share(&mut arr);
         if let serde_json::Value::Array(items) = arr {
             results.extend(items);
         }
     }
-    // eps/eps_ttm/bps/dividend_yield arrive with ~16 fractional digits of bogus
+    // eps/eps_ttm/bps/dividend_per_share arrive with ~16 fractional digits of bogus
     // precision (e.g. eps "27.3458639853059994"); cap at 6 dp. Integer share
     // counts and non-numeric fields are left untouched.
     let mut results = serde_json::Value::Array(results);
     crate::serialize::round_decimals(&mut results, 6);
     tool_json(&results)
+}
+
+/// Rename `static_info`'s `dividend_yield` to `dividend_per_share`, keeping
+/// the value: upstream fills it with the dividend per share in the trading
+/// currency (179.HK: 0.61 = HKD 0.61 a share, a ~4.2% yield at HKD 14.39).
+/// Applies to each row of the top-level array.
+fn rename_dividend_per_share(value: &mut Value) {
+    let Some(rows) = value.as_array_mut() else {
+        return;
+    };
+    for row in rows {
+        let Some(obj) = row.as_object_mut() else {
+            continue;
+        };
+        if let Some(dps) = obj.remove("dividend_yield") {
+            obj.insert("dividend_per_share".to_owned(), dps);
+        }
+    }
 }
 
 /// True when an extended-hours session has actually traded. The upstream fills
@@ -1921,10 +1942,24 @@ pub async fn calc_indexes(
     } else {
         p.indexes.iter().map(String::as_str).collect()
     };
-    let indexes: Vec<longbridge::quote::CalcIndex> = index_strs
+    let indexes: Vec<CalcIndex> = index_strs
         .iter()
         .map(|s| parse::parse_calc_index(s))
         .collect::<Result<_, _>>()?;
+    let value = calc_index_rows(mctx, p.symbols, &indexes).await?;
+    tool_json(&value)
+}
+
+/// Fetch `indexes` for `symbols` in one upstream call and return the
+/// `calc_indexes` rows: a top-level array, one object per symbol holding
+/// `symbol` and the requested index fields (`null` when the security has no
+/// value). Shared by `calc_indexes` and the tools that enrich their rows with
+/// a calc index (`industry_valuation`, `valuation_comparison`).
+pub async fn calc_index_rows(
+    mctx: &McpContext,
+    symbols: Vec<String>,
+    indexes: &[CalcIndex],
+) -> Result<Value, McpError> {
     // WS→HTTP (id 520, POST /quote/calc-indexes). Body uses `symbols` (plural) +
     // `calc_index` proto ints. Unwrap `security_calc_index`, rename `change_val`
     // → `change_value`, drop `volume_str`. The backend fills unrequested fields
@@ -1938,7 +1973,7 @@ pub async fn calc_indexes(
     let mut value = http_post_value(
         &client,
         "/quote/calc-indexes",
-        serde_json::json!({ "symbols": p.symbols, "calc_index": index_ints }),
+        serde_json::json!({ "symbols": symbols, "calc_index": index_ints }),
         Some("security_calc_index"),
         &[("change_val", "change_value")],
         &["volume_str"],
@@ -1973,7 +2008,7 @@ pub async fn calc_indexes(
         .filter_map(|i| parse::calc_index_field(*i))
         .collect();
     keep_requested_calc_fields(&mut value, &fields);
-    tool_json(&value)
+    Ok(value)
 }
 
 /// Keep only the requested index fields on each calc-index row, with `null`
@@ -2277,6 +2312,28 @@ pub async fn option_volume_daily(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn static_info_dividend_yield_becomes_dividend_per_share() {
+        let mut value = serde_json::json!([
+            {"symbol": "179.HK", "currency": "HKD", "dividend_yield": "0.61"},
+            {"symbol": "BTCUSD.BKKT", "name": "Bitcoin"}
+        ]);
+        super::rename_dividend_per_share(&mut value);
+        assert_eq!(
+            value[0]["dividend_per_share"],
+            serde_json::json!("0.61"),
+            "value kept"
+        );
+        assert!(
+            value[0].get("dividend_yield").is_none(),
+            "misleading key removed"
+        );
+        assert!(
+            value[1].get("dividend_per_share").is_none(),
+            "rows without it untouched"
+        );
+    }
+
     #[test]
     fn calc_rows_keep_requested_fields_and_null_the_missing_ones() {
         let mut v = serde_json::json!([

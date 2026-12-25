@@ -3246,7 +3246,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get reference data for securities: Chinese, Hong Kong and English names, exchange, currency, lot size, total and circulating shares, EPS, EPS TTM, BPS, dividend per share (field dividend_yield, not a yield), derivative types and board. Use it for lot size, share counts or the listing exchange; for live prices use quote, for valuation ratios calc_indexes, for a business profile company. Returns a top-level array, one entry per symbol. US accounts get .BKKT crypto symbols from a crypto overview with a different shape."
+        description = "Get reference data for securities: Chinese, Hong Kong and English names, exchange, currency, lot size, total and circulating shares, EPS, EPS TTM, BPS, dividend per share (dividend_per_share; for the yield use calc_indexes DividendRatioTtm), derivative types and board. Use it for lot size, share counts or the listing exchange; for live prices use quote, for valuation ratios calc_indexes, for a business profile company. Returns a top-level array, one entry per symbol. US accounts get .BKKT crypto symbols from a crypto overview with a different shape."
     )]
     async fn static_info(
         &self,
@@ -4476,7 +4476,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::ValuationResponse>(),
-        description = "Get where a stock's PE sits in its past year: a daily PE series over 1 year, its median and fair-value band, and a summary with percentile and industry rank. Use it for PE history context. For the current PE use calc_indexes PeTtmRatio (TTM at the latest price); compare peers with industry_valuation. This series is not labelled TTM or static, so its last value can differ from PeTtmRatio: do not mix them. Returns {range, metrics.pe{low, median, high, desc, list[]}}; low/high bound the band, not the series. A US account querying a .US symbol gets a current-PE snapshot, no series."
+        description = "Get where a stock's PE sits in its past year: a daily PE series over 1 year, its median and fair-value band, and a summary with percentile and industry rank. Use it for PE history context. For the current PE use calc_indexes PeTtmRatio (TTM at the latest price); compare peers with industry_valuation. This series is not labelled TTM or static, so its last value can differ from PeTtmRatio: do not mix them. Returns {range, metrics.pe{low, median, high, desc, list[]}}; low/high ≈ 20th/80th percentiles of list, not min/max. A US account querying a .US symbol gets a current-PE snapshot, no series."
     )]
     async fn valuation(
         &self,
@@ -4500,7 +4500,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::ValuationHistoryResponse>(),
-        description = "Get a stock's PE valuation in long-term context: current PE with a summary, the fair-value band and series over a lookback of range years, and industry peers. Use it for percentile and peer comparison over years; for the 1-year daily PE series use valuation, for the current PE TTM calc_indexes. Returns overview{indicator, metrics.pe, range, date}, history{range, metrics.pe{low, median, high, list[]}}, peers.pe{industry_median, list[]}, stocks. low/high bound the band, not the series. PE only: no PB, PS or dividend yield."
+        description = "Get a stock's PE valuation in long-term context: current PE with a summary, the fair-value band and series over a lookback of range years, and industry peers. Use it for percentile and peer comparison over years; for the 1-year daily PE series use valuation, for the current PE TTM calc_indexes. Returns overview{indicator, metrics.pe, range, date}, history{range, metrics.pe{low, median, high, list[]}}, peers.pe{industry_median, list[]}, stocks. low/high are about the 20th/80th percentiles of the series, not its min/max. PE only: no PB, PS or dividend yield."
     )]
     async fn valuation_history(
         &self,
@@ -4524,7 +4524,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::IndustryValuationResponse>(),
-        description = "Get industry valuation comparison for peers in the same industry. Returns list[]{symbol, name, market, currency, price_close, market_value, pe, pb, ps, div_yld, roe, roa, net_margin, eps, bps, dps, div_payout_ratio, net_income, …, history[]{date, pe, pb, ps}}; div_yld, roe, roa and div_payout_ratio are in percent. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
+        description = "Get industry valuation comparison for peers in the same industry. Returns list[]{symbol, name, market, currency, price_close, market_value, pe, pe_ttm, pb, ps, div_yld, roe, roa, net_margin, eps, bps, dps, div_payout_ratio, net_income, …, history[]{date, pe, pb, ps}}; div_yld, roe, roa and div_payout_ratio are in percent. pe is the industry dataset's, on an unspecified earnings basis; quote pe_ttm (calc_indexes PeTtmRatio) for the current PE. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
     )]
     async fn industry_valuation(
         &self,
@@ -6956,7 +6956,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::us_market::FinancialStatementResponse>(),
-        description = "Get one financial statement (income, balance sheet or cash flow) by reporting period, newest first, with every line item. Use it for one statement in full; financial_report gives line items as series across statements, financial_report_latest only the latest headline figures. kind is required: one statement per call, no combined value. Quarterly values are single-quarter; no TTM. A report_period outside its enum is refused. Returns {report, currency, list[]{fields[]{name, field, value, yoy}}}. Indices, ETFs and other symbols without a company record get a no-data result: do not retry."
+        description = "Get one financial statement (income, balance sheet or cash flow) by reporting period, newest first, with every line item. Use it for one statement in full; financial_report gives line items as series across statements, financial_report_latest only the latest headline figures. kind is required: one statement per call, no combined value. Quarterly values are single-quarter; no TTM. A report_period outside its enum is refused. Returns {report, currency, list[]{fields[]{name, field, value, yoy (fraction)}}}. Indices, ETFs and other symbols without a company record return no data: do not retry."
     )]
     async fn financial_statement(
         &self,
@@ -7028,7 +7028,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::FinancialReportLatestResponse>(),
-        description = "Get the headline figures of a company's latest financial report: revenue, net profit, total assets, total debts, EPS, BPS, ROE and net profit margin, each with its year-over-year change. Use it for a quick latest-period snapshot; financial_report_snapshot adds actual vs forecast, financial_statement and financial_report give full line items and earlier periods. Takes only symbol. Returns {report (e.g. \"2026.H1\"), report_txt, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}; ratios carry a \"%\" suffix and empty yoy; yoy is a fraction (0.1627 = +16.27%)."
+        description = "Get a company's latest financial report headlines. Revenue, net profit and EPS are fiscal year-to-date, not single-quarter (\"2027.3Q\" = nine months; period_months, set for recognised codes); assets, debts and BPS are period-end; ROE and net profit margin are TTM. Single quarters: financial_report report_period qf; actual vs forecast: financial_report_snapshot. Returns {report, report_txt, period_scope, period_months, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}; ratios carry \"%\" and empty yoy; yoy is a fraction (0.1627 = +16.27%) vs the same span last year."
     )]
     async fn financial_report_latest(
         &self,
@@ -7575,7 +7575,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get current-period business segment revenue breakdown for a symbol. Returns {total, currency, report_txt, fp_start, fp_end, rpt_date, business: [{id, name, value, percent, yoy}], regionals: [same shape; may be empty]}."
+        description = "Get the latest period's revenue split by business line and by region. Use it for the current mix; business_segments_history gives past periods. Returns {total, currency, report_txt, fp_start, fp_end, rpt_date, business[]{id, name, value, percent, yoy}, regionals[] (same shape; may be empty)}. percent is the share in percent; yoy is a year-over-year fraction (0.0619 = +6.19%). rpt_date is omitted when it is earlier than fp_end (inconsistent upstream date)."
     )]
     async fn business_segments(
         &self,
@@ -7599,7 +7599,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::BusinessSegmentsHistoryResponse>(),
-        description = "Get historical business segment revenue trends (by period and category). Returns historical[].{date, total, currency, business[{name,percent,value}], regionals[{name,percent,value}]}"
+        description = "Get business segment revenue over past periods, oldest first; report_period qf (quarterly), saf or af. Returns {historical[]{date, report_txt, total, yoy, qoq, currency, business[]{id, name, value, percent, yoy, qoq}, regionals[]}}. yoy and qoq (quarterly series only) are fractions against the period dated one year / one quarter earlier in the series (same segment by id, else name), null when that period is not in the series or its value is zero or negative."
     )]
     async fn business_segments_history(
         &self,
@@ -7767,7 +7767,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::ValuationComparisonResponse>(),
-        description = "Stock valuation comparison. Mode A (single): pass only symbol — server returns stock + auto-selected industry peers. Mode B (multi): pass symbol as primary + comparison_symbols (comma-separated, e.g. 'MSFT.US,GOOGL.US', up to 15) for explicit peer comparison; above 5 peers history is left out unless history=true (then trimmed to the latest 20 points). currency: USD/HKD/CNY. Returns {list[]{symbol, name, market_value, price_close, pe, pb, ps, history[]{date, pe, pb, ps}}, failed_symbols, missing_symbols, note}. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
+        description = "Compare a stock's valuation with peers. Pass only symbol for auto-selected industry peers, or add comparison_symbols (comma-separated, up to 15, e.g. 'MSFT.US,GOOGL.US'); above 5 peers history is left out unless history=true (then trimmed to the latest 20 points). currency: USD/HKD/CNY. Returns {list[]{symbol, name, market_value, price_close, pe, pe_ttm, pb, ps, history[]{date, pe, pb, ps}}, failed_symbols, missing_symbols, note}; pe has an unspecified earnings basis, quote pe_ttm for the current PE. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
     )]
     async fn valuation_comparison(
         &self,
@@ -12646,6 +12646,22 @@ mod output_contract_fixture_tests {
         (
             "valuation",
             include_str!("fixtures/market/valuation.expected.json"),
+        ),
+        (
+            "financial_report_latest",
+            include_str!("fixtures/market/financial_report_latest.expected.json"),
+        ),
+        (
+            "business_segments",
+            include_str!("fixtures/market/business_segments.expected.json"),
+        ),
+        (
+            "business_segments_history",
+            include_str!("fixtures/market/business_segments_history.expected.json"),
+        ),
+        (
+            "industry_valuation",
+            include_str!("fixtures/market/industry_valuation.expected.json"),
         ),
         (
             "financial_statement",

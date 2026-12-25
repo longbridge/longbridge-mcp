@@ -1,17 +1,22 @@
 use longbridge::fundamental::types::{
     FinancialStatementKind, ValuationComparisonItem, ValuationComparisonResponse,
 };
+use longbridge::quote::CalcIndex;
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 use rmcp::schemars::JsonSchema;
 use rmcp::serde::Deserialize;
 use serde_json::Value;
 
-use crate::serialize::convert_unix_paths;
+use crate::metrics::record_enrichment_failure;
+use crate::serialize::{convert_unix_paths, round_decimals};
+use crate::tools::McpContext;
+use crate::tools::quote::calc_index_rows;
 use crate::tools::support::exchange_time::{localize_result, localize_tool_output};
+use crate::tools::support::fundamental_labels;
 use crate::tools::support::http_client::{
     http_get_tool, http_get_tool_dropping, http_get_tool_unix, http_get_tool_unix_dropping,
-    http_get_tool_unix_rounding,
+    http_get_tool_unix_rounding, http_get_value, value_result,
 };
 use crate::tools::support::tolerant::{tolerant_i64, tolerant_option_bool, tolerant_option_usize};
 
@@ -573,18 +578,41 @@ pub async fn industry_valuation(
     p: SymbolParam,
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
-    // Valuation ratios and per-share figures arrive with up to ~22 fractional
-    // digits of bogus precision (e.g. bps "145.6260066297869181464524"), on both
-    // the top-level metrics and every `history` row; cap at 6 dp.
-    let result = http_get_tool_unix_rounding(
+    let mut value = http_get_value(
         &client,
         "/v1/quote/industry-valuation-comparison",
         &[("symbol", p.symbol.as_str())],
-        &["list.*.history.*.date"],
-        6,
     )
     .await?;
-    Ok(localize_result("industry_valuation", result, None))
+    convert_unix_paths(&mut value, &["list.*.history.*.date"]);
+    // Valuation ratios and per-share figures arrive with up to ~22 fractional
+    // digits of bogus precision (e.g. bps "145.6260066297869181464524"), on both
+    // the top-level metrics and every `history` row; cap at 6 dp.
+    round_decimals(&mut value, 6);
+    enrich_pe_ttm(mctx, "industry_valuation", &mut value).await;
+    localize_tool_output("industry_valuation", &mut value, None);
+    value_result(&value)
+}
+
+/// Add each listed stock's `pe_ttm` (`calc_indexes` `PeTtmRatio`) next to the
+/// industry dataset's `pe`, whose earnings basis is unspecified (NVDA.US: `pe`
+/// 28.47 while price / EPS is 15.2). One batched upstream call for the whole
+/// list; when it fails the list is returned without `pe_ttm`, never an error.
+async fn enrich_pe_ttm(mctx: &McpContext, tool: &str, value: &mut Value) {
+    let symbols = fundamental_labels::list_symbols(value);
+    if symbols.is_empty() {
+        return;
+    }
+    match calc_index_rows(mctx, symbols, &[CalcIndex::PeTtmRatio]).await {
+        Ok(rows) => {
+            let pe_ttm = fundamental_labels::pe_ttm_by_symbol(&rows);
+            fundamental_labels::attach_pe_ttm(value, &pe_ttm);
+        }
+        Err(err) => {
+            tracing::warn!(tool, error = ?err, "pe_ttm enrichment via calc_indexes failed");
+            record_enrichment_failure(tool, "pe_ttm");
+        }
+    }
 }
 
 pub async fn company(
@@ -1000,12 +1028,14 @@ pub async fn financial_report_latest(
     p: SymbolParam,
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
-    http_get_tool(
+    let mut value = http_get_value(
         &client,
         "/v1/quote/financials/latest-report",
         &[("symbol", p.symbol.as_str())],
     )
-    .await
+    .await?;
+    fundamental_labels::label_latest_report(&mut value);
+    value_result(&value)
 }
 
 /// Days `valuation_rank` covers when `start_date` is omitted.
@@ -1200,8 +1230,7 @@ pub async fn business_segments(
     // Per-segment `yoy` carries ~14 fractional digits (e.g. "1.52573570177189");
     // cap at 6 dp. The current period may have no prior-year base, leaving an
     // empty top-level `yoy` — drop it.
-    crate::serialize::round_decimals(&mut value, 6);
-    crate::serialize::strip_empty_strings(&mut value);
+    fundamental_labels::normalize_segments(&mut value);
     crate::tools::tool_json(&value)
 }
 
@@ -1248,9 +1277,15 @@ pub async fn business_segments_history(
         serde_json::from_str(&json).map_err(crate::error::Error::Serialize)?;
     // Every `yoy` growth figure carries ~14 fractional digits (e.g.
     // "-32.48841750583911"); cap at 6 dp. The first period has no prior year, so
-    // its `yoy` is an empty string — drop those.
+    // its `yoy` is an empty string — drop those. Then replace upstream's
+    // previous-entry change with year-over-year and quarter-over-quarter
+    // fractions computed by date.
     crate::serialize::round_decimals(&mut value, 6);
     crate::serialize::strip_empty_strings(&mut value);
+    fundamental_labels::segment_history_yoy(
+        &mut value,
+        Some(report.as_str()).filter(|r| !r.is_empty()),
+    );
     crate::tools::tool_json(&value)
 }
 
@@ -1875,6 +1910,7 @@ pub async fn valuation_comparison(
         value["note"] = note.into();
     }
     crate::serialize::round_decimals(&mut value, 6);
+    enrich_pe_ttm(mctx, "valuation_comparison", &mut value).await;
     localize_tool_output("valuation_comparison", &mut value, None);
     crate::tools::tool_json(&value)
 }
