@@ -174,7 +174,12 @@ pub struct StockPosition {
     pub available_quantity: Option<String>,
     /// Settlement currency, e.g. "USD" / "HKD".
     pub currency: String,
-    /// Cost price (per the client's choice of average or diluted cost).
+    /// Cost price per share, following the account's cost setting (average or
+    /// diluted cost). Diluted cost is (amount bought - amount sold) / shares
+    /// held, so realized gains lower it and after profitable partial sells it
+    /// can be zero or negative (e.g. "-231.33"): not a data error. There is no separate
+    /// average-cost field; for realized/unrealized P&L use
+    /// `profit_analysis_detail`.
     pub cost_price: String,
     /// Market code, e.g. "US" / "HK".
     pub market: String,

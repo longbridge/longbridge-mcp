@@ -21,6 +21,12 @@ const PRIMITIVE_DATETIME_FORMAT: &[time::format_description::BorrowedFormatItem<
 /// value containing `/`, `..`, `?`, `#` or `%` could otherwise send the request,
 /// with the caller's token, to a different endpoint.
 pub fn path_segment<'a>(name: &str, value: &'a str) -> Result<&'a str, McpError> {
+    if value.trim().is_empty() {
+        return Err(McpError::invalid_params(
+            format!("{name} is required but was empty"),
+            None,
+        ));
+    }
     let safe = !value.is_empty()
         && !value.contains("..")
         && value
@@ -129,7 +135,12 @@ pub fn parse_trade_sessions(s: &str) -> Result<TradeSessions, McpError> {
         "intraday" => Ok(TradeSessions::Intraday),
         "all" => Ok(TradeSessions::All),
         _ => Err(McpError::invalid_params(
-            format!("invalid trade_sessions: '{s}', expected 'intraday' or 'all'"),
+            format!(
+                "invalid trade_sessions: '{s}', expected 'intraday' (regular hours) or 'all' \
+                 (adds pre-market, post-market and overnight). There is no single extended \
+                 session: for one, pass 'all' and keep the bars whose timestamp falls in it \
+                 (session hours from trading_session)."
+            ),
             None,
         )),
     }
@@ -819,6 +830,33 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn an_empty_path_segment_says_it_is_required() {
+        for empty in ["", "  "] {
+            let err = path_segment("symbol", empty).expect_err("an empty symbol is refused");
+            assert_eq!(
+                err.message, "symbol is required but was empty",
+                "names the missing argument instead of its allowed characters"
+            );
+        }
+    }
+
+    #[test]
+    fn an_extended_trade_session_points_to_all() {
+        for session in ["post", "pre", "overnight"] {
+            let err = parse_trade_sessions(session).expect_err("only intraday or all");
+            assert!(
+                err.message.contains("pass 'all'") && err.message.contains("trading_session"),
+                "{session}: {}",
+                err.message
+            );
+        }
+        assert!(
+            matches!(parse_trade_sessions(" ALL "), Ok(TradeSessions::All)),
+            "all is still accepted"
+        );
+    }
 
     #[test]
     fn markets_and_periods_accept_common_spellings() {

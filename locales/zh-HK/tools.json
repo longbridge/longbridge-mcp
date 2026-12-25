@@ -81,7 +81,7 @@
     },
     "profit_analysis": {
       "title": "盈虧分析",
-      "description": "獲取組合盈虧分析彙總。start_date/end_date（yyyy-mm-dd）須成對傳入，只傳其中之一會返回空結果",
+      "description": "獲取賬戶盈虧：sum_profit 與收益率（以 currency 計），以及 sublist.items[] 中各證券的盈虧和費用（以各自幣種計）。各證券明細來自另一數據源，通常晚一天更新：items_updated_date 與 updated_date 並列，兩者不同時附 note，因此明細之和不一定等於 sum_profit；請同時註明兩個日期，不要自行對賬。彙總費用或盈虧請用本工具，不要逐筆調用 order_detail。start_date/end_date（yyyy-mm-dd）可選，但須成對傳入，只傳其中之一會返回空結果",
       "properties": {
         "start_date": "起始日期（`yyyy-mm-dd`）。必須與 `end_date` 成對傳入，只傳其一會返回空結果",
         "end_date": "結束日期（`yyyy-mm-dd`）。必須與 `start_date` 成對傳入，只傳其一會返回空結果"
@@ -89,7 +89,7 @@
     },
     "profit_analysis_detail": {
       "title": "盈虧分析明細",
-      "description": "獲取指定標的詳細盈虧分析。start_date/end_date（yyyy-mm-dd）須成對傳入，只傳其中之一會返回空結果",
+      "description": "獲取單個證券的盈虧：profit、標的與衍生品明細（含入賬/出賬金額）、累計費用及 fee_details（買入、賣出費用），以該證券幣種計。查詢某隻證券的費用與盈虧請用本工具，不要對其委託逐筆調用 order_detail；全部證券見 profit_analysis。start_date/end_date（yyyy-mm-dd）可選，但須成對傳入，只傳其中之一會返回空結果",
       "properties": {
         "symbol": "證券代碼，例如 `\"700.HK\"`",
         "start_date": "起始日期（`yyyy-mm-dd`）。必須與 `end_date` 成對傳入，只傳其一會返回空結果",
@@ -122,7 +122,7 @@
     },
     "stock_positions": {
       "title": "股票持倉",
-      "description": "獲取各渠道當前股票持倉：代碼、數量、可賣數量、日初數量、成本價和幣種。用於查詢帳戶持有什麼；現金見 account_balance，基金見 fund_positions。不含市值：用 quantity 乘以 quote 的 last_done。quantity 減 available_quantity 為凍結或掛單中的數量（例如未成交賣單）。無參數。美國帳戶返回美國專用格式：沒有 available_quantity，但附帶最新價和當日盈虧，現金、期權、加密貨幣和購買力在 us 下。"
+      "description": "獲取各渠道當前股票持倉：代碼、數量、可賣數量、日初數量、成本價和幣種。現金見 account_balance，基金見 fund_positions。不含市值：用 quantity 乘以 quote 的 last_done。cost_price 取決於帳戶的平均成本或攤薄成本設定；攤薄成本會扣除已實現盈利，因此可能為 0 或負數（並非數據錯誤）；盈虧請用 profit_analysis_detail。無參數。美國帳戶返回美國專用格式：沒有 available_quantity，但附帶最新價和當日盈虧，現金、期權、加密貨幣和購買力在 us 下。"
     },
     "dca_history": {
       "title": "定投執行歷史",
@@ -171,7 +171,7 @@
     },
     "history_orders": {
       "title": "歷史委託",
-      "description": "列出賬戶在 start_time 至 end_time 之間提交的訂單，不含今日。今日訂單用 today_orders，單筆訂單的成交與費用用 order_detail，成交明細用 history_executions。只寫 yyyy-mm-dd 時按 UTC 自然日。返回頂層數組 {order_id, symbol, side, status, quantity, price, submitted_at}：預設返回全部訂單（美股賬戶最多 500 條），或用 page/page_size 取其中一頁（返回滿一頁時可能還有下一頁）。美股賬戶返回美股專用格式：日期按紐約自然日，區間覆蓋今日時包含今日，且昨日 20:00 ET 起的訂單亦會出現在 today_orders 中（按 order_id 去重）。",
+      "description": "列出賬戶在 start_time 至 end_time 之間提交的訂單，不含今日（今日用 today_orders）；成交明細用 history_executions。彙總多筆委託的費用或盈虧請用 profit_analysis，不要逐筆調用 order_detail。只寫 yyyy-mm-dd 時按 UTC 自然日。返回頂層數組 {order_id, symbol, side, status, quantity, price, submitted_at}：預設返回全部訂單（美股賬戶最多 500 條），或用 page/page_size 取其中一頁。美股賬戶返回美股專用格式：日期按紐約自然日，區間覆蓋今日時包含今日，且昨日 20:00 ET 起的訂單亦會出現在 today_orders 中（按 order_id 去重）。",
       "properties": {
         "symbol": "按證券篩選（可選）",
         "start_time": "起始時間：RFC3339（如 2026-09-01T00:00:00Z），或日期（yyyy-mm-dd，表示當天 UTC 0 點；美股賬戶按紐約時間）",
@@ -183,7 +183,7 @@
     },
     "order_detail": {
       "title": "委託詳情",
-      "description": "按 order_id 獲取單筆委託的完整詳情：狀態、數量、價格、成交、費用、狀態歷史以及止盈/止損附加單。已知 order_id 時使用；查找委託請用 today_orders 或 history_orders。要按附加單自身 ID 查詢，傳入該 ID 並設 is_attached=true，返回該附加單，其 charge_detail 為 null。返回單個對象。美國帳戶返回美國專用格式：order_id 須為字母數字，is_attached 無效，沒有 time_in_force 和費用欄位，費用在 us_charge_detail 下。",
+      "description": "按 order_id 獲取單筆委託的完整詳情：狀態、數量、價格、成交、費用、狀態歷史以及止盈/止損附加單。僅用於單筆委託：不要對大量委託逐筆調用來彙總費用或盈虧（會觸發限頻），請用 profit_analysis（各標的盈虧與費用）或 profit_analysis_detail（單個標的的費用明細）。要按附加單自身 ID 查詢，傳入該 ID 並設 is_attached=true（charge_detail 為 null）。美國帳戶返回美國專用格式：order_id 須為字母數字，is_attached 無效，沒有 time_in_force 和費用欄位，費用在 us_charge_detail 下。",
       "properties": {
         "order_id": "委託單號：母單單號，或（配合 is_attached=true）止盈/止損附加單單號",
         "is_attached": "設為 true 表示 order_id 是止盈/止損附加單單號，返回該附加單本身（charge_detail 為 null）；查詢母單時省略或傳 false。美股賬戶下無效"
@@ -489,7 +489,7 @@
     },
     "constituent": {
       "title": "指數成份股 / ETF 資產分佈",
-      "description": "列出指數成分股，或 ETF 的資產配置。指數（如 HSI.HK、.DJI.US）：{total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, total_shares, ...}}。ETF（如 QQQ.US、2800.HK）：info[] 按 asset_type 分組，1 持倉、2 地區、3 資產類別、4 行業，每組 {report_date, lists[]{name, position_ratio}}；持倉組另含 symbol。優先按 ETF 查詢。查詢哪些基金持有某隻股票請用 fund_holder。",
+      "description": "列出指數成分股，或 ETF 的資產配置。指數（如 HSI.HK、.NDX.US）：{total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, total_shares, ...}}，按市值從大到小返回全部成分股，最多 600 隻；更大的指數（如 .IXIC.US）另附 returned 和 truncated: true。ETF（如 QQQ.US、2800.HK）：info[] 按 asset_type 分組，1 持倉、2 地區、3 資產類別、4 行業，每組 {report_date, lists[]{name, position_ratio}}。優先按 ETF 查詢。查詢哪些基金持有某隻股票請用 fund_holder。",
       "properties": {
         "symbol": "指數代碼，例如 `\"HSI.HK\"`"
       }
@@ -539,7 +539,7 @@
     },
     "exchange_rate": {
       "title": "匯率",
-      "description": "獲取券商賬戶折算匯率（用於將資產折算為賬戶幣種），覆蓋全部支援幣種，返回 {exchanges[]{base_currency, other_currency, average_rate}}：average_rate 為 1 單位 other_currency 折合的 base_currency（如 base USD、other HKD、0.12743 即 1 HKD = 0.12743 USD）。美股賬戶返回美股賬戶自身的匯率，結構相同，每個幣種對一條（優先 reference 匯率，否則 am），spec_key 標明匯率類型。如需公開市場參考匯率或歷史匯率，請用 fx_rate"
+      "description": "獲取券商賬戶折算匯率（用於將資產折算為賬戶幣種），返回 {exchanges[]{base_currency, other_currency, average_rate}}：average_rate 為 1 單位 other_currency 折合的 base_currency（如 base USD、other HKD、0.12743）。模擬賬戶返回模擬盤的固定折算匯率（如 USD/HKD 7.0001），並帶 paper_trading: true 和 note：切勿當作市場匯率引用。美股賬戶返回美股專用格式：每個幣種對一條（優先 reference 匯率，否則 am），spec_key 標明匯率類型。如需市場參考匯率或歷史匯率，請用 fx_rate"
     },
     "fx_rate": {
       "title": "外匯參考匯率",

@@ -318,6 +318,13 @@ pub struct ConstituentResponse {
     /// Index only: number of constituents.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total: Option<i64>,
+    /// Index only, present when `stocks` is cut short of `total`: the number
+    /// of constituents returned (the largest by market cap).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub returned: Option<i64>,
+    /// Index only, present when `stocks` is cut short of `total`: `true`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<bool>,
     /// Index only: constituents up today.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rise_num: Option<i64>,
@@ -427,6 +434,14 @@ pub struct ExchangeRateResponse {
     /// One row per currency pair.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exchanges: Option<Vec<ExchangeRateRow>>,
+    /// Paper-trading accounts only: `true`. The rates are then the simulated
+    /// account's fixed conversion rates, not market exchange rates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paper_trading: Option<bool>,
+    /// Paper-trading accounts only: says the rates are fixed simulated
+    /// conversion rates and points to `fx_rate` for market rates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// A rate sent as a JSON number, or as a string when the US feed's value is

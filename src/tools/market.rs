@@ -7,11 +7,11 @@ use rmcp::schemars::JsonSchema;
 use rmcp::serde::{Deserialize, Serialize};
 
 use crate::error::Error;
-use crate::serialize::{convert_unix_paths, transform_json};
+use crate::serialize::{convert_unix_paths, drop_keys, transform_json};
 use crate::tools::support::exchange_time::{localize_result, localize_tool_output};
 use crate::tools::support::http_client::{
-    http_get_tool, http_get_tool_dropping, http_get_tool_trimming_zeros, http_get_tool_unix,
-    http_get_tool_unix_dropping,
+    http_get_tool, http_get_tool_trimming_zeros, http_get_tool_unix, http_get_tool_unix_dropping,
+    http_get_value, value_result,
 };
 use crate::tools::support::parse::{MARKET_VALUES, hk_or_us_symbol};
 use crate::tools::support::tolerant::{tolerant_option_csv, tolerant_option_usize};
@@ -392,15 +392,58 @@ pub async fn constituent(
     }
 
     let client = mctx.create_http_client();
-    // Per-constituent noise: `intro` (long blurb), `market` (derivable from
-    // symbol), constant `delay`/`trade_status`.
-    http_get_tool_dropping(
+    let mut value = http_get_value(
         &client,
         "/v1/quote/index-constituents",
-        &[("symbol", p.symbol.as_str())],
-        &["intro", "market", "delay", "trade_status"],
+        &constituent_query(&p.symbol),
     )
-    .await
+    .await?;
+    // Per-constituent noise: `intro` (long blurb), `market` (derivable from
+    // symbol), constant `delay`/`trade_status`.
+    drop_keys(&mut value, &["intro", "market", "delay", "trade_status"]);
+    mark_constituent_truncation(&mut value);
+    value_result(&value)
+}
+
+/// Most constituents `constituent` returns for one index. Upstream pages
+/// `/v1/quote/index-constituents` with `offset`/`limit` and returns only 20
+/// without them (`.NDX.US`: 20 of 101); one request with this limit covers
+/// every index up to the S&P 500 (499), and a broader one (`.IXIC.US`, 3000+)
+/// is cut to its largest members.
+pub const CONSTITUENT_LIMIT: &str = "600";
+
+/// The `/v1/quote/index-constituents` query: the first
+/// [`CONSTITUENT_LIMIT`] constituents, largest market cap first (`indicator`
+/// 6 = market cap, `order` 0 = descending), so a cut list keeps the members
+/// that weigh most.
+fn constituent_query(symbol: &str) -> Vec<(&str, &str)> {
+    vec![
+        ("symbol", symbol),
+        ("offset", "0"),
+        ("limit", CONSTITUENT_LIMIT),
+        ("indicator", "6"),
+        ("order", "0"),
+    ]
+}
+
+/// When an index has more constituents than were returned, says so:
+/// `returned` (the number of `stocks`) and `truncated: true` next to `total`.
+/// A complete list is left as is.
+fn mark_constituent_truncation(value: &mut serde_json::Value) {
+    let Some(map) = value.as_object_mut() else {
+        return;
+    };
+    let returned = map
+        .get("stocks")
+        .and_then(serde_json::Value::as_array)
+        .map(Vec::len);
+    let total = map.get("total").and_then(serde_json::Value::as_u64);
+    if let (Some(returned), Some(total)) = (returned, total)
+        && (returned as u64) < total
+    {
+        map.insert("returned".to_owned(), returned.into());
+        map.insert("truncated".to_owned(), true.into());
+    }
 }
 
 /// Fetch an ETF's asset allocation via the SDK `FundamentalContext`.
@@ -962,6 +1005,46 @@ fn trim_rank_list_rows(value: &mut serde_json::Value) {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn constituent_asks_upstream_for_every_member_up_to_the_limit() {
+        let query = constituent_query(".NDX.US");
+        let get = |key: &str| {
+            query
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| *v)
+                .unwrap_or_else(|| panic!("query must carry {key}"))
+        };
+        assert_eq!(get("symbol"), ".NDX.US", "symbol is forwarded");
+        assert_eq!(get("offset"), "0", "starts at the first member");
+        assert_eq!(
+            get("limit"),
+            CONSTITUENT_LIMIT,
+            "without a limit upstream returns only 20"
+        );
+        assert_eq!(get("indicator"), "6", "largest market cap first");
+    }
+
+    #[test]
+    fn constituent_marks_a_cut_list() {
+        let mut value = serde_json::json!({"total": 101, "stocks": [{"symbol": "AAPL.US"}]});
+        mark_constituent_truncation(&mut value);
+        assert_eq!(value["returned"], 1, "returned counts stocks");
+        assert_eq!(value["truncated"], true, "fewer stocks than total");
+    }
+
+    #[test]
+    fn constituent_leaves_a_complete_list_unmarked() {
+        let complete = serde_json::json!({"total": 1, "stocks": [{"symbol": "AAPL.US"}]});
+        let mut value = complete.clone();
+        mark_constituent_truncation(&mut value);
+        assert_eq!(value, complete, "a complete list is unchanged");
+        let etf = serde_json::json!({"info": []});
+        let mut value = etf.clone();
+        mark_constituent_truncation(&mut value);
+        assert_eq!(value, etf, "an ETF allocation is unchanged");
+    }
+
+    #[test]
     fn rank_list_accepts_size_for_limit() {
         let p: super::RankListParam =
             serde_json::from_value(serde_json::json!({"key": "hot_all-us", "size": 5}))
@@ -970,9 +1053,10 @@ mod tests {
     }
 
     use super::{
-        AH_PREMIUM_PERIOD_VALUES, INDUSTRY_RANK_INDICATOR_VALUES, INDUSTRY_RANK_SORT_TYPE_VALUES,
-        TOP_MOVERS_SORT_VALUES, ah_premium_line_type, flatten_blank_industry_groups,
-        hoist_intraday_prev_closes, rank_key_and_market, top_broker_holdings, top_movers_sort,
+        AH_PREMIUM_PERIOD_VALUES, CONSTITUENT_LIMIT, INDUSTRY_RANK_INDICATOR_VALUES,
+        INDUSTRY_RANK_SORT_TYPE_VALUES, TOP_MOVERS_SORT_VALUES, ah_premium_line_type,
+        constituent_query, flatten_blank_industry_groups, hoist_intraday_prev_closes,
+        mark_constituent_truncation, rank_key_and_market, top_broker_holdings, top_movers_sort,
         trade_status_label, upstream_code,
     };
 
