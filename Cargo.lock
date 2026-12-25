@@ -1735,7 +1735,7 @@ dependencies = [
 
 [[package]]
 name = "longbridge-mcp"
-version = "0.22.1"
+version = "0.23.0"
 dependencies = [
  "anyhow",
  "axum",
