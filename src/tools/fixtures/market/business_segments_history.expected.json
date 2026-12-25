@@ -4,8 +4,8 @@
     {
       "total": "35714000000", "currency": "USD", "date": "2017-03-31", "report": "qf", "report_txt": "2017.Q1",
       "fp_start": "2016-12-31", "fp_end": "2017-03-31", "rpt_date": "2017-04-27",
-      "business": [{"name": "North America", "percent": "58.78", "value": "20992000000", "id": "117403", "yoy": null}],
-      "regionals": [], "bus_ids": [], "reg_ids": [], "yoy": null
+      "business": [{"name": "North America", "percent": "58.78", "value": "20992000000", "id": "117403", "qoq": null, "yoy": null}],
+      "regionals": [], "bus_ids": [], "reg_ids": [], "qoq": null, "yoy": null
     },
     {
       "total": "37955000000", "currency": "USD", "date": "2017-06-30", "report": "qf", "report_txt": "2017.Q2",

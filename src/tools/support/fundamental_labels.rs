@@ -25,6 +25,8 @@ use rust_decimal::Decimal;
 use serde_json::{Map, Value};
 use time::{Date, Month};
 
+use crate::serialize::{round_decimals, strip_empty_strings};
+
 /// `period_scope` of every `financial_report_latest` response: the figures
 /// accumulate from the start of the fiscal year to the report's period end.
 pub const CUMULATIVE_SCOPE: &str = "cumulative";
@@ -35,14 +37,17 @@ const TTM_SUFFIX: &str = " (TTM)";
 /// `financial_report_latest` indicators whose value is a trailing-twelve-month
 /// ratio rather than a year-to-date figure. Verified on NVDA.US, MU.US and
 /// 700.HK: `net_profit_margin` equals the sum of the last four quarters' net
-/// profit over the sum of their revenue, not the report's own ratio.
-const TTM_INDICATORS: &[&str] = &["net_profit_margin"];
+/// profit over the sum of their revenue, not the report's own ratio; `roe` is
+/// the last four quarters' net profit over average equity (NVDA.US 2027.3Q:
+/// 117.36%, while nine-month profit over period-end equity is 68.7%).
+const TTM_INDICATORS: &[&str] = &["net_profit_margin", "roe"];
 
 /// Months a `financial_report_latest` period code covers, from the start of
-/// the fiscal year. The code is `<fiscal year>[.<period>]`: no period is the
-/// full year ("2026"), "Q1" the first quarter, "H1" the first half and "3Q"
-/// the first three quarters. A period not seen in production returns `None`
-/// rather than a guess.
+/// the fiscal year. The code is `<fiscal year>[.<period>]`; only the forms
+/// seen in production are mapped: no period is the full year ("2026", AAPL.US),
+/// "Q1" the first quarter (MU.US), "H1" the first half (179.HK) and "3Q" the
+/// first three quarters (NVDA.US, 700.HK). Any other period returns `None`
+/// rather than a guess, and the response then carries no period labels.
 pub fn report_period_months(report: &str) -> Option<u8> {
     let report = report.trim();
     if report.is_empty() {
@@ -55,10 +60,9 @@ pub fn report_period_months(report: &str) -> Option<u8> {
         return None;
     }
     match period.to_ascii_uppercase().as_str() {
-        "Q1" | "1Q" => Some(3),
-        "H1" | "1H" => Some(6),
-        "3Q" | "Q3" | "9M" => Some(9),
-        "FY" | "Q4" | "4Q" | "H2" | "2H" => Some(12),
+        "Q1" => Some(3),
+        "H1" => Some(6),
+        "3Q" => Some(9),
         _ => None,
     }
 }
@@ -150,6 +154,18 @@ pub fn segment_yoy_to_fraction(value: &mut Value) {
     }
 }
 
+/// Post-process a `business_segments` response: growth figures from percent
+/// to fractions ([`segment_yoy_to_fraction`]) before the figures are capped at
+/// 6 decimals (converting after rounding would round twice), empty strings
+/// dropped (a period without a prior-year base sends `yoy: ""`), and an
+/// inconsistent `rpt_date` dropped ([`drop_inconsistent_rpt_date`]).
+pub fn normalize_segments(value: &mut Value) {
+    segment_yoy_to_fraction(value);
+    round_decimals(value, 6);
+    strip_empty_strings(value);
+    drop_inconsistent_rpt_date(value);
+}
+
 /// Drop `business_segments`' `rpt_date` when it is earlier than `fp_end`: a
 /// report cannot be released before its period ends, and upstream often sends
 /// the prior year's release date (MU.US 2027.Q1: fp_end 2026-11-30, rpt_date
@@ -182,31 +198,40 @@ fn parse_date(text: &str) -> Option<Date> {
     Date::from_calendar_date(year, Month::try_from(month).ok()?, day).ok()
 }
 
-/// Largest gap, in days, between a period's date one year back and the date
-/// of the period matched as its year-earlier one. Fiscal quarters that end on
-/// a weekday drift by a few days between years (52/53-week years).
-const YEAR_MATCH_TOLERANCE_DAYS: i64 = 20;
+/// Largest gap, in days, between the date a base period should have (one year
+/// or one quarter back) and the date of the period matched as that base.
+/// Fiscal quarters that end on a weekday drift by a few days between years
+/// (52/53-week years).
+const MATCH_TOLERANCE_DAYS: i64 = 20;
 
-/// The `historical[]` index whose `date` is one year before `date`, within
-/// [`YEAR_MATCH_TOLERANCE_DAYS`].
-fn year_earlier(dates: &[Option<Date>], date: Date) -> Option<usize> {
-    let target = date.replace_year(date.year() - 1).ok().or_else(|| {
-        // 29 February: the year before has no such day.
-        date.previous_day()?.replace_year(date.year() - 1).ok()
-    })?;
+/// `date` moved back `months` calendar months, the day clamped to the target
+/// month's length (31 March back 1 month is 28 or 29 February).
+fn months_back(date: Date, months: u8) -> Option<Date> {
+    let index = date.year() * 12 + i32::from(u8::from(date.month())) - 1 - i32::from(months);
+    let (year, month) = (index.div_euclid(12), index.rem_euclid(12) + 1);
+    let month = Month::try_from(u8::try_from(month).ok()?).ok()?;
+    (1..=date.day())
+        .rev()
+        .find_map(|day| Date::from_calendar_date(year, month, day).ok())
+}
+
+/// The `historical[]` index whose `date` is `months` months before `date`,
+/// within [`MATCH_TOLERANCE_DAYS`]; the closest one when several qualify.
+fn months_earlier(dates: &[Option<Date>], date: Date, months: u8) -> Option<usize> {
+    let target = months_back(date, months)?;
     dates
         .iter()
         .enumerate()
         .filter_map(|(index, candidate)| {
             let gap = (*candidate.as_ref()? - target).whole_days().abs();
-            (gap <= YEAR_MATCH_TOLERANCE_DAYS).then_some((gap, index))
+            (gap <= MATCH_TOLERANCE_DAYS).then_some((gap, index))
         })
         .min()
         .map(|(_, index)| index)
 }
 
 /// Growth of `current` over `base` as a fraction; `None` when either is not
-/// a number or the base is not positive.
+/// a number or the base is zero or negative.
 fn growth(current: Option<Decimal>, base: Option<Decimal>) -> Option<Decimal> {
     let (current, base) = (current?, base?);
     (base > Decimal::ZERO).then(|| current / base - Decimal::ONE)
@@ -240,20 +265,27 @@ fn segment_values(period: &Value, list: &str) -> HashMap<String, Decimal> {
         .collect()
 }
 
+/// Lists of segment rows in a `business_segments_history` period.
+const SEGMENT_LISTS: [&str; 2] = ["business", "regionals"];
+
 /// Rewrite the growth figures of a `business_segments_history` response.
 ///
 /// Upstream's `yoy` (on each period's total and each segment) is the change
-/// over the previous entry of the series, in percent. For annual (`af`) and
-/// semi-annual (`saf`) series, whose entries are a year apart, that is
-/// year-over-year; for quarterly ones (`qf`) it is quarter-over-quarter
-/// (AMZN.US North America 2017-06: 22370 / 20992 − 1 = 6.564%).
+/// over the previous entry of the series, in percent, whatever the gap: for
+/// annual (`af`) and semi-annual (`saf`) series, whose entries are a year
+/// apart, that is year-over-year; for quarterly ones (`qf`) it is usually
+/// quarter-over-quarter (AMZN.US North America 2017-06: 22370 / 20992 − 1 =
+/// 6.564%), but a gapped series (1299.HK `qf` has only each year's Q2) makes
+/// it something else.
 ///
-/// So every `yoy` is recomputed here as a fraction from the series itself: the
-/// same segment (matched by `id`, else `name`) in the period dated one year
-/// earlier, by date rather than position; `null` when that period or segment
-/// is absent from the series or its value is not positive. Quarterly series
-/// also keep upstream's figure, as a fraction, under `qoq`. The report type is
-/// read from each period's `report`, falling back to `default_report`.
+/// So upstream's figure is discarded and the growth is recomputed here, as a
+/// fraction, from the series itself by date rather than position: `yoy`
+/// against the period dated one year earlier and, for quarterly series,
+/// `qoq` against the period dated three months earlier (each within
+/// [`MATCH_TOLERANCE_DAYS`]), comparing the same segment (matched by `id`,
+/// else `name`). Either is `null` when that period or segment is absent from
+/// the series, or its value is zero or negative. The report type is read
+/// from each period's `report`, falling back to `default_report`.
 pub fn segment_history_yoy(value: &mut Value, default_report: Option<&str>) {
     let Some(periods) = value.get_mut("historical").and_then(Value::as_array_mut) else {
         return;
@@ -273,16 +305,10 @@ pub fn segment_history_yoy(value: &mut Value, default_report: Option<&str>) {
         .collect();
     let segments: Vec<[HashMap<String, Decimal>; 2]> = periods
         .iter()
-        .map(|period| {
-            [
-                segment_values(period, "business"),
-                segment_values(period, "regionals"),
-            ]
-        })
+        .map(|period| SEGMENT_LISTS.map(|list| segment_values(period, list)))
         .collect();
 
     for (index, period) in periods.iter_mut().enumerate() {
-        let base = dates[index].and_then(|date| year_earlier(&dates, date));
         let Some(obj) = period.as_object_mut() else {
             continue;
         };
@@ -291,36 +317,51 @@ pub fn segment_history_yoy(value: &mut Value, default_report: Option<&str>) {
             .and_then(Value::as_str)
             .or(default_report)
             .is_some_and(|report| report.eq_ignore_ascii_case("qf"));
-        let total_yoy = growth(totals[index], base.and_then(|base| totals[base]));
-        set_growth(obj, total_yoy, quarterly);
-        for (slot, list) in ["business", "regionals"].into_iter().enumerate() {
+        let year_base = dates[index].and_then(|date| months_earlier(&dates, date, 12));
+        let quarter_base = dates[index]
+            .filter(|_| quarterly)
+            .and_then(|date| months_earlier(&dates, date, 3));
+        let total_growth =
+            |base: Option<usize>| growth(totals[index], base.and_then(|b| totals[b]));
+        set_growth(
+            obj,
+            total_growth(year_base),
+            quarterly.then(|| total_growth(quarter_base)),
+        );
+        for (slot, list) in SEGMENT_LISTS.into_iter().enumerate() {
             let rows = obj.get_mut(list).and_then(Value::as_array_mut);
             for row in rows.into_iter().flatten() {
                 let Some(row) = row.as_object_mut() else {
                     continue;
                 };
-                let base_value = base
-                    .zip(segment_key(row))
-                    .and_then(|(base, key)| segments[base][slot].get(&key).copied());
+                let key = segment_key(row);
                 let current = row.get("value").and_then(decimal);
-                set_growth(row, growth(current, base_value), quarterly);
+                let row_growth = |base: Option<usize>| {
+                    let base_value = base
+                        .zip(key.as_ref())
+                        .and_then(|(base, key)| segments[base][slot].get(key).copied());
+                    growth(current, base_value)
+                };
+                set_growth(
+                    row,
+                    row_growth(year_base),
+                    quarterly.then(|| row_growth(quarter_base)),
+                );
             }
         }
     }
 }
 
-/// Write the computed year-over-year growth under `yoy` (`null` when absent);
-/// for a quarterly series, first move upstream's quarter-over-quarter percent
-/// to `qoq` as a fraction.
-fn set_growth(obj: &mut Map<String, Value>, yoy: Option<Decimal>, quarterly: bool) {
-    let upstream = obj.remove("yoy");
-    if quarterly && let Some(upstream) = upstream.filter(|v| decimal(v).is_some()) {
-        obj.insert("qoq".to_owned(), percent_to_fraction(&upstream));
+/// Replace upstream's `yoy` with the computed year-over-year growth, and for
+/// a quarterly series (`qoq` is `Some`) add the quarter-over-quarter one;
+/// `null` when a figure could not be computed.
+fn set_growth(obj: &mut Map<String, Value>, yoy: Option<Decimal>, qoq: Option<Option<Decimal>>) {
+    let figure = |growth: Option<Decimal>| growth.map(decimal_string).unwrap_or(Value::Null);
+    obj.remove("yoy");
+    if let Some(qoq) = qoq {
+        obj.insert("qoq".to_owned(), figure(qoq));
     }
-    obj.insert(
-        "yoy".to_owned(),
-        yoy.map(decimal_string).unwrap_or(Value::Null),
-    );
+    obj.insert("yoy".to_owned(), figure(yoy));
 }
 
 /// Rename `static_info`'s `dividend_yield` to `dividend_per_share`, keeping
@@ -440,10 +481,13 @@ mod tests {
         assert_eq!(report_period_months("2026"), Some(12), "AAPL.US annual");
         assert_eq!(report_period_months(""), None, "empty response");
         assert_eq!(report_period_months("2026.X7"), None, "unknown code");
+        // Plausible codes never seen in production are not guessed either.
+        assert_eq!(report_period_months("2026.Q3"), None, "unseen Q3 form");
+        assert_eq!(report_period_months("2026.FY"), None, "unseen FY form");
     }
 
     #[test]
-    fn latest_report_is_labelled_cumulative_with_ttm_margin() {
+    fn latest_report_is_labelled_cumulative_with_ttm_ratios() {
         let mut value = nvda_latest();
         label_latest_report(&mut value);
         assert_eq!(value["period_scope"], json!("cumulative"), "scope label");
@@ -452,6 +496,11 @@ mod tests {
             value["indicators"][3]["indicator_name"],
             json!("Profit Margin (TTM)"),
             "margin labelled TTM"
+        );
+        assert_eq!(
+            value["indicators"][2]["indicator_name"],
+            json!("ROE (TTM)"),
+            "ROE labelled TTM"
         );
         assert_eq!(
             value["indicators"][0]["indicator_name"],
@@ -514,6 +563,30 @@ mod tests {
             value["business"][0]["percent"],
             json!("32.87"),
             "share untouched"
+        );
+    }
+
+    /// Upstream sends ~14 fractional digits; converting after a 6 dp round
+    /// would round twice (1.2345499999% → 1.234550% → 0.012346).
+    #[test]
+    fn segments_convert_to_fractions_before_rounding() {
+        let mut value = json!({
+            "fp_end": "2026-09-30",
+            "rpt_date": "2025-10-30",
+            "yoy": "",
+            "business": [{"name": "North America", "value": "112852000000", "id": "117403", "yoy": "1.2345499999"}],
+            "regionals": []
+        });
+        normalize_segments(&mut value);
+        assert_eq!(
+            value["business"][0]["yoy"],
+            json!("0.012345"),
+            "rounded once"
+        );
+        assert!(value.get("yoy").is_none(), "empty yoy dropped");
+        assert!(
+            value.get("rpt_date").is_none(),
+            "inconsistent rpt_date dropped"
         );
     }
 
@@ -600,7 +673,7 @@ mod tests {
         let periods = value["historical"].as_array().expect("historical array");
 
         // 2017-06: no 2016-06 in the series, so no yoy; upstream's 6.564% is
-        // the change over 2017-03 and becomes qoq.
+        // the change over 2017-03, the quarter before, and qoq agrees.
         let north_america = &periods[1]["business"][0];
         assert_eq!(north_america["yoy"], Value::Null, "no year-earlier quarter");
         assert_eq!(north_america["qoq"], json!("0.065644"), "22370 / 20992 − 1");
@@ -609,7 +682,7 @@ mod tests {
         // and by segment id (rows are in a different order).
         let latest = &periods[4];
         assert_eq!(latest["yoy"], json!("0.120859"), "201944 / 180169 − 1");
-        assert_eq!(latest["qoq"], json!("0.00667"), "upstream total change");
+        assert_eq!(latest["qoq"], json!("0.00667"), "201944 / 200606 − 1");
         assert_eq!(
             latest["business"][0]["yoy"],
             json!("0.061967"),
@@ -618,7 +691,7 @@ mod tests {
         assert_eq!(
             latest["business"][0]["qoq"],
             json!("-0.02862"),
-            "-2.862% as a fraction"
+            "112852 / 116177 − 1"
         );
         assert_eq!(
             latest["business"][1]["yoy"],
@@ -631,9 +704,82 @@ mod tests {
             "International 43108 / 40896 − 1"
         );
 
-        // The first period has neither figure upstream: yoy is null, no qoq.
+        // The first period has no earlier one: both figures are null.
         assert_eq!(periods[0]["yoy"], Value::Null, "first period yoy");
-        assert!(periods[0].get("qoq").is_none(), "first period has no qoq");
+        assert_eq!(periods[0]["qoq"], Value::Null, "first period qoq");
+
+        // 2025-09 follows 2017-06 in this fixture: upstream's 7.43% is the
+        // change over that entry, but no quarter dated 2025-06 is present.
+        assert_eq!(periods[2]["qoq"], Value::Null, "no quarter-earlier entry");
+        assert_eq!(
+            periods[2]["business"][0]["qoq"],
+            Value::Null,
+            "no quarter-earlier segment"
+        );
+    }
+
+    /// 1299.HK `business_segments_history` report=qf, 2026-12-25: only each
+    /// year's Q2 is present, so no entry is a quarter before another, and the
+    /// 2022 total is negative.
+    #[test]
+    fn gapped_quarterly_history_has_no_qoq_and_skips_non_positive_bases() {
+        let period = |date: &str, value: &str, yoy: Option<&str>| {
+            let mut row = json!({"name": "Writes Life Insurance", "value": value});
+            let mut period = json!({"date": date, "report": "qf", "total": value, "business": []});
+            if let Some(yoy) = yoy {
+                row["yoy"] = json!(yoy);
+                period["yoy"] = json!(yoy);
+            }
+            period["business"] = json!([row]);
+            period
+        };
+        let mut value = json!({"historical": [
+            period("2021-06-30", "11817500000", None),
+            period("2022-06-30", "-10164500000", Some("-186.011")),
+            period("2023-06-30", "4529000000", Some("-144.557")),
+            period("2024-06-30", "5146500000", Some("13.634356")),
+        ]});
+        segment_history_yoy(&mut value, Some("qf"));
+        let periods = value["historical"].as_array().expect("historical array");
+        for period in periods {
+            assert_eq!(period["qoq"], Value::Null, "no quarter-earlier entry");
+            assert_eq!(period["business"][0]["qoq"], Value::Null, "no segment qoq");
+        }
+        assert_eq!(
+            periods[1]["yoy"],
+            json!("-1.860123"),
+            "-10164.5 / 11817.5 − 1"
+        );
+        assert_eq!(periods[2]["yoy"], Value::Null, "negative base: no yoy");
+        assert_eq!(
+            periods[2]["business"][0]["yoy"],
+            Value::Null,
+            "negative segment base: no yoy"
+        );
+        assert_eq!(periods[3]["yoy"], json!("0.136344"), "5146.5 / 4529 − 1");
+    }
+
+    #[test]
+    fn months_back_clamps_to_the_month_length() {
+        let date = |y, m, d| {
+            Date::from_calendar_date(y, Month::try_from(m).expect("valid month"), d)
+                .expect("valid date")
+        };
+        assert_eq!(
+            months_back(date(2026, 3, 31), 1),
+            Some(date(2026, 2, 28)),
+            "end of February"
+        );
+        assert_eq!(
+            months_back(date(2026, 3, 31), 3),
+            Some(date(2025, 12, 31)),
+            "across the year"
+        );
+        assert_eq!(
+            months_back(date(2024, 2, 29), 12),
+            Some(date(2023, 2, 28)),
+            "leap day"
+        );
     }
 
     #[test]

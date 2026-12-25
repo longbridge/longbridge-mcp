@@ -8,6 +8,7 @@ use rmcp::serde::Deserialize;
 
 use crate::error::Error;
 use crate::tools::support::exchange_time::{localize_result, localize_tool_output};
+use crate::tools::support::fundamental_labels::rename_dividend_per_share;
 use crate::tools::support::http_client::{
     http_get_tool, http_get_tool_unix, http_get_tool_unix_dropping, http_post_raw,
     http_post_tool_reshape, http_post_value,
@@ -374,7 +375,7 @@ pub async fn static_info(
             }
         }
         // Upstream's `dividend_yield` holds the dividend per share.
-        crate::tools::support::fundamental_labels::rename_dividend_per_share(&mut arr);
+        rename_dividend_per_share(&mut arr);
         if let serde_json::Value::Array(items) = arr {
             results.extend(items);
         }
@@ -1923,7 +1924,7 @@ pub async fn calc_indexes(
     } else {
         p.indexes.iter().map(String::as_str).collect()
     };
-    let indexes: Vec<longbridge::quote::CalcIndex> = index_strs
+    let indexes: Vec<CalcIndex> = index_strs
         .iter()
         .map(|s| parse::parse_calc_index(s))
         .collect::<Result<_, _>>()?;
@@ -1939,7 +1940,7 @@ pub async fn calc_indexes(
 pub async fn calc_index_rows(
     mctx: &crate::tools::McpContext,
     symbols: Vec<String>,
-    indexes: &[longbridge::quote::CalcIndex],
+    indexes: &[CalcIndex],
 ) -> Result<serde_json::Value, McpError> {
     // WS→HTTP (id 520, POST /quote/calc-indexes). Body uses `symbols` (plural) +
     // `calc_index` proto ints. Unwrap `security_calc_index`, rename `change_val`

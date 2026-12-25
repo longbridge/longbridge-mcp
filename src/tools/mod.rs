@@ -7028,7 +7028,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::FinancialReportLatestResponse>(),
-        description = "Get the headline figures of a company's latest financial report: revenue, net profit and EPS, which are fiscal year-to-date cumulative, not single-quarter (\"2027.3Q\" is nine months; period_months says how many), plus total assets, total debts, BPS, ROE and net profit margin (TTM). For single-quarter figures use financial_report with report_period qf. Returns {report, report_txt, period_scope, period_months, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}; ratios carry a \"%\" suffix and empty yoy; yoy is a fraction (0.1627 = +16.27%) over the same span a year earlier."
+        description = "Get the headline figures of a company's latest financial report: revenue, net profit and EPS, which are fiscal year-to-date cumulative, not single-quarter (\"2027.3Q\" is nine months; period_months says how many), plus total assets, total debts, BPS, and ROE and net profit margin, both TTM. Single quarters: financial_report report_period qf. Returns {report, report_txt, period_scope, period_months, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}; ratios carry a \"%\" suffix and empty yoy; yoy is a fraction (0.1627 = +16.27%) over the same span a year earlier."
     )]
     async fn financial_report_latest(
         &self,
@@ -7599,7 +7599,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::BusinessSegmentsHistoryResponse>(),
-        description = "Get business segment revenue over past periods, oldest first; report_period qf (quarterly), saf or af. Returns {historical[]{date, report_txt, total, yoy, qoq, currency, business[]{id, name, value, percent, yoy, qoq}, regionals[]}}. yoy is a year-over-year fraction against the period dated one year earlier in the series (same segment by id, else name), null when that period is not in the series; qoq, quarterly series only, is the change over the previous quarter as a fraction."
+        description = "Get business segment revenue over past periods, oldest first; report_period qf (quarterly), saf or af. Returns {historical[]{date, report_txt, total, yoy, qoq, currency, business[]{id, name, value, percent, yoy, qoq}, regionals[]}}. yoy and qoq (quarterly series only) are fractions against the period dated one year / one quarter earlier in the series (same segment by id, else name), null when that period is not in the series or its value is zero or negative."
     )]
     async fn business_segments_history(
         &self,

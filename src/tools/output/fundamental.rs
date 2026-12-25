@@ -1457,13 +1457,13 @@ pub struct FinancialReportIndicator {
     /// "roe".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field_name: Option<String>,
-    /// Localized indicator name; " (TTM)" is appended for
-    /// `net_profit_margin`, a trailing-twelve-month ratio.
+    /// Localized indicator name; " (TTM)" is appended for `roe` and
+    /// `net_profit_margin`, trailing-twelve-month ratios.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indicator_name: Option<String>,
     /// Value; ratio indicators carry a "%" suffix, e.g. "20.93%". Revenue,
     /// net profit and EPS are fiscal year-to-date; total assets, total debts
-    /// and BPS are period-end balances.
+    /// and BPS are period-end balances; ROE and net profit margin are TTM.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indicator_value: Option<String>,
     /// Year-over-year change as a fraction (0.1627 = +16.27%), comparing
@@ -1631,11 +1631,13 @@ pub struct BusinessSegmentsHistoryPeriod {
     pub total: Option<String>,
     /// Year-over-year change of `total` as a fraction (0.12 = +12%),
     /// against the period dated one year earlier in this series; null when
-    /// that period is not in the series.
+    /// that period is not in the series or its total is zero or negative.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub yoy: Option<String>,
-    /// Quarterly (`qf`) series only: change of `total` over the previous
-    /// quarter, as a fraction. Absent for the first period.
+    /// Quarterly (`qf`) series only: change of `total` over the period
+    /// dated one quarter earlier in this series, as a fraction; null when
+    /// that period is not in the series (gapped series) or its total is
+    /// zero or negative.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub qoq: Option<String>,
     /// Reporting currency.
@@ -1674,12 +1676,15 @@ pub struct SegmentBreakdown {
     /// Year-over-year change as a fraction (0.0619 = +6.19%, up to 6 dp).
     /// In `business_segments_history` it compares the same segment (by
     /// `id`, else `name`) with the period dated one year earlier in the
-    /// series, and is null when that period or segment is absent; in
-    /// `business_segments` it is absent when there is no prior-year base.
+    /// series, and is null when that period or segment is absent or its
+    /// value is zero or negative; in `business_segments` it is absent when
+    /// there is no prior-year base.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub yoy: Option<String>,
     /// `business_segments_history` quarterly (`qf`) series only: change
-    /// over the previous quarter, as a fraction.
+    /// over the same segment in the period dated one quarter earlier, as a
+    /// fraction; null when that period or segment is absent or its value is
+    /// zero or negative.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub qoq: Option<String>,
 }

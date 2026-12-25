@@ -1151,7 +1151,7 @@
     },
     "financial_report_latest": {
       "title": "最新決算報告",
-      "description": "企業の最新決算の主要数値を取得します。売上高、純利益、EPS は会計年度初めからの累計で、単独四半期ではありません（\"2027.3Q\" は第 3 四半期までの 9 か月。月数は period_months）。ほかに総資産、総負債、BPS、ROE、純利益率（TTM）。単独四半期の数値は financial_report に report_period qf を渡して取得します。返り値は {report, report_txt, period_scope, period_months, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}。比率は \"%\" 付きで yoy は空。yoy は小数（0.1627 = +16.27%）で、前年の同じ累計期間との比較です。",
+      "description": "企業の最新決算の主要数値を取得します。売上高、純利益、EPS は会計年度初めからの累計で、単独四半期ではありません（\"2027.3Q\" は第 3 四半期までの 9 か月。月数は period_months）。ほかに総資産、総負債、BPS、および ROE と純利益率（いずれも TTM）。単独四半期の数値は financial_report に report_period qf を渡して取得します。返り値は {report, report_txt, period_scope, period_months, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}。比率は \"%\" 付きで yoy は空。yoy は小数（0.1627 = +16.27%）で、前年の同じ累計期間との比較です。",
       "properties": {
         "symbol": "銘柄コード。例：`\"700.HK\"`"
       }
@@ -1336,7 +1336,7 @@
     },
     "business_segments_history": {
       "title": "事業セグメント履歴",
-      "description": "過去の各期の事業セグメント売上高を古い順に取得します。report_period は qf（四半期）、saf、af。返り値は {historical[]{date, report_txt, total, yoy, qoq, currency, business[]{id, name, value, percent, yoy, qoq}, regionals[]}}。yoy は系列内で日付が 1 年前の期（同じセグメントを id、なければ name で照合）との前年比の小数で、その期が系列にない場合は null。qoq は四半期系列のみで、前四半期比の小数です。",
+      "description": "過去の各期の事業セグメント売上高を古い順に取得します。report_period は qf（四半期）、saf、af。返り値は {historical[]{date, report_txt, total, yoy, qoq, currency, business[]{id, name, value, percent, yoy, qoq}, regionals[]}}。yoy と qoq（四半期系列のみ）は、系列内で日付がそれぞれ 1 年前・1 四半期前の期（同じセグメントを id、なければ name で照合）と比べた小数で、その期が系列にないか、値がゼロ以下の場合は null です。",
       "properties": {
         "symbol": "銘柄コード。例：`\"AAPL.US\"`",
         "report_period": "決算期間：`qf`（四半期決算）、`saf`（中間決算）、`af`（通期決算）"

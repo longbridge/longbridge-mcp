@@ -9,6 +9,7 @@ use rmcp::serde::Deserialize;
 use serde_json::Value;
 
 use crate::serialize::convert_unix_paths;
+use crate::tools::quote::calc_index_rows;
 use crate::tools::support::exchange_time::{localize_result, localize_tool_output};
 use crate::tools::support::fundamental_labels;
 use crate::tools::support::http_client::{
@@ -600,7 +601,7 @@ async fn enrich_pe_ttm(mctx: &crate::tools::McpContext, value: &mut Value) {
     if symbols.is_empty() {
         return;
     }
-    match crate::tools::quote::calc_index_rows(mctx, symbols, &[CalcIndex::PeTtmRatio]).await {
+    match calc_index_rows(mctx, symbols, &[CalcIndex::PeTtmRatio]).await {
         Ok(rows) => {
             let pe_ttm = fundamental_labels::pe_ttm_by_symbol(&rows);
             fundamental_labels::attach_pe_ttm(value, &pe_ttm);
@@ -1226,10 +1227,7 @@ pub async fn business_segments(
     // Per-segment `yoy` carries ~14 fractional digits (e.g. "1.52573570177189");
     // cap at 6 dp. The current period may have no prior-year base, leaving an
     // empty top-level `yoy` — drop it.
-    crate::serialize::round_decimals(&mut value, 6);
-    crate::serialize::strip_empty_strings(&mut value);
-    fundamental_labels::segment_yoy_to_fraction(&mut value);
-    fundamental_labels::drop_inconsistent_rpt_date(&mut value);
+    fundamental_labels::normalize_segments(&mut value);
     crate::tools::tool_json(&value)
 }
 
@@ -1277,7 +1275,8 @@ pub async fn business_segments_history(
     // Every `yoy` growth figure carries ~14 fractional digits (e.g.
     // "-32.48841750583911"); cap at 6 dp. The first period has no prior year, so
     // its `yoy` is an empty string — drop those. Then replace upstream's
-    // previous-period change with a true year-over-year fraction.
+    // previous-entry change with year-over-year and quarter-over-quarter
+    // fractions computed by date.
     crate::serialize::round_decimals(&mut value, 6);
     crate::serialize::strip_empty_strings(&mut value);
     fundamental_labels::segment_history_yoy(

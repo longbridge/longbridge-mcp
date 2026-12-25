@@ -1151,7 +1151,7 @@
     },
     "financial_report_latest": {
       "title": "最新財務報告",
-      "description": "取得公司最新一期財報的核心數據：營收、淨利潤和 EPS 是財年年初至今的累計值，不是單季值（\"2027.3Q\" 為前三季共 9 個月，period_months 給出月數）；另有總資產、總負債、BPS、ROE 和淨利率（TTM）。要單季數據請用 financial_report 並傳 report_period qf。返回 {report, report_txt, period_scope, period_months, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}；比率帶 \"%\" 後綴且 yoy 為空；yoy 為小數（0.1627 = +16.27%），與上年同一累計期比較。",
+      "description": "取得公司最新一期財報的核心數據：營收、淨利潤和 EPS 是財年年初至今的累計值，不是單季值（\"2027.3Q\" 為前三季共 9 個月，period_months 給出月數）；另有總資產、總負債、BPS，以及 ROE 和淨利率（均為 TTM）。要單季數據請用 financial_report 並傳 report_period qf。返回 {report, report_txt, period_scope, period_months, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}；比率帶 \"%\" 後綴且 yoy 為空；yoy 為小數（0.1627 = +16.27%），與上年同一累計期比較。",
       "properties": {
         "symbol": "證券代碼，例如 `\"700.HK\"`"
       }
@@ -1336,7 +1336,7 @@
     },
     "business_segments_history": {
       "title": "主營業務分部歷史",
-      "description": "取得過去各期的主營業務分部營收，最早在前；report_period 取 qf（季報）、saf 或 af。返回 {historical[]{date, report_txt, total, yoy, qoq, currency, business[]{id, name, value, percent, yoy, qoq}, regionals[]}}。yoy 為同比小數，對比序列中日期早一年的那一期（同一分部按 id 匹配，無 id 按 name），序列中沒有該期時為 null；qoq 僅季報序列有，為相對上一季度的變化（小數）。",
+      "description": "取得過去各期的主營業務分部營收，最早在前；report_period 取 qf（季報）、saf 或 af。返回 {historical[]{date, report_txt, total, yoy, qoq, currency, business[]{id, name, value, percent, yoy, qoq}, regionals[]}}。yoy 與 qoq（僅季報序列）為小數，分別對比序列中日期早一年、早一個季度的那一期（同一分部按 id 匹配，無 id 按 name）；序列中沒有該期，或其數值為零或負數時為 null。",
       "properties": {
         "symbol": "證券代碼，例如 `\"AAPL.US\"`",
         "report_period": "報告期：`qf`（季報）、`saf`（中報）、`af`（年報）"
