@@ -3945,7 +3945,7 @@ impl Longbridge {
         title = "Stock Positions",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = schema_for::<output::StockPositionsResponse>(),
-        description = "Get current stock holdings across all channels: symbol, quantity, sellable quantity, start-of-day quantity, cost price and currency. Cash is in account_balance, funds in fund_positions. No market value: multiply quantity by last_done from quote. cost_price follows the account's average or diluted cost setting; diluted cost nets realized gains, so it can be zero or negative (not a data error); for P&L use profit_analysis_detail. No parameters. US accounts get a US-specific variant: no available_quantity, but last price and today's P/L, with cash, options, crypto and buying power under us."
+        description = "Get stock holdings across all channels: symbol, quantity, sellable available_quantity (the rest is frozen or pending in open orders), start-of-day quantity, cost price and currency. Cash is in account_balance, funds in fund_positions. No market value: multiply quantity by last_done from quote. cost_price follows the average or diluted cost setting; diluted cost nets realized gains, so it can be 0 or negative (not a data error). No parameters. US accounts get a US-specific variant: no available_quantity, but last price and today's P/L; cash, options, crypto and buying power are under us."
     )]
     async fn stock_positions(
         &self,
@@ -4907,7 +4907,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "List the members of an index, or the asset allocation of an ETF. Index (e.g. HSI.HK, .NDX.US): {total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, total_shares, ...}}, every member largest market cap first, up to 600; a broader index (e.g. .IXIC.US) adds returned and truncated: true. ETF (e.g. QQQ.US, 2800.HK): info[] grouped by asset_type 1 holdings, 2 region, 3 asset class, 4 industry, each {report_date, lists[]{name, position_ratio}}. The ETF form is tried first. For the funds that hold a stock use fund_holder."
+        description = "List the members of an index, or an ETF's asset allocation. Index (e.g. HSI.HK, .NDX.US): {total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, ...}}, largest market cap first, up to 600 (more: returned, upstream_capped). Long lists keep only the row_fields named (e.g. symbol, name, chg) and may be trimmed; use _jq like .stocks|map(.symbol). ETF (e.g. QQQ.US, 2800.HK): info[] grouped by asset_type 1 holdings, 2 region, 3 asset class, 4 industry, each {report_date, lists[]{name, position_ratio}}. ETF tried first. Funds holding a stock: fund_holder."
     )]
     async fn constituent(
         &self,

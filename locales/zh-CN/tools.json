@@ -489,7 +489,7 @@
     },
     "constituent": {
       "title": "指数成份股 / ETF 资产分布",
-      "description": "列出指数成分股，或 ETF 的资产配置。指数（如 HSI.HK、.NDX.US）：{total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, total_shares, ...}}，按市值从大到小返回全部成分股，最多 600 只；更大的指数（如 .IXIC.US）另附 returned 和 truncated: true。ETF（如 QQQ.US、2800.HK）：info[] 按 asset_type 分组，1 持仓、2 地区、3 资产类别、4 行业，每组 {report_date, lists[]{name, position_ratio}}。优先按 ETF 查询。查询哪些基金持有某只股票请用 fund_holder。",
+      "description": "列出指数成分股，或 ETF 的资产配置。指数（如 HSI.HK、.NDX.US）：{total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, ...}}，按市值从大到小返回全部成分股，最多 600 只；更大的指数（如 .IXIC.US）另附 returned 和 truncated: true。ETF（如 QQQ.US、2800.HK）：info[] 按 asset_type 分组，1 持仓、2 地区、3 资产类别、4 行业，每组 {report_date, lists[]{name, position_ratio}}。优先按 ETF 查询。查询哪些基金持有某只股票请用 fund_holder。",
       "properties": {
         "symbol": "指数或 ETF 代码，例如 `\"HSI.HK\"`、`\"QQQ.US\"`"
       }

@@ -489,7 +489,7 @@
     },
     "constituent": {
       "title": "指数構成銘柄 / ETF 資産配分",
-      "description": "指数の構成銘柄、または ETF の資産配分を一覧表示します。指数（例：HSI.HK、.NDX.US）：{total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, total_shares, ...}}。時価総額の大きい順に全構成銘柄を最大 600 件返し、それより大きな指数（例：.IXIC.US）では returned と truncated: true が付きます。ETF（例：QQQ.US、2800.HK）：info[] を asset_type 別（1 保有銘柄、2 地域、3 資産クラス、4 業種）にまとめ、各グループは {report_date, lists[]{name, position_ratio}}。ETF として先に照会します。ある銘柄を保有するファンドは fund_holder を使います。",
+      "description": "指数の構成銘柄、または ETF の資産配分を一覧表示します。指数（例：HSI.HK、.NDX.US）：{total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, ...}}。時価総額の大きい順に全構成銘柄を最大 600 件返し、それより大きな指数（例：.IXIC.US）では returned と truncated: true が付きます。ETF（例：QQQ.US、2800.HK）：info[] を asset_type 別（1 保有銘柄、2 地域、3 資産クラス、4 業種）にまとめ、各グループは {report_date, lists[]{name, position_ratio}}。ETF として先に照会します。ある銘柄を保有するファンドは fund_holder を使います。",
       "properties": {
         "symbol": "指数または ETF のコード。例：`\"HSI.HK\"`、`\"QQQ.US\"`"
       }
