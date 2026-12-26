@@ -12,6 +12,7 @@
   <a href="https://glama.ai/mcp/servers/longbridge/longbridge-mcp"><img alt="longbridge-mcp MCP server" src="https://glama.ai/mcp/servers/longbridge/longbridge-mcp/badges/score.svg"></a>
   <a href="https://github.com/longbridge/longbridge-mcp/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <a href="https://longbridge.com"><img alt="Longbridge" src="https://img.shields.io/badge/brokerage-Longbridge-ffe000?labelColor=000"></a>
+  <a href="https://www.tensorblock.co/mcp/servers/github-longbridge-longbridge-mcp-7482daa0"><img src="https://mcp-index.tensorblock.co/v1/servers/github-longbridge-longbridge-mcp-7482daa0/badge.svg" alt="Indexed on TensorBlock MCP Index" /></a>
 </p>
 
 Official MCP server for the [Longbridge](https://longbridge.com) brokerage. **205 tools** across real-time quotes, options, order routing, fundamentals, analyst ratings, calendars, IPO, price alerts, DCA plans, grid trading, portfolio analytics and community sharelists — covering **US, HK and A-share markets**. Real-time quotes for Singapore securities are not available through this server (as for the Longbridge API and CLI); use the Longbridge app or desktop client for SG quotes. Built with Rust using [rmcp](https://github.com/anthropics/rmcp) and [axum](https://github.com/tokio-rs/axum).
