@@ -440,6 +440,10 @@ fn main() -> anyhow::Result<()> {
 }
 
 async fn serve() -> anyhow::Result<()> {
+    // rustls 0.23.48 deprecated the ring provider because it lacks
+    // post-quantum key exchange; switching to aws-lc-rs is a separate change
+    // (it needs a C toolchain for the static musl release builds).
+    #[allow(deprecated)]
     rustls::crypto::ring::default_provider()
         .install_default()
         .expect("failed to install rustls crypto provider");
