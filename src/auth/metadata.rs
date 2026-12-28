@@ -1,8 +1,9 @@
 use std::sync::{Arc, LazyLock};
 
-use axum::extract::State;
-use axum::http::HeaderMap;
-use axum::response::Json;
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, header};
+use axum::middleware::Next;
+use axum::response::{Json, Response};
 use serde::Serialize;
 
 use crate::auth::AppState;
@@ -76,19 +77,128 @@ fn trusted_forwarded_domains() -> Vec<String> {
     domains
 }
 
-/// Whether `host` (optionally with `:port`) is one of `domains` or a
-/// subdomain of one, compared case-insensitively.
-fn is_trusted_forwarded_host(host: &str, domains: &[String]) -> bool {
-    let name = host
-        .rsplit_once(':')
-        .filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit()))
-        .map_or(host, |(name, _)| name)
-        .trim_end_matches('.')
-        .to_ascii_lowercase();
+/// `Vary` value for responses whose content depends on the request's host
+/// headers (see [`public_url_from_headers`]).
+const HOST_DEPENDENT_VARY: &str = "Host, X-Forwarded-Host, X-Forwarded-Proto";
+
+/// Headers for responses built from [`public_url_from_headers`]: never cache
+/// them, and if a cache does, key it on the headers the URL came from.
+pub(crate) const HOST_DEPENDENT_HEADERS: [(HeaderName, &str); 2] = [
+    (header::CACHE_CONTROL, "no-store"),
+    (header::VARY, HOST_DEPENDENT_VARY),
+];
+
+/// Middleware adding [`HOST_DEPENDENT_HEADERS`] to every response.
+pub(crate) async fn host_dependent_headers(req: Request, next: Next) -> Response {
+    let mut response = next.run(req).await;
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(header::VARY, HeaderValue::from_static(HOST_DEPENDENT_VARY));
+    response
+}
+
+/// A syntactically valid `host[:port]` authority taken from a request header.
+struct HostAuthority<'a> {
+    /// The full value as received, safe to place after `scheme://`.
+    authority: &'a str,
+    /// Lowercased hostname without port or trailing dot (IPv6 keeps brackets).
+    name: String,
+}
+
+/// Parses `value` as `hostname[:port]` (or `[ipv6][:port]`) and nothing else.
+///
+/// Anything that could change how the URL built from it is parsed — a path,
+/// userinfo, query, fragment, whitespace, backslash or any other character
+/// outside the hostname alphabet — makes the whole value invalid.
+fn parse_host_authority(value: &str) -> Option<HostAuthority<'_>> {
+    if value.is_empty() || value.len() > 255 {
+        return None;
+    }
+    let (name, port) = if let Some(rest) = value.strip_prefix('[') {
+        let (inner, after) = rest.split_once(']')?;
+        let valid_ipv6 = !inner.is_empty()
+            && inner.contains(':')
+            && inner
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.');
+        if !valid_ipv6 {
+            return None;
+        }
+        let port = match after {
+            "" => None,
+            _ => Some(after.strip_prefix(':')?),
+        };
+        (&value[..inner.len() + 2], port)
+    } else {
+        match value.split_once(':') {
+            Some((name, port)) => (name, Some(port)),
+            None => (value, None),
+        }
+    };
+    if let Some(port) = port {
+        let valid_port = !port.is_empty()
+            && port.len() <= 5
+            && port.chars().all(|c| c.is_ascii_digit())
+            && port.parse::<u32>().is_ok_and(|p| p <= 65535);
+        if !valid_port {
+            return None;
+        }
+    }
+    if !name.starts_with('[') {
+        let trimmed = name.strip_suffix('.').unwrap_or(name);
+        let valid_name = !trimmed.is_empty()
+            && trimmed.split('.').all(|label| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            });
+        if !valid_name {
+            return None;
+        }
+    }
+    Some(HostAuthority {
+        authority: value,
+        name: name.trim_end_matches('.').to_ascii_lowercase(),
+    })
+}
+
+/// Whether `name` (a lowercased hostname from [`parse_host_authority`]) is
+/// one of `domains` or a subdomain of one on a label boundary.
+fn is_trusted_domain(name: &str, domains: &[String]) -> bool {
     domains.iter().any(|domain| {
         let domain = domain.trim_end_matches('.').to_ascii_lowercase();
-        name == domain || name.ends_with(&format!(".{domain}"))
+        !domain.is_empty()
+            && (name == domain
+                || name
+                    .strip_suffix(domain.as_str())
+                    .is_some_and(|prefix| prefix.ends_with('.')))
     })
+}
+
+/// The scheme from `X-Forwarded-Proto`: its first comma-separated value when
+/// that is `http` or `https` (any case), otherwise `fallback`.
+fn forwarded_scheme(headers: &HeaderMap, fallback: &'static str) -> &'static str {
+    let first = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(str::trim);
+    match first {
+        Some(p) if p.eq_ignore_ascii_case("https") => "https",
+        Some(p) if p.eq_ignore_ascii_case("http") => "http",
+        Some(p) => {
+            tracing::warn!(
+                x_forwarded_proto = p,
+                "ignoring X-Forwarded-Proto that is not http or https"
+            );
+            fallback
+        }
+        None => fallback,
+    }
 }
 
 /// Public URL resolved for a request, plus whether the host was asserted
@@ -119,7 +229,11 @@ pub(crate) struct PublicUrl {
 ///      direct connections; may be the internal backend host behind a proxy).
 ///   4. Falls back to `fallback` (`--base-url`) when all are absent.
 ///
-/// Scheme priority: `X-Forwarded-Proto` → scheme of `--base-url`.
+/// Every host value must parse as a bare `hostname[:port]`; a malformed
+/// `X-Forwarded-Host` or `Host` makes the whole result `fallback`.
+///
+/// Scheme priority: `X-Forwarded-Proto` (only `http`/`https`) → scheme of
+/// `--base-url`.
 pub(crate) fn public_url_from_headers(headers: &HeaderMap, fallback: &str) -> PublicUrl {
     resolve_public_url(
         headers,
@@ -142,10 +256,11 @@ fn resolve_public_url(
     } else {
         "http"
     };
-    let scheme = headers
-        .get("x-forwarded-proto")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or(fallback_scheme);
+    let scheme = forwarded_scheme(headers, fallback_scheme);
+    let configured = || PublicUrl {
+        url: fallback.to_string(),
+        via_global_entry: false,
+    };
 
     let x_host = headers
         .get("x-host")
@@ -154,42 +269,57 @@ fn resolve_public_url(
         .filter(|h| !h.is_empty());
     if let Some(host) = x_host
         && allowed_x_hosts.iter().any(|a| a.eq_ignore_ascii_case(host))
+        && let Some(host) = parse_host_authority(host)
     {
         return PublicUrl {
-            url: format!("{scheme}://{host}"),
+            url: format!("{scheme}://{}", host.authority),
             via_global_entry: true,
         };
     }
 
+    // A value that is not visible ASCII is kept (as a non-host placeholder)
+    // so it counts as malformed rather than absent.
     let forwarded_host = headers
         .get("x-forwarded-host")
+        .map(|v| v.to_str().unwrap_or("\u{fffd}").trim())
+        .filter(|h| !h.is_empty());
+    if let Some(raw) = forwarded_host {
+        let Some(host) = parse_host_authority(raw) else {
+            // No proxy produces this; answer only with configured values.
+            tracing::warn!(
+                x_forwarded_host = raw,
+                "malformed X-Forwarded-Host; using the configured base URL"
+            );
+            return configured();
+        };
+        if is_trusted_domain(&host.name, trusted_forwarded_domains) {
+            return PublicUrl {
+                url: format!("{scheme}://{}", host.authority),
+                via_global_entry: false,
+            };
+        }
+        // A legitimate gateway on a new domain lands here too; the fix is to
+        // add it to LONGBRIDGE_TRUSTED_FORWARDED_DOMAINS.
+        tracing::warn!(
+            x_forwarded_host = raw,
+            "ignoring X-Forwarded-Host outside trusted domains; using Host"
+        );
+    }
+
+    let Some(host) = headers
+        .get(header::HOST)
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
         .filter(|h| !h.is_empty())
-        .filter(|h| {
-            let trusted = is_trusted_forwarded_host(h, trusted_forwarded_domains);
-            if !trusted {
-                // A legitimate gateway on a new domain lands here too; the
-                // fix is to add it to LONGBRIDGE_TRUSTED_FORWARDED_DOMAINS.
-                tracing::warn!(
-                    x_forwarded_host = h,
-                    "ignoring X-Forwarded-Host outside trusted domains; using Host"
-                );
-            }
-            trusted
-        });
-    let Some(host) = forwarded_host.or_else(|| {
-        headers
-            .get(axum::http::header::HOST)
-            .and_then(|v| v.to_str().ok())
-    }) else {
-        return PublicUrl {
-            url: fallback.to_string(),
-            via_global_entry: false,
-        };
+    else {
+        return configured();
+    };
+    let Some(host) = parse_host_authority(host) else {
+        tracing::warn!(host, "malformed Host header; using the configured base URL");
+        return configured();
     };
     PublicUrl {
-        url: format!("{scheme}://{host}"),
+        url: format!("{scheme}://{}", host.authority),
         via_global_entry: false,
     }
 }
@@ -400,6 +530,10 @@ mod tests {
         allow(TRUSTED_FORWARDED_DOMAINS)
     }
 
+    fn is_trusted_forwarded_host(host: &str, domains: &[String]) -> bool {
+        parse_host_authority(host).is_some_and(|h| is_trusted_domain(&h.name, domains))
+    }
+
     #[test]
     fn x_host_in_allowlist_wins_over_rewritten_host() {
         // Mirrors the production chain: the DC ingress has rewritten Host/XFH
@@ -529,6 +663,176 @@ mod tests {
                 "forged host leaked into {endpoint}"
             );
         }
+    }
+
+    #[test]
+    fn malformed_forwarded_host_uses_configured_base_url() {
+        for forged in [
+            "attacker.example/.longbridge.cn",
+            "attacker.example#.longbridge.cn",
+            "attacker.example?.longbridge.cn",
+            "user@mcp.longbridge.cn",
+            "attacker.example\\.longbridge.cn",
+            "attacker.example .longbridge.cn",
+            "mcp.longbridge.cn/path",
+            "mcp.longbridge.cn:99999",
+            "mcp.longbridge.cn:",
+            "mcp.longbridge.cn, attacker.example",
+            "mcp..longbridge.cn",
+        ] {
+            let h = headers(&[
+                ("x-forwarded-host", forged),
+                ("host", "mcp.longbridge.cn"),
+                ("x-forwarded-proto", "https"),
+            ]);
+            let got = resolve_public_url(&h, BASE, &[], &trusted());
+            assert_eq!(got.url, BASE, "malformed XFH {forged:?}");
+            assert!(!got.via_global_entry);
+        }
+    }
+
+    #[test]
+    fn malformed_host_header_uses_configured_base_url() {
+        for forged in ["attacker.example/#", "a@b", "a b", "a<b>"] {
+            let h = headers(&[("host", forged), ("x-forwarded-proto", "https")]);
+            assert_eq!(
+                resolve_public_url(&h, BASE, &[], &trusted()).url,
+                BASE,
+                "malformed Host {forged:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_forwarded_proto_uses_configured_scheme() {
+        for proto in [
+            "https://attacker.example/#",
+            "javascript",
+            "ftp",
+            "https:",
+            "",
+        ] {
+            let h = headers(&[("host", "mcp.longbridge.cn"), ("x-forwarded-proto", proto)]);
+            assert_eq!(
+                resolve_public_url(&h, "http://localhost:8000", &[], &trusted()).url,
+                "http://mcp.longbridge.cn",
+                "proto {proto:?}"
+            );
+            assert_eq!(
+                resolve_public_url(&h, BASE, &[], &trusted()).url,
+                "https://mcp.longbridge.cn",
+                "proto {proto:?}"
+            );
+        }
+        for (proto, expected) in [
+            ("HTTPS", "https"),
+            ("Http", "http"),
+            ("https, http", "https"),
+            (" http ,https", "http"),
+        ] {
+            let h = headers(&[("host", "mcp.longbridge.cn"), ("x-forwarded-proto", proto)]);
+            assert_eq!(
+                resolve_public_url(&h, BASE, &[], &trusted()).url,
+                format!("{expected}://mcp.longbridge.cn"),
+                "proto {proto:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn legitimate_forwarded_subdomains_are_still_honoured() {
+        for host in [
+            "x.longbridge.cn",
+            "openapi.longbridge.cn",
+            "a.b.longbridge.com:8443",
+            "longbridge.xyz",
+        ] {
+            let h = headers(&[
+                ("x-forwarded-host", host),
+                ("host", "backend.internal"),
+                ("x-forwarded-proto", "https"),
+            ]);
+            assert_eq!(
+                resolve_public_url(&h, BASE, &[], &trusted()).url,
+                format!("https://{host}")
+            );
+        }
+        let h = headers(&[
+            ("x-forwarded-host", "evil-longbridge.cn"),
+            ("host", "mcp.longbridge.cn"),
+            ("x-forwarded-proto", "https"),
+        ]);
+        assert_eq!(
+            resolve_public_url(&h, BASE, &[], &trusted()).url,
+            "https://mcp.longbridge.cn"
+        );
+    }
+
+    #[test]
+    fn host_authority_parsing() {
+        for valid in [
+            "localhost",
+            "127.0.0.1:8000",
+            "mcp.longbridge.com.",
+            "[::1]",
+            "[::1]:8000",
+            "a-b.example:65535",
+        ] {
+            assert!(parse_host_authority(valid).is_some(), "{valid}");
+        }
+        for invalid in [
+            "",
+            "a/b",
+            "a@b",
+            "a#b",
+            "a?b",
+            "a\\b",
+            "a b",
+            "a\tb",
+            "-a.example",
+            "a.example:0x1",
+            "[::1",
+            "[::1]x",
+            "[zz::1]",
+            "a:1:2",
+            "\u{fffd}",
+        ] {
+            assert!(parse_host_authority(invalid).is_none(), "{invalid:?}");
+        }
+        assert_eq!(
+            parse_host_authority("MCP.Longbridge.CN.:443")
+                .expect("valid host")
+                .name,
+            "mcp.longbridge.cn"
+        );
+    }
+
+    /// End-to-end through the metadata handler: malformed host or scheme
+    /// headers leave only configured values in the advertised endpoints.
+    #[tokio::test]
+    async fn malformed_forwarding_headers_never_reach_oauth_metadata() {
+        let h = headers(&[
+            ("x-forwarded-host", "attacker.example/.longbridge.cn"),
+            ("host", "mcp.longbridge.cn"),
+            ("x-forwarded-proto", "https://attacker.example/#"),
+        ]);
+        let state = Arc::new(AppState {
+            base_url: BASE.to_string(),
+        });
+        let Json(metadata) = authorization_server_metadata(State(state.clone()), h).await;
+        assert_eq!(metadata.issuer, BASE);
+        assert_eq!(
+            metadata.authorization_endpoint,
+            format!("{BASE}/oauth2/authorize")
+        );
+
+        let h = headers(&[
+            ("host", "mcp.longbridge.cn"),
+            ("x-forwarded-proto", "https://attacker.example/#"),
+        ]);
+        let Json(metadata) = authorization_server_metadata(State(state), h).await;
+        assert_eq!(metadata.issuer, "https://mcp.longbridge.cn");
+        assert!(!metadata.token_endpoint.contains("attacker"));
     }
 
     #[test]

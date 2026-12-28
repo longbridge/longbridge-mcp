@@ -7,6 +7,8 @@ use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
+use crate::auth::metadata::{HOST_DEPENDENT_HEADERS, public_url_from_headers};
+
 /// Treat a token as expired this many seconds before its `exp`, so a request
 /// doesn't pass here and then expire on its way upstream.
 const EXPIRY_SKEW_SECS: i64 = 30;
@@ -191,7 +193,7 @@ pub async fn mcp_auth_layer(
     mode: AuthMode,
     restricted: Option<RestrictedVersion>,
 ) -> Response {
-    let resource = crate::auth::metadata::public_url_from_headers(req.headers(), base_url).url;
+    let resource = public_url_from_headers(req.headers(), base_url).url;
     // A restricted endpoint points at its own RFC 9728 resource-specific
     // metadata so clients bind the OAuth flow to the endpoint resource URL.
     let metadata_path = match restricted {
@@ -235,6 +237,7 @@ pub async fn mcp_auth_layer(
                     return (
                         StatusCode::UNAUTHORIZED,
                         [("WWW-Authenticate", challenge.as_str())],
+                        HOST_DEPENDENT_HEADERS,
                         "access token expired",
                     )
                         .into_response();
@@ -278,6 +281,7 @@ pub async fn mcp_auth_layer(
                 return (
                     StatusCode::UNAUTHORIZED,
                     [("WWW-Authenticate", www_authenticate.as_str())],
+                    HOST_DEPENDENT_HEADERS,
                     "missing or invalid Authorization header",
                 )
                     .into_response();
