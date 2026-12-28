@@ -17,7 +17,7 @@ use rmcp::model::CallToolResult;
 use rmcp::schemars::JsonSchema;
 use rmcp::serde::Deserialize;
 
-use crate::error::Error;
+use crate::error::{Error, LogSafe};
 use crate::serialize::{strip_nulls, strip_trailing_zeros};
 use crate::tools::support::confirm::{Confirmer, Decision};
 use crate::tools::support::dry_run;
@@ -1300,10 +1300,10 @@ async fn resolve_fill_sides<Q, QFut, QErr, D, DFut, DErr>(
 where
     Q: Fn(FillSideQuery) -> QFut,
     QFut: Future<Output = Result<UsPages<serde_json::Value>, QErr>>,
-    QErr: std::fmt::Display,
+    QErr: LogSafe,
     D: Fn(String) -> DFut,
     DFut: Future<Output = Result<Option<OrderSide>, DErr>>,
-    DErr: std::fmt::Display,
+    DErr: LogSafe,
 {
     let mut symbol_of: HashMap<&str, &str> = HashMap::new();
     let unmatched: Vec<&str> = executions
@@ -1326,7 +1326,7 @@ where
             Ok(pages) => pages,
             Err(err) => {
                 tracing::warn!(
-                    error = %err,
+                    error = %err.log_safe(),
                     "US order query for fill sides failed; leaving sides unresolved"
                 );
                 return HashMap::new();
@@ -1366,7 +1366,7 @@ where
                         sides.extend(us_align::order_sides(&pages.items));
                     }
                     Err(err) => tracing::warn!(
-                        error = %err,
+                        error = %err.log_safe(),
                         "symbol-filtered US order query for fill sides failed"
                     ),
                 }
@@ -1404,7 +1404,7 @@ where
             Ok(None) => {}
             Err(err) => tracing::warn!(
                 order_id = %id,
-                error = %err,
+                error = %err.log_safe(),
                 "US order detail lookup for a fill side failed"
             ),
         }
@@ -3182,6 +3182,46 @@ mod tests {
             None,
             "another action is unresolved"
         );
+    }
+
+    #[tokio::test]
+    async fn fill_side_failures_are_logged_without_the_upstream_body() {
+        use longbridge::httpclient::HttpClientError;
+
+        use crate::test_support::{UPSTREAM_BODY_MARKER, capture_logs, upstream_error_with_body};
+
+        let fills = v1_us_fills();
+        let ((), logged) = capture_logs(async {
+            resolve_fill_sides(
+                &fills,
+                Some(any_query()),
+                |_| async { Err::<UsPages<Value>, _>(upstream_error_with_body()) },
+                |_| -> Ready<Result<Option<OrderSide>, HttpClientError>> {
+                    panic!("no detail lookup runs after a failed order query")
+                },
+            )
+            .await;
+            resolve_fill_sides(
+                &fills,
+                None,
+                |_| -> Ready<Result<UsPages<Value>, HttpClientError>> {
+                    panic!("no order query runs without a query")
+                },
+                |_| async { Err::<Option<OrderSide>, _>(upstream_error_with_body()) },
+            )
+            .await;
+        })
+        .await;
+        assert!(
+            logged.contains("US order query for fill sides failed"),
+            "{logged}"
+        );
+        assert!(
+            logged.contains("US order detail lookup for a fill side failed"),
+            "{logged}"
+        );
+        assert!(logged.contains("trace-log"), "{logged}");
+        assert!(!logged.contains(UPSTREAM_BODY_MARKER), "{logged}");
     }
 
     #[tokio::test]

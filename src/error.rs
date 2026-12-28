@@ -1,3 +1,4 @@
+use longbridge::httpclient::HttpClientError;
 use rmcp::model::ErrorData as McpError;
 
 #[derive(Debug, thiserror::Error)]
@@ -48,21 +49,67 @@ pub enum Error {
 /// above, though, so treat that as "not yet found unsafe" rather than
 /// "verified safe.")
 pub(crate) fn sanitize_longbridge_error(err: &longbridge::Error) -> String {
-    use longbridge::httpclient::HttpClientError;
     match err {
-        longbridge::Error::HttpClient(HttpClientError::UnexpectedHttpResponse {
-            status,
-            trace_id,
-            ..
-        }) => format!(
-            "unexpected HTTP response: status={status}, trace_id={trace_id} (body omitted — unparseable as an OpenAPI response, likely a gateway or proxy error)"
-        ),
-        longbridge::Error::HttpClient(HttpClientError::DeserializeResponseBody(_)) => {
-            "response body did not match the expected shape (details omitted — the \
-             deserialize error can embed the raw offending value)"
-                .to_string()
+        longbridge::Error::HttpClient(http) => {
+            redact_http_client_error(http).unwrap_or_else(|| err.to_string())
         }
         _ => err.to_string(),
+    }
+}
+
+/// [`sanitize_longbridge_error`] for a bare [`HttpClientError`], as returned
+/// by requests sent through the SDK's HTTP client directly.
+pub(crate) fn sanitize_http_client_error(err: &HttpClientError) -> String {
+    redact_http_client_error(err).unwrap_or_else(|| err.to_string())
+}
+
+/// The replacement text for the [`HttpClientError`] variants whose `Display`
+/// can carry upstream response content, or `None` for the others.
+fn redact_http_client_error(err: &HttpClientError) -> Option<String> {
+    match err {
+        HttpClientError::UnexpectedHttpResponse {
+            status, trace_id, ..
+        } => Some(format!(
+            "unexpected HTTP response: status={status}, trace_id={trace_id} (body omitted — unparseable as an OpenAPI response, likely a gateway or proxy error)"
+        )),
+        HttpClientError::DeserializeResponseBody(_) => Some(
+            "response body did not match the expected shape (details omitted — the \
+             deserialize error can embed the raw offending value)"
+                .to_string(),
+        ),
+        _ => None,
+    }
+}
+
+/// An error rendered for logs without upstream response content. Log an
+/// upstream error through this rather than its `Display`.
+pub(crate) trait LogSafe {
+    /// The text to log for this error.
+    fn log_safe(&self) -> String;
+}
+
+impl LogSafe for longbridge::Error {
+    fn log_safe(&self) -> String {
+        sanitize_longbridge_error(self)
+    }
+}
+
+impl LogSafe for HttpClientError {
+    fn log_safe(&self) -> String {
+        sanitize_http_client_error(self)
+    }
+}
+
+impl LogSafe for McpError {
+    fn log_safe(&self) -> String {
+        self.message.to_string()
+    }
+}
+
+#[cfg(test)]
+impl LogSafe for String {
+    fn log_safe(&self) -> String {
+        self.clone()
     }
 }
 

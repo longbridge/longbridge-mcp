@@ -2,8 +2,11 @@
 //! sections. This file only compiles under `#[cfg(test)]` (see the `mod`
 //! declaration in `main.rs`), so it never ships in a release binary.
 
+use std::future::Future;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
+
+use longbridge::httpclient::HttpClientError;
 
 /// A `Write` sink a `tracing_subscriber::fmt` layer can write into, whose
 /// contents a test can then read back and assert on.
@@ -44,3 +47,36 @@ impl Write for SharedBuffer {
 /// tripping `clippy::await_holding_lock`.
 pub(crate) static LOG_CAPTURE_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
     std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+
+/// Runs `future` with a capturing `tracing` subscriber installed on this
+/// thread (holding [`LOG_CAPTURE_LOCK`]) and returns its output and the log.
+pub(crate) async fn capture_logs<F>(future: F) -> (F::Output, String)
+where
+    F: Future,
+{
+    let _lock = LOG_CAPTURE_LOCK.lock().await;
+    let buffer = SharedBuffer::default();
+    let writer = buffer.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_ansi(false)
+        .without_time()
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    tracing::callsite::rebuild_interest_cache();
+    let output = future.await;
+    (output, buffer.contents())
+}
+
+/// Marker carried by [`upstream_error_with_body`]'s response body.
+pub(crate) const UPSTREAM_BODY_MARKER: &str = "UPSTREAM-BODY-7f3a";
+
+/// An SDK error whose `Display` embeds a raw upstream response body.
+pub(crate) fn upstream_error_with_body() -> HttpClientError {
+    HttpClientError::UnexpectedHttpResponse {
+        status: reqwest::StatusCode::BAD_GATEWAY,
+        trace_id: "trace-log".to_string(),
+        headers: Box::new(reqwest::header::HeaderMap::new()),
+        body: format!("<html>{UPSTREAM_BODY_MARKER}</html>"),
+    }
+}
