@@ -8,6 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use longbridge::httpclient::HttpClientError;
 
+use crate::error::LogSafe;
+
 /// A `Write` sink a `tracing_subscriber::fmt` layer can write into, whose
 /// contents a test can then read back and assert on.
 #[derive(Clone, Default)]
@@ -78,5 +80,12 @@ pub(crate) fn upstream_error_with_body() -> HttpClientError {
         trace_id: "trace-log".to_string(),
         headers: Box::new(reqwest::header::HeaderMap::new()),
         body: format!("<html>{UPSTREAM_BODY_MARKER}</html>"),
+    }
+}
+
+/// Lets tests stand in plain strings for upstream errors.
+impl LogSafe for String {
+    fn log_safe(&self) -> String {
+        self.clone()
     }
 }

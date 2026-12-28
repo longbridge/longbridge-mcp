@@ -106,13 +106,6 @@ impl LogSafe for McpError {
     }
 }
 
-#[cfg(test)]
-impl LogSafe for String {
-    fn log_safe(&self) -> String {
-        self.clone()
-    }
-}
-
 impl From<longbridge::Error> for Error {
     fn from(err: longbridge::Error) -> Self {
         Self::Longbridge(Box::new(err))
