@@ -2617,10 +2617,17 @@ fn tools_agent_endpoint() -> &'static [rmcp::model::Tool] {
     AGENT.get_or_init(|| {
         all_tools_cached()
             .iter()
-            .filter(|t| t.name == AUTHENTICATE_TOOL_NAME)
+            .filter(|t| is_unauthenticated_agent_tool(&t.name))
             .cloned()
             .collect()
     })
+}
+
+/// Whether a token-less request on `/agent` may list and call tool `name`.
+/// Shared by `list_tools` (via [`tools_agent_endpoint`]) and `call_tool`, so a
+/// tool hidden from such a session is also un-callable by name.
+fn is_unauthenticated_agent_tool(name: &str) -> bool {
+    name == AUTHENTICATE_TOOL_NAME
 }
 
 /// Endpoint version bit flags used by [`TOOL_ENDPOINTS`].
@@ -8130,6 +8137,24 @@ impl ServerHandler for Longbridge {
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
         let client = client_bucket_from_context(&context);
+        // A token-less `/agent` session sees only `authenticate` in
+        // `tools/list`; every other tool is refused by name too.
+        if is_agent_endpoint(&context)
+            && !is_authenticated(&context)
+            && !is_unauthenticated_agent_tool(request.name.as_ref())
+        {
+            return Ok(CallToolResponse::from(rejected_call(
+                &request.name,
+                client,
+                format!(
+                    "Not authenticated. Tool `{}` needs a signed-in session: call the \
+                     `authenticate` tool first, or connect with an `Authorization: Bearer \
+                     <token>` header obtained via the OAuth flow.",
+                    request.name
+                ),
+                serde_json::json!({ "error_code": "tool_not_on_endpoint" }),
+            )));
+        }
         let mut clamps = Vec::new();
         // Rewrite non-canonical US index spellings (`SPX.US`, `^GSPC.US`, …) to
         // the dotted form upstream accepts, so they don't fail as invalid symbols.

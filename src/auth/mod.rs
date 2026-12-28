@@ -756,6 +756,43 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     }
 
+    async fn agent_rpc(body: serde_json::Value) -> String {
+        let response = router()
+            .oneshot(mcp_post(Body::from(body.to_string())))
+            .await
+            .expect("router should respond");
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .expect("body");
+        let body = String::from_utf8_lossy(&body).into_owned();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    }
+
+    /// Without a token, `/agent` refuses by name every tool it hides from
+    /// `tools/list`, rather than running it.
+    #[tokio::test]
+    async fn unauthenticated_agent_can_only_call_listed_tools() {
+        let listed = agent_rpc(serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}
+        }))
+        .await;
+        assert!(listed.contains("\"authenticate\""), "{listed}");
+        assert!(!listed.contains("\"now\""), "{listed}");
+
+        for name in ["now", "fx_rate"] {
+            let called = agent_rpc(serde_json::json!({
+                "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": {"name": name, "arguments": {}}
+            }))
+            .await;
+            assert!(called.contains("tool_not_on_endpoint"), "{name}: {called}");
+            assert!(called.contains("Not authenticated"), "{name}: {called}");
+            assert!(called.contains("\"isError\":true"), "{name}: {called}");
+        }
+    }
+
     /// `/oauth2/authorize` must be routed to the redirect handler, not swallowed
     /// by the Bearer-protected root MCP fallback, and the redirect must not be
     /// cacheable at the edge.
