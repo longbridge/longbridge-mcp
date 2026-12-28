@@ -1045,7 +1045,7 @@ mod search;
 mod sharelist;
 mod signal;
 mod statement;
-mod support;
+pub(crate) mod support;
 
 /// What this connection may see of the skills served over MCP: mutating
 /// skills are hidden on the read-only endpoint, and the account's data center

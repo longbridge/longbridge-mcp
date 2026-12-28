@@ -1148,7 +1148,7 @@ mod tests {
         assert_eq!(
             response.headers().get(header::VARY),
             Some(&header::HeaderValue::from_static(
-                "Host, X-Forwarded-Host, X-Forwarded-Proto"
+                "Host, X-Host, X-Forwarded-Host, X-Forwarded-Proto"
             )),
             "{what}"
         );
@@ -1179,7 +1179,7 @@ mod tests {
         let html = String::from_utf8_lossy(&body);
         assert!(!html.contains("<script>x</script>"));
         assert!(!html.contains("a.example"));
-        assert!(html.contains("http://127.0.0.1:8000"));
+        assert!(html.contains("http://mcp.longbridge.cn"));
     }
 
     #[tokio::test]
@@ -1203,12 +1203,19 @@ mod tests {
             assert_eq!(response.status(), StatusCode::OK, "{path}");
             assert_host_dependent_headers(&response, path);
         }
+    }
 
+    async fn challenge_for(host: Option<&str>, forwarded_host: &str) -> String {
+        let mut request = Request::post("/mcp")
+            .header("x-forwarded-host", forwarded_host)
+            .header("x-forwarded-proto", "https")
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(host) = host {
+            request = request.header(header::HOST, host);
+        }
         let response = router()
             .oneshot(
-                Request::post("/mcp")
-                    .header(header::HOST, "127.0.0.1:8000")
-                    .header(header::CONTENT_TYPE, "application/json")
+                request
                     .body(Body::from("{}"))
                     .expect("request should build"),
             )
@@ -1216,6 +1223,65 @@ mod tests {
             .expect("router should respond");
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         assert_host_dependent_headers(&response, "401 challenge");
+        response
+            .headers()
+            .get(header::WWW_AUTHENTICATE)
+            .and_then(|v| v.to_str().ok())
+            .expect("401 carries WWW-Authenticate")
+            .to_string()
+    }
+
+    /// The 401 challenge advertises the Host entry (or, without a usable
+    /// Host, the configured URL), never a crafted `X-Forwarded-Host`.
+    #[tokio::test]
+    async fn challenge_ignores_crafted_forwarded_host() {
+        for crafted in ["attacker.example/.longbridge.cn", "attacker.example"] {
+            let challenge = challenge_for(Some("mcp.longbridge.cn"), crafted).await;
+            assert_eq!(
+                challenge,
+                "Bearer resource_metadata=\"https://mcp.longbridge.cn/.well-known/oauth-protected-resource\"",
+                "{crafted}"
+            );
+            let challenge = challenge_for(Some("bad host/#"), crafted).await;
+            assert_eq!(
+                challenge,
+                "Bearer resource_metadata=\"http://127.0.0.1:8000/.well-known/oauth-protected-resource\"",
+                "{crafted}"
+            );
+        }
+    }
+
+    /// Documents, rather than endorses, current behaviour: `/agent` decides
+    /// whether a session is signed in by the presence of a bearer token, not
+    /// its validity, so a junk token skips the unauthenticated gate and the
+    /// call reaches the tool. Upstream rejects such a token on any tool that
+    /// calls OpenAPI; `now` does not, so it runs.
+    #[tokio::test]
+    async fn documents_agent_gate_checks_bearer_presence_not_validity() {
+        let request = Request::post("/agent")
+            .header(header::HOST, "127.0.0.1:8000")
+            .header(header::AUTHORIZATION, "Bearer junk")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .body(Body::from(
+                serde_json::json!({
+                    "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                    "params": {"name": "now", "arguments": {}}
+                })
+                .to_string(),
+            ))
+            .expect("request should build");
+        let response = router()
+            .oneshot(request)
+            .await
+            .expect("router should respond");
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .expect("body");
+        let body = String::from_utf8_lossy(&body);
+        assert!(!body.contains("tool_not_on_endpoint"), "{body}");
+        assert!(body.contains("\"isError\":false"), "{body}");
     }
 
     #[test]
