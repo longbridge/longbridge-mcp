@@ -24,6 +24,7 @@ use serde_json::{Map, Value};
 use time::{Date, Month};
 
 use crate::serialize::{round_decimals, strip_empty_strings};
+use crate::tools::support::iso_date::{YearLast, normalize as normalize_dates};
 
 /// `period_scope` of every `financial_report_latest` response: the figures
 /// accumulate from the start of the fiscal year to the report's period end.
@@ -167,8 +168,10 @@ pub fn normalize_segments(value: &mut Value) {
 /// Drop `business_segments`' `rpt_date` when it is earlier than `fp_end`: a
 /// report cannot be released before its period ends, and upstream often sends
 /// the prior year's release date (MU.US 2027.Q1: fp_end 2026-11-30, rpt_date
-/// 2025-12-17). Both are `yyyy-mm-dd`, so they compare as strings.
+/// 2025-12-17). Upstream sends dates in several shapes (`20261130`, ...),
+/// so they are normalized to `yyyy-mm-dd` first, as every result is later.
 pub fn drop_inconsistent_rpt_date(value: &mut Value) {
+    normalize_dates(value, YearLast::Unknown);
     let Some(obj) = value.as_object_mut() else {
         return;
     };
@@ -285,6 +288,9 @@ const SEGMENT_LISTS: [&str; 2] = ["business", "regionals"];
 /// the series, or its value is zero or negative. The report type is read
 /// from each period's `report`, falling back to `default_report`.
 pub fn segment_history_yoy(value: &mut Value, default_report: Option<&str>) {
+    // Upstream's `date` is not always `yyyy-mm-dd` (e.g. `20260630`); match
+    // periods on the normalized form every result gets anyway.
+    normalize_dates(value, YearLast::Unknown);
     let Some(periods) = value.get_mut("historical").and_then(Value::as_array_mut) else {
         return;
     };
@@ -876,5 +882,50 @@ mod tests {
         let before = value.clone();
         attach_pe_ttm(&mut value, &HashMap::new());
         assert_eq!(value, before, "empty map is a no-op");
+    }
+
+    #[test]
+    fn compact_upstream_dates_still_match_periods() {
+        let mut value = json!({"historical": [
+            {"date": "20250630", "report": "qf", "total": "100", "business": [{"id": "1", "name": "A", "value": "100"}]},
+            {"date": "20250930", "report": "qf", "total": "110", "business": [{"id": "1", "name": "A", "value": "110"}]},
+            {"date": "20251231", "report": "qf", "total": "120", "business": [{"id": "1", "name": "A", "value": "120"}]},
+            {"date": "20260331", "report": "qf", "total": "130", "business": [{"id": "1", "name": "A", "value": "130"}]},
+            {"date": "20260630", "report": "qf", "total": "150", "business": [{"id": "1", "name": "A", "value": "150"}]}
+        ]});
+        segment_history_yoy(&mut value, Some("qf"));
+        let last = &value["historical"][4];
+        assert_eq!(
+            last["date"],
+            json!("2026-06-30"),
+            "date normalized before matching"
+        );
+        assert_eq!(
+            last["yoy"],
+            json!("0.5"),
+            "total yoy matched a year back: {last}"
+        );
+        assert_eq!(
+            last["business"][0]["qoq"],
+            json!("0.153846"),
+            "segment qoq matched a quarter back: {last}"
+        );
+    }
+
+    #[test]
+    fn compact_rpt_date_before_period_end_is_dropped() {
+        let mut value = json!({"fp_end": "20261130", "rpt_date": "20251217"});
+        drop_inconsistent_rpt_date(&mut value);
+        assert!(
+            value.get("rpt_date").is_none(),
+            "compact dates compared after normalizing: {value}"
+        );
+        let mut later = json!({"fp_end": "20261130", "rpt_date": "20261217"});
+        drop_inconsistent_rpt_date(&mut later);
+        assert_eq!(
+            later["rpt_date"],
+            json!("2026-12-17"),
+            "a consistent date is kept: {later}"
+        );
     }
 }
