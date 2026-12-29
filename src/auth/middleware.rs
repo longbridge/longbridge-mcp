@@ -196,14 +196,18 @@ pub async fn mcp_auth_layer(
     mode: AuthMode,
     restricted: Option<RestrictedVersion>,
 ) -> Response {
-    let resource = public_url_from_headers(req.headers(), base_url).url;
-    // A restricted endpoint points at its own RFC 9728 resource-specific
-    // metadata so clients bind the OAuth flow to the endpoint resource URL.
-    let metadata_path = match restricted {
-        Some(version) => version.metadata_path(),
-        None => "/.well-known/oauth-protected-resource",
+    // Built only for a 401: resolving the public URL validates (and may warn
+    // about) the forwarding headers, which authenticated calls don't need.
+    let www_authenticate = |req: &Request| {
+        let resource = public_url_from_headers(req.headers(), base_url).url;
+        // A restricted endpoint points at its own RFC 9728 resource-specific
+        // metadata so clients bind the OAuth flow to the endpoint resource URL.
+        let metadata_path = match restricted {
+            Some(version) => version.metadata_path(),
+            None => "/.well-known/oauth-protected-resource",
+        };
+        format!("Bearer resource_metadata=\"{resource}{metadata_path}\"")
     };
-    let www_authenticate = format!("Bearer resource_metadata=\"{resource}{metadata_path}\"");
 
     let bearer_token = req
         .headers()
@@ -235,7 +239,8 @@ pub async fn mcp_auth_layer(
             match mode {
                 AuthMode::Required => {
                     let challenge = format!(
-                        "{www_authenticate}, error=\"invalid_token\", error_description=\"The access token expired\""
+                        "{}, error=\"invalid_token\", error_description=\"The access token expired\"",
+                        www_authenticate(&req)
                     );
                     return (
                         StatusCode::UNAUTHORIZED,
@@ -283,7 +288,7 @@ pub async fn mcp_auth_layer(
                 );
                 return (
                     StatusCode::UNAUTHORIZED,
-                    [("WWW-Authenticate", www_authenticate.as_str())],
+                    [("WWW-Authenticate", www_authenticate(&req).as_str())],
                     HOST_DEPENDENT_HEADERS,
                     "missing or invalid Authorization header",
                 )
@@ -539,6 +544,26 @@ mod tests {
             logged.contains("test-client/1.0"),
             "expected the User-Agent in the log: {logged}"
         );
+    }
+
+    /// Forwarding headers are only resolved for a 401, so a gateway that
+    /// always sends a malformed one does not cause a warning per call.
+    #[tokio::test]
+    async fn authenticated_request_with_malformed_forwarding_headers_logs_no_warning() {
+        let (response, logged) = capture_logs(|| {
+            router().oneshot(
+                axum::http::Request::builder()
+                    .uri("/mcp")
+                    .header("Authorization", "Bearer opaque-token")
+                    .header("x-forwarded-host", "a.example/.longbridge.cn")
+                    .header("x-forwarded-proto", "https://a.example/#")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+        })
+        .await;
+        assert_eq!(response.expect("router responds").status(), StatusCode::OK);
+        assert!(!logged.contains("WARN"), "{logged}");
     }
 
     /// Caller-supplied values in the rejection log are truncated, so an

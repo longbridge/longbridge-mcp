@@ -59,6 +59,11 @@ pub(crate) static LOG_CAPTURE_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> 
 /// register one of them concurrently and store an interest computed before
 /// this subscriber existed, after `rebuild_interest_cache` below, dropping
 /// the events this test asserts on.
+///
+/// So the code runs twice: keep `make` free of side effects that a second
+/// run would break. Only events emitted on the current thread are captured,
+/// so use it from the default current-thread `#[tokio::test]` and don't
+/// spawn work onto other threads.
 pub(crate) async fn capture_logs<M, F>(make: M) -> (F::Output, String)
 where
     M: Fn() -> F,

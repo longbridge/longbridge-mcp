@@ -10973,7 +10973,6 @@ mod tool_error_tests {
         BACKOFF_DEFAULT, BACKOFF_MAX, BACKOFF_MIN, backoff_delay, error_hint, measured_tool_call,
         tool_error, tool_result,
     };
-    use crate::test_support::SharedBuffer;
     use rmcp::ErrorData as McpError;
     use rmcp::model::CallToolResult;
 
@@ -12075,51 +12074,35 @@ mod tool_error_tests {
 
     #[tokio::test]
     async fn measured_tool_call_logs_failures_only() {
-        let _lock = LOG_CAPTURE_LOCK.lock().await;
-        let buf = SharedBuffer::default();
-        let writer = buf.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(move || writer.clone())
-            .with_ansi(false)
-            .without_time()
-            .finish();
-        // Thread-local default; valid across the `.await`s below because
-        // `#[tokio::test]` defaults to a single-threaded runtime.
-        let _guard = tracing::subscriber::set_default(subscriber);
-        // `tracing`'s per-callsite interest cache is process-global: another
-        // test's thread can reach one of `measured_tool_call`'s log sites
-        // first with no subscriber installed and cache it as disabled
-        // forever, which silently swallows our events under `cargo test`'s
-        // default parallelism. Force a fresh interest computation against
-        // the subscriber we just installed. (Note: this test's own
-        // subscriber has no `payload_guard`, so the off-by-default
-        // `error_detail` target is NOT capped here — that cap is asserted
-        // separately in `logging.rs`'s tests, against the real filter stack.)
-        tracing::callsite::rebuild_interest_cache();
+        // The capturing subscriber has no `payload_guard`, so the
+        // off-by-default `error_detail` target is NOT capped here — that cap
+        // is asserted separately in `logging.rs`'s tests, against the real
+        // filter stack.
+        let ((), logged) = crate::test_support::capture_logs(|| async {
+            // Success logs nothing — volume for successful calls is covered
+            // by the metric recorded alongside, not by a per-call log line.
+            measured_tool_call("logged_ok_tool", "test-params".to_string(), || async {
+                Ok(tool_result(r#"{"ok":true}"#.to_string()))
+            })
+            .await
+            .expect("successful call");
 
-        // Success logs nothing — volume for successful calls is covered by
-        // the metric recorded alongside, not by a per-call log line.
-        measured_tool_call("logged_ok_tool", "test-params".to_string(), || async {
-            Ok(tool_result(r#"{"ok":true}"#.to_string()))
+            measured_tool_call(
+                "logged_failing_tool",
+                "sym=BADSTOCK".to_string(),
+                || async { Err(McpError::internal_error("upstream 500", None)) },
+            )
+            .await
+            .expect("a failing tool must not surface as a protocol error");
+
+            measured_tool_call("logged_bad_params_tool", "sym=???".to_string(), || async {
+                Err(McpError::invalid_params("bad symbol", None))
+            })
+            .await
+            .expect("a failing tool must not surface as a protocol error");
         })
-        .await
-        .expect("successful call");
+        .await;
 
-        measured_tool_call(
-            "logged_failing_tool",
-            "sym=BADSTOCK".to_string(),
-            || async { Err(McpError::internal_error("upstream 500", None)) },
-        )
-        .await
-        .expect("a failing tool must not surface as a protocol error");
-
-        measured_tool_call("logged_bad_params_tool", "sym=???".to_string(), || async {
-            Err(McpError::invalid_params("bad symbol", None))
-        })
-        .await
-        .expect("a failing tool must not surface as a protocol error");
-
-        let logged = buf.contents();
         let lines: Vec<&str> = logged.lines().collect();
         let line_with = |needle: &str, other: &str| -> &str {
             lines

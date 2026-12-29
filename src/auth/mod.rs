@@ -807,6 +807,10 @@ mod tests {
             "params": {"name": "no_such_tool", "arguments": {}}
         }))
         .await;
+        assert!(
+            unknown.contains(r#""error":{"code":-32602,"message":"tool not found"}"#),
+            "{unknown}"
+        );
         assert!(!unknown.contains("not_authenticated"), "{unknown}");
         assert!(!unknown.contains("Not authenticated"), "{unknown}");
     }
@@ -1313,7 +1317,7 @@ mod tests {
             .await
             .expect("body");
         let body = String::from_utf8_lossy(&body);
-        assert!(!body.contains("tool_not_on_endpoint"), "{body}");
+        assert!(!body.contains("not_authenticated"), "{body}");
         assert!(body.contains("\"isError\":false"), "{body}");
     }
 
