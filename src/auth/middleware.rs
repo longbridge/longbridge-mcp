@@ -7,7 +7,10 @@ use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
-use crate::auth::metadata::{HOST_DEPENDENT_HEADERS, public_url_from_headers};
+use crate::auth::metadata::{
+    HOST_DEPENDENT_HEADERS, MAX_LOGGED_HEADER_CHARS, public_url_from_headers,
+};
+use crate::tools::truncate_chars;
 
 /// Treat a token as expired this many seconds before its `exp`, so a request
 /// doesn't pass here and then expire on its way upstream.
@@ -127,7 +130,7 @@ pub async fn public_auth_layer(mut req: Request, next: Next) -> Response {
         .map(str::to_string);
     let Some(token) = token else {
         tracing::info!(
-            path = req.uri().path(),
+            path = %truncate_chars(req.uri().path(), MAX_LOGGED_HEADER_CHARS),
             "public endpoint: rejected request without a bearer token"
         );
         return public_unauthorized("missing bearer token");
@@ -225,8 +228,8 @@ pub async fn mcp_auth_layer(
                 .and_then(|v| v.to_str().ok());
             crate::metrics::record_auth_expired(crate::metrics::classify_client(user_agent));
             tracing::info!(
-                path = req.uri().path(),
-                user_agent = user_agent.unwrap_or(""),
+                path = %truncate_chars(req.uri().path(), MAX_LOGGED_HEADER_CHARS),
+                user_agent = %truncate_chars(user_agent.unwrap_or(""), MAX_LOGGED_HEADER_CHARS),
                 "rejected request: bearer token expired"
             );
             match mode {
@@ -273,9 +276,9 @@ pub async fn mcp_auth_layer(
                     .and_then(|v| v.to_str().ok())
                     .unwrap_or("");
                 tracing::warn!(
-                    path = req.uri().path(),
+                    path = %truncate_chars(req.uri().path(), MAX_LOGGED_HEADER_CHARS),
                     restricted = restricted.map(|v| format!("{v:?}")),
-                    user_agent,
+                    user_agent = %truncate_chars(user_agent, MAX_LOGGED_HEADER_CHARS),
                     "rejected request: missing or invalid Authorization header"
                 );
                 return (
@@ -309,7 +312,7 @@ pub async fn mcp_auth_layer(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::SharedBuffer;
+    use crate::test_support::capture_logs;
     use axum::Router;
     use axum::routing::get;
     use tower::ServiceExt;
@@ -514,36 +517,16 @@ mod tests {
     /// than just checking the response.
     #[tokio::test]
     async fn missing_token_rejection_is_logged() {
-        // Serialize with the other log-capturing tests (in `tools`) so their
-        // `rebuild_interest_cache()` calls can't race this one and drop the
-        // asserted line — see `LOG_CAPTURE_LOCK`'s docs.
-        let _lock = crate::test_support::LOG_CAPTURE_LOCK.lock().await;
-        let buffer = SharedBuffer::default();
-        let writer = buffer.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(move || writer.clone())
-            .with_ansi(false)
-            .without_time()
-            .finish();
-        let _guard = tracing::subscriber::set_default(subscriber);
-        // Same rationale as `measured_tool_call`'s tests: force a fresh
-        // interest computation against the subscriber just installed, since
-        // `tracing`'s per-callsite interest cache is process-global and
-        // another test may have already cached this callsite as disabled.
-        tracing::callsite::rebuild_interest_cache();
-
-        router()
-            .oneshot(
+        let (_, logged) = capture_logs(|| {
+            router().oneshot(
                 axum::http::Request::builder()
                     .uri("/mcp")
                     .header("user-agent", "test-client/1.0")
                     .body(axum::body::Body::empty())
                     .unwrap(),
             )
-            .await
-            .unwrap();
-
-        let logged = buffer.contents();
+        })
+        .await;
         assert!(
             logged.contains("rejected request: missing or invalid Authorization header"),
             "expected the rejection to be logged: {logged}"
@@ -555,6 +538,46 @@ mod tests {
         assert!(
             logged.contains("test-client/1.0"),
             "expected the User-Agent in the log: {logged}"
+        );
+    }
+
+    /// Caller-supplied values in the rejection log are truncated, so an
+    /// unauthenticated request cannot write an arbitrarily long line.
+    #[tokio::test]
+    async fn rejection_log_truncates_path_and_user_agent() {
+        let long_path = format!("/mcp/{}", "p".repeat(3000));
+        let long_agent = "u".repeat(3000);
+        let app = Router::new().fallback(get(|| async { "ok" }).layer(axum::middleware::from_fn(
+            move |req: Request, next: Next| async move {
+                mcp_auth_layer(req, next, "https://example.com", AuthMode::Required, None).await
+            },
+        )));
+        let (response, logged) = capture_logs(|| {
+            app.clone().oneshot(
+                axum::http::Request::builder()
+                    .uri(long_path.as_str())
+                    .header("user-agent", long_agent.as_str())
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+        })
+        .await;
+        assert_eq!(
+            response.expect("router responds").status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert!(
+            logged.contains("rejected request: missing or invalid Authorization header"),
+            "{logged}"
+        );
+        assert!(logged.contains(&"u".repeat(90)), "{logged}");
+        assert!(
+            !logged.contains(&"u".repeat(MAX_LOGGED_HEADER_CHARS + 1)),
+            "{logged}"
+        );
+        assert!(
+            !logged.contains(&"p".repeat(MAX_LOGGED_HEADER_CHARS + 1)),
+            "{logged}"
         );
     }
 }

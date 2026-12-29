@@ -26,7 +26,7 @@ use crate::tools::support::iso_date::{YearLast, loses_precision, normalize as no
 use crate::tools::support::language::{
     client_accept_language, language_tag, upstream_language_for, year_last_for,
 };
-use crate::tools::support::text::truncate_chars;
+pub(crate) use crate::tools::support::text::truncate_chars;
 use longbridge::Language;
 
 /// Registered name of the reverse-auth tool, used as the filter key in both
@@ -525,6 +525,11 @@ fn error_reason_of(name: &str, err: &McpError) -> &'static str {
 /// the record as missing.
 pub(crate) const DETAIL_LOOKUP_FAILED: &str = "detail_lookup_failed";
 
+/// The tool error code of a call refused because the session has no bearer
+/// token (a token-less `/agent` session): `reauth`, with a hint to call
+/// `authenticate`.
+const NOT_AUTHENTICATED: &str = "not_authenticated";
+
 /// The tool error code in `err`'s data (e.g. `invalid_tech_values`), if any.
 fn tool_error_code_of(err: &McpError) -> Option<&str> {
     err.data.as_ref()?.get("error_code")?.as_str()
@@ -537,6 +542,7 @@ fn reason_for_code(code: &str) -> Option<&'static str> {
         "account_channel_restricted" => "account_restricted",
         "papertrading_real_money_token" => "wrong_account_mode",
         "tool_not_on_endpoint" => "not_available",
+        NOT_AUTHENTICATED => "unauthorized",
         "news_not_found" => "no_data",
         "no_quote_access" => "no_quote_access",
         "jq_sandbox_busy" | "jq_sandbox_unavailable" | DETAIL_LOOKUP_FAILED => {
@@ -619,6 +625,12 @@ fn matches_error_class(
 const TRANSPORT_ERROR: &str = "error sending request";
 
 fn error_hint(err: &McpError) -> Option<&'static str> {
+    if tool_error_code_of(err) == Some(NOT_AUTHENTICATED) {
+        return Some(
+            "Hint: this session is not signed in. Call the `authenticate` tool to sign in, then \
+             retry this call.",
+        );
+    }
     if err.code == rmcp::model::ErrorCode::INVALID_PARAMS {
         return Some(
             "Hint: check the argument values against this tool's input schema, then retry.",
@@ -855,6 +867,9 @@ fn error_hint(err: &McpError) -> Option<&'static str> {
 /// most real traffic — 401103/403308/429003 — are undocumented, so text is a
 /// necessary fallback).
 fn recoverable_of(err: &McpError) -> &'static str {
+    if tool_error_code_of(err) == Some(NOT_AUTHENTICATED) {
+        return "reauth";
+    }
     if err.code == rmcp::model::ErrorCode::INVALID_PARAMS {
         return "fix_params";
     }
@@ -1045,7 +1060,7 @@ mod search;
 mod sharelist;
 mod signal;
 mod statement;
-pub(crate) mod support;
+mod support;
 
 /// What this connection may see of the skills served over MCP: mutating
 /// skills are hidden on the read-only endpoint, and the account's data center
@@ -8138,21 +8153,22 @@ impl ServerHandler for Longbridge {
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
         let client = client_bucket_from_context(&context);
         // A token-less `/agent` session sees only `authenticate` in
-        // `tools/list`; every other tool is refused by name too.
+        // `tools/list`; every other registered tool is refused by name too. An
+        // unregistered name falls through to the usual unknown-tool error.
         if is_agent_endpoint(&context)
             && !is_authenticated(&context)
             && !is_unauthenticated_agent_tool(request.name.as_ref())
+            && self.get_tool(request.name.as_ref()).is_some()
         {
             return Ok(CallToolResponse::from(rejected_call(
                 &request.name,
                 client,
                 format!(
-                    "Not authenticated. Tool `{}` needs a signed-in session: call the \
-                     `authenticate` tool first, or connect with an `Authorization: Bearer \
-                     <token>` header obtained via the OAuth flow.",
+                    "Not authenticated: `{}` needs a signed-in session. Call the \
+                     `authenticate` tool first.",
                     request.name
                 ),
-                serde_json::json!({ "error_code": "tool_not_on_endpoint" }),
+                serde_json::json!({ "error_code": NOT_AUTHENTICATED }),
             )));
         }
         let mut clamps = Vec::new();

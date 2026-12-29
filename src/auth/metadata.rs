@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::auth::AppState;
 use crate::endpoints::Scope;
-use crate::tools::support::text::truncate_chars;
+use crate::tools::truncate_chars;
 
 /// Authorization-server URL advertised to clients that reached us through the
 /// global single-domain entry (allowlisted `X-Host`, see [`public_hosts`]).
@@ -84,7 +84,7 @@ const HOST_DEPENDENT_VARY: &str = "Host, X-Host, X-Forwarded-Host, X-Forwarded-P
 
 /// Longest header value echoed into a warning; the headers are
 /// caller-controlled on unauthenticated requests.
-const MAX_LOGGED_HEADER_CHARS: usize = 100;
+pub(crate) const MAX_LOGGED_HEADER_CHARS: usize = 100;
 
 /// Headers for responses built from [`public_url_from_headers`]: never cache
 /// them, and if a cache does, key it on the headers the URL came from.
@@ -738,7 +738,7 @@ mod tests {
             ("host", "mcp.longbridge.cn"),
             ("x-forwarded-proto", malformed.as_str()),
         ]);
-        let (got, logged) = crate::test_support::capture_logs(async {
+        let (got, logged) = crate::test_support::capture_logs(|| async {
             resolve_public_url(&h, BASE, &[], &trusted())
         })
         .await;

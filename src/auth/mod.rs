@@ -787,10 +787,43 @@ mod tests {
                 "params": {"name": name, "arguments": {}}
             }))
             .await;
-            assert!(called.contains("tool_not_on_endpoint"), "{name}: {called}");
-            assert!(called.contains("Not authenticated"), "{name}: {called}");
             assert!(called.contains("\"isError\":true"), "{name}: {called}");
+            let envelope = tool_envelope(&called);
+            assert_eq!(
+                envelope["error_code"], "not_authenticated",
+                "{name}: {called}"
+            );
+            assert_eq!(envelope["error_reason"], "unauthorized", "{name}: {called}");
+            assert_eq!(envelope["recoverable"], "reauth", "{name}: {called}");
+            let hint = envelope["hint"].as_str().unwrap_or_default();
+            assert!(hint.contains("`authenticate`"), "{name}: {hint}");
+            assert!(!hint.contains("reconnect"), "{name}: {hint}");
         }
+
+        // An unregistered name gets the usual unknown-tool error, not the
+        // sign-in refusal.
+        let unknown = agent_rpc(serde_json::json!({
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": {"name": "no_such_tool", "arguments": {}}
+        }))
+        .await;
+        assert!(!unknown.contains("not_authenticated"), "{unknown}");
+        assert!(!unknown.contains("Not authenticated"), "{unknown}");
+    }
+
+    /// The tool-error envelope (JSON in the first text block) of an SSE
+    /// `tools/call` response.
+    fn tool_envelope(sse: &str) -> serde_json::Value {
+        let message: serde_json::Value = sse
+            .lines()
+            .filter_map(|line| line.strip_prefix("data:"))
+            .filter_map(|data| serde_json::from_str(data.trim()).ok())
+            .find(|m: &serde_json::Value| m.get("result").is_some())
+            .expect("a JSON-RPC result event");
+        let text = message["result"]["content"][0]["text"]
+            .as_str()
+            .expect("a text content block");
+        serde_json::from_str(text).expect("the text is the error envelope")
     }
 
     /// `/oauth2/authorize` must be routed to the redirect handler, not swallowed

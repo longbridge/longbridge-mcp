@@ -3191,7 +3191,7 @@ mod tests {
         use crate::test_support::{UPSTREAM_BODY_MARKER, capture_logs, upstream_error_with_body};
 
         let fills = v1_us_fills();
-        let ((), logged) = capture_logs(async {
+        let ((), logged) = capture_logs(|| async {
             resolve_fill_sides(
                 &fills,
                 Some(any_query()),

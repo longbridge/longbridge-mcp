@@ -2150,29 +2150,33 @@ mod comparison_batch_tests {
 
         let leak = || longbridge::Error::HttpClient(upstream_error_with_body());
         let batches = comparison_batches("AAPL.US", Some("MSFT.US,GOOG.US")).expect("valid peers");
-        let (rate_limited, logged_rate_limited) = capture_logs(compare_in_batches(
-            "AAPL.US",
-            batches.clone(),
-            |_: String, _: Option<Vec<String>>| async move { Err(leak()) },
-            |_: &longbridge::Error| true,
-            Duration::ZERO,
-        ))
+        let (rate_limited, logged_rate_limited) = capture_logs(|| {
+            compare_in_batches(
+                "AAPL.US",
+                batches.clone(),
+                |_: String, _: Option<Vec<String>>| async move { Err(leak()) },
+                |_: &longbridge::Error| true,
+                Duration::ZERO,
+            )
+        })
         .await;
         assert!(rate_limited.is_err());
-        let (peers_failed, logged_peers) = capture_logs(compare_in_batches(
-            "AAPL.US",
-            batches,
-            |symbol: String, peers: Option<Vec<String>>| async move {
-                match peers.as_deref() {
-                    Some([only]) if *only == symbol && symbol == "AAPL.US" => {
-                        Ok(vec![item(&symbol)])
+        let (peers_failed, logged_peers) = capture_logs(|| {
+            compare_in_batches(
+                "AAPL.US",
+                batches.clone(),
+                |symbol: String, peers: Option<Vec<String>>| async move {
+                    match peers.as_deref() {
+                        Some([only]) if *only == symbol && symbol == "AAPL.US" => {
+                            Ok(vec![item(&symbol)])
+                        }
+                        _ => Err(leak()),
                     }
-                    _ => Err(leak()),
-                }
-            },
-            |_: &longbridge::Error| false,
-            Duration::ZERO,
-        ))
+                },
+                |_: &longbridge::Error| false,
+                Duration::ZERO,
+            )
+        })
         .await;
         assert!(peers_failed.is_ok());
         assert!(

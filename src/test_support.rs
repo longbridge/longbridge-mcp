@@ -50,13 +50,22 @@ impl Write for SharedBuffer {
 pub(crate) static LOG_CAPTURE_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
     std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
 
-/// Runs `future` with a capturing `tracing` subscriber installed on this
-/// thread (holding [`LOG_CAPTURE_LOCK`]) and returns its output and the log.
-pub(crate) async fn capture_logs<F>(future: F) -> (F::Output, String)
+/// Runs the future `make` returns with a capturing `tracing` subscriber
+/// installed on this thread (holding [`LOG_CAPTURE_LOCK`]) and returns its
+/// output and the log.
+///
+/// `make` is run once beforehand with no subscriber, so every callsite the
+/// code reaches is already registered. Otherwise another test's thread could
+/// register one of them concurrently and store an interest computed before
+/// this subscriber existed, after `rebuild_interest_cache` below, dropping
+/// the events this test asserts on.
+pub(crate) async fn capture_logs<M, F>(make: M) -> (F::Output, String)
 where
+    M: Fn() -> F,
     F: Future,
 {
     let _lock = LOG_CAPTURE_LOCK.lock().await;
+    make().await;
     let buffer = SharedBuffer::default();
     let writer = buffer.clone();
     let subscriber = tracing_subscriber::fmt()
@@ -66,7 +75,7 @@ where
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
     tracing::callsite::rebuild_interest_cache();
-    let output = future.await;
+    let output = make().await;
     (output, buffer.contents())
 }
 
