@@ -26,7 +26,7 @@ use crate::tools::support::iso_date::{YearLast, loses_precision, normalize as no
 use crate::tools::support::language::{
     client_accept_language, language_tag, upstream_language_for, year_last_for,
 };
-use crate::tools::support::text::truncate_chars;
+pub(crate) use crate::tools::support::text::truncate_chars;
 use longbridge::Language;
 
 /// Registered name of the reverse-auth tool, used as the filter key in both
@@ -525,6 +525,11 @@ fn error_reason_of(name: &str, err: &McpError) -> &'static str {
 /// the record as missing.
 pub(crate) const DETAIL_LOOKUP_FAILED: &str = "detail_lookup_failed";
 
+/// The tool error code of a call refused because the session has no bearer
+/// token (a token-less `/agent` session): `reauth`, with a hint to call
+/// `authenticate`.
+const NOT_AUTHENTICATED: &str = "not_authenticated";
+
 /// The tool error code in `err`'s data (e.g. `invalid_tech_values`), if any.
 fn tool_error_code_of(err: &McpError) -> Option<&str> {
     err.data.as_ref()?.get("error_code")?.as_str()
@@ -537,6 +542,7 @@ fn reason_for_code(code: &str) -> Option<&'static str> {
         "account_channel_restricted" => "account_restricted",
         "papertrading_real_money_token" => "wrong_account_mode",
         "tool_not_on_endpoint" => "not_available",
+        NOT_AUTHENTICATED => "unauthorized",
         "news_not_found" => "no_data",
         "no_quote_access" => "no_quote_access",
         "jq_sandbox_busy" | "jq_sandbox_unavailable" | DETAIL_LOOKUP_FAILED => {
@@ -619,6 +625,12 @@ fn matches_error_class(
 const TRANSPORT_ERROR: &str = "error sending request";
 
 fn error_hint(err: &McpError) -> Option<&'static str> {
+    if tool_error_code_of(err) == Some(NOT_AUTHENTICATED) {
+        return Some(
+            "Hint: this session is not signed in. Call the `authenticate` tool to sign in, then \
+             retry this call.",
+        );
+    }
     if err.code == rmcp::model::ErrorCode::INVALID_PARAMS {
         return Some(
             "Hint: check the argument values against this tool's input schema, then retry.",
@@ -855,6 +867,9 @@ fn error_hint(err: &McpError) -> Option<&'static str> {
 /// most real traffic — 401103/403308/429003 — are undocumented, so text is a
 /// necessary fallback).
 fn recoverable_of(err: &McpError) -> &'static str {
+    if tool_error_code_of(err) == Some(NOT_AUTHENTICATED) {
+        return "reauth";
+    }
     if err.code == rmcp::model::ErrorCode::INVALID_PARAMS {
         return "fix_params";
     }
@@ -2617,10 +2632,17 @@ fn tools_agent_endpoint() -> &'static [rmcp::model::Tool] {
     AGENT.get_or_init(|| {
         all_tools_cached()
             .iter()
-            .filter(|t| t.name == AUTHENTICATE_TOOL_NAME)
+            .filter(|t| is_unauthenticated_agent_tool(&t.name))
             .cloned()
             .collect()
     })
+}
+
+/// Whether a token-less request on `/agent` may list and call tool `name`.
+/// Shared by `list_tools` (via [`tools_agent_endpoint`]) and `call_tool`, so a
+/// tool hidden from such a session is also un-callable by name.
+fn is_unauthenticated_agent_tool(name: &str) -> bool {
+    name == AUTHENTICATE_TOOL_NAME
 }
 
 /// Endpoint version bit flags used by [`TOOL_ENDPOINTS`].
@@ -8130,6 +8152,27 @@ impl ServerHandler for Longbridge {
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<CallToolResponse, rmcp::ErrorData> {
         let client = client_bucket_from_context(&context);
+        // A token-less `/agent` session sees only `authenticate` in
+        // `tools/list`; every other registered tool is refused by name too. An
+        // unregistered name falls through to the usual unknown-tool error.
+        if is_agent_endpoint(&context)
+            && !is_authenticated(&context)
+            && !is_unauthenticated_agent_tool(request.name.as_ref())
+            && self.get_tool(request.name.as_ref()).is_some()
+        {
+            return Ok(CallToolResponse::from(rejected_call(
+                &request.name,
+                client,
+                format!(
+                    "Not authenticated: `{}` needs a signed-in session. Call the \
+                     `authenticate` tool first with a one-time authorization code generated at \
+                     {}.",
+                    request.name,
+                    crate::tools::authenticate::connect_page_url()
+                ),
+                serde_json::json!({ "error_code": NOT_AUTHENTICATED }),
+            )));
+        }
         let mut clamps = Vec::new();
         // Rewrite non-canonical US index spellings (`SPX.US`, `^GSPC.US`, …) to
         // the dotted form upstream accepts, so they don't fail as invalid symbols.
@@ -10932,7 +10975,6 @@ mod tool_error_tests {
         BACKOFF_DEFAULT, BACKOFF_MAX, BACKOFF_MIN, backoff_delay, error_hint, measured_tool_call,
         tool_error, tool_result,
     };
-    use crate::test_support::SharedBuffer;
     use rmcp::ErrorData as McpError;
     use rmcp::model::CallToolResult;
 
@@ -10940,7 +10982,7 @@ mod tool_error_tests {
     // process-global `crate::test_support::LOG_CAPTURE_LOCK` (see its docs for
     // why the callsite interest cache forces this). Shared across modules so
     // these can't race `auth::middleware`'s log-capturing test either.
-    use crate::test_support::LOG_CAPTURE_LOCK;
+    use crate::test_support::{LOG_CAPTURE_LOCK, capture_logs};
 
     fn text_of(result: &CallToolResult) -> String {
         result
@@ -12034,51 +12076,35 @@ mod tool_error_tests {
 
     #[tokio::test]
     async fn measured_tool_call_logs_failures_only() {
-        let _lock = LOG_CAPTURE_LOCK.lock().await;
-        let buf = SharedBuffer::default();
-        let writer = buf.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(move || writer.clone())
-            .with_ansi(false)
-            .without_time()
-            .finish();
-        // Thread-local default; valid across the `.await`s below because
-        // `#[tokio::test]` defaults to a single-threaded runtime.
-        let _guard = tracing::subscriber::set_default(subscriber);
-        // `tracing`'s per-callsite interest cache is process-global: another
-        // test's thread can reach one of `measured_tool_call`'s log sites
-        // first with no subscriber installed and cache it as disabled
-        // forever, which silently swallows our events under `cargo test`'s
-        // default parallelism. Force a fresh interest computation against
-        // the subscriber we just installed. (Note: this test's own
-        // subscriber has no `payload_guard`, so the off-by-default
-        // `error_detail` target is NOT capped here — that cap is asserted
-        // separately in `logging.rs`'s tests, against the real filter stack.)
-        tracing::callsite::rebuild_interest_cache();
+        // The capturing subscriber has no `payload_guard`, so the
+        // off-by-default `error_detail` target is NOT capped here — that cap
+        // is asserted separately in `logging.rs`'s tests, against the real
+        // filter stack.
+        let ((), logged) = capture_logs(|| async {
+            // Success logs nothing — volume for successful calls is covered
+            // by the metric recorded alongside, not by a per-call log line.
+            measured_tool_call("logged_ok_tool", "test-params".to_string(), || async {
+                Ok(tool_result(r#"{"ok":true}"#.to_string()))
+            })
+            .await
+            .expect("successful call");
 
-        // Success logs nothing — volume for successful calls is covered by
-        // the metric recorded alongside, not by a per-call log line.
-        measured_tool_call("logged_ok_tool", "test-params".to_string(), || async {
-            Ok(tool_result(r#"{"ok":true}"#.to_string()))
+            measured_tool_call(
+                "logged_failing_tool",
+                "sym=BADSTOCK".to_string(),
+                || async { Err(McpError::internal_error("upstream 500", None)) },
+            )
+            .await
+            .expect("a failing tool must not surface as a protocol error");
+
+            measured_tool_call("logged_bad_params_tool", "sym=???".to_string(), || async {
+                Err(McpError::invalid_params("bad symbol", None))
+            })
+            .await
+            .expect("a failing tool must not surface as a protocol error");
         })
-        .await
-        .expect("successful call");
+        .await;
 
-        measured_tool_call(
-            "logged_failing_tool",
-            "sym=BADSTOCK".to_string(),
-            || async { Err(McpError::internal_error("upstream 500", None)) },
-        )
-        .await
-        .expect("a failing tool must not surface as a protocol error");
-
-        measured_tool_call("logged_bad_params_tool", "sym=???".to_string(), || async {
-            Err(McpError::invalid_params("bad symbol", None))
-        })
-        .await
-        .expect("a failing tool must not surface as a protocol error");
-
-        let logged = buf.contents();
         let lines: Vec<&str> = logged.lines().collect();
         let line_with = |needle: &str, other: &str| -> &str {
             lines

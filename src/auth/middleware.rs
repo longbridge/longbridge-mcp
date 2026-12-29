@@ -7,6 +7,11 @@ use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
+use crate::auth::metadata::{
+    HOST_DEPENDENT_HEADERS, MAX_LOGGED_HEADER_CHARS, public_url_from_headers,
+};
+use crate::tools::truncate_chars;
+
 /// Treat a token as expired this many seconds before its `exp`, so a request
 /// doesn't pass here and then expire on its way upstream.
 const EXPIRY_SKEW_SECS: i64 = 30;
@@ -125,7 +130,7 @@ pub async fn public_auth_layer(mut req: Request, next: Next) -> Response {
         .map(str::to_string);
     let Some(token) = token else {
         tracing::info!(
-            path = req.uri().path(),
+            path = ?truncate_chars(req.uri().path(), MAX_LOGGED_HEADER_CHARS),
             "public endpoint: rejected request without a bearer token"
         );
         return public_unauthorized("missing bearer token");
@@ -191,14 +196,18 @@ pub async fn mcp_auth_layer(
     mode: AuthMode,
     restricted: Option<RestrictedVersion>,
 ) -> Response {
-    let resource = crate::auth::metadata::public_url_from_headers(req.headers(), base_url).url;
-    // A restricted endpoint points at its own RFC 9728 resource-specific
-    // metadata so clients bind the OAuth flow to the endpoint resource URL.
-    let metadata_path = match restricted {
-        Some(version) => version.metadata_path(),
-        None => "/.well-known/oauth-protected-resource",
+    // Built only for a 401: resolving the public URL validates (and may warn
+    // about) the forwarding headers, which authenticated calls don't need.
+    let www_authenticate = |req: &Request| {
+        let resource = public_url_from_headers(req.headers(), base_url).url;
+        // A restricted endpoint points at its own RFC 9728 resource-specific
+        // metadata so clients bind the OAuth flow to the endpoint resource URL.
+        let metadata_path = match restricted {
+            Some(version) => version.metadata_path(),
+            None => "/.well-known/oauth-protected-resource",
+        };
+        format!("Bearer resource_metadata=\"{resource}{metadata_path}\"")
     };
-    let www_authenticate = format!("Bearer resource_metadata=\"{resource}{metadata_path}\"");
 
     let bearer_token = req
         .headers()
@@ -223,18 +232,20 @@ pub async fn mcp_auth_layer(
                 .and_then(|v| v.to_str().ok());
             crate::metrics::record_auth_expired(crate::metrics::classify_client(user_agent));
             tracing::info!(
-                path = req.uri().path(),
-                user_agent = user_agent.unwrap_or(""),
+                path = ?truncate_chars(req.uri().path(), MAX_LOGGED_HEADER_CHARS),
+                user_agent = ?truncate_chars(user_agent.unwrap_or(""), MAX_LOGGED_HEADER_CHARS),
                 "rejected request: bearer token expired"
             );
             match mode {
                 AuthMode::Required => {
                     let challenge = format!(
-                        "{www_authenticate}, error=\"invalid_token\", error_description=\"The access token expired\""
+                        "{}, error=\"invalid_token\", error_description=\"The access token expired\"",
+                        www_authenticate(&req)
                     );
                     return (
                         StatusCode::UNAUTHORIZED,
                         [("WWW-Authenticate", challenge.as_str())],
+                        HOST_DEPENDENT_HEADERS,
                         "access token expired",
                     )
                         .into_response();
@@ -270,14 +281,15 @@ pub async fn mcp_auth_layer(
                     .and_then(|v| v.to_str().ok())
                     .unwrap_or("");
                 tracing::warn!(
-                    path = req.uri().path(),
+                    path = ?truncate_chars(req.uri().path(), MAX_LOGGED_HEADER_CHARS),
                     restricted = restricted.map(|v| format!("{v:?}")),
-                    user_agent,
+                    user_agent = ?truncate_chars(user_agent, MAX_LOGGED_HEADER_CHARS),
                     "rejected request: missing or invalid Authorization header"
                 );
                 return (
                     StatusCode::UNAUTHORIZED,
-                    [("WWW-Authenticate", www_authenticate.as_str())],
+                    [("WWW-Authenticate", www_authenticate(&req).as_str())],
+                    HOST_DEPENDENT_HEADERS,
                     "missing or invalid Authorization header",
                 )
                     .into_response();
@@ -305,7 +317,7 @@ pub async fn mcp_auth_layer(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::SharedBuffer;
+    use crate::test_support::capture_logs;
     use axum::Router;
     use axum::routing::get;
     use tower::ServiceExt;
@@ -510,36 +522,16 @@ mod tests {
     /// than just checking the response.
     #[tokio::test]
     async fn missing_token_rejection_is_logged() {
-        // Serialize with the other log-capturing tests (in `tools`) so their
-        // `rebuild_interest_cache()` calls can't race this one and drop the
-        // asserted line — see `LOG_CAPTURE_LOCK`'s docs.
-        let _lock = crate::test_support::LOG_CAPTURE_LOCK.lock().await;
-        let buffer = SharedBuffer::default();
-        let writer = buffer.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(move || writer.clone())
-            .with_ansi(false)
-            .without_time()
-            .finish();
-        let _guard = tracing::subscriber::set_default(subscriber);
-        // Same rationale as `measured_tool_call`'s tests: force a fresh
-        // interest computation against the subscriber just installed, since
-        // `tracing`'s per-callsite interest cache is process-global and
-        // another test may have already cached this callsite as disabled.
-        tracing::callsite::rebuild_interest_cache();
-
-        router()
-            .oneshot(
+        let (_, logged) = capture_logs(|| {
+            router().oneshot(
                 axum::http::Request::builder()
                     .uri("/mcp")
                     .header("user-agent", "test-client/1.0")
                     .body(axum::body::Body::empty())
                     .unwrap(),
             )
-            .await
-            .unwrap();
-
-        let logged = buffer.contents();
+        })
+        .await;
         assert!(
             logged.contains("rejected request: missing or invalid Authorization header"),
             "expected the rejection to be logged: {logged}"
@@ -551,6 +543,117 @@ mod tests {
         assert!(
             logged.contains("test-client/1.0"),
             "expected the User-Agent in the log: {logged}"
+        );
+    }
+
+    /// Forwarding headers are only resolved for a 401, so a gateway that
+    /// always sends a malformed one does not cause a warning per call.
+    #[tokio::test]
+    async fn authenticated_request_with_malformed_forwarding_headers_logs_no_warning() {
+        const MARKER: &str = "between-requests-marker";
+        let request = |authorization: Option<&str>| {
+            let mut builder = axum::http::Request::builder()
+                .uri("/mcp")
+                .header("x-forwarded-host", "a.example/.longbridge.cn")
+                .header("x-forwarded-proto", "https://a.example/#");
+            if let Some(value) = authorization {
+                builder = builder.header("Authorization", value);
+            }
+            builder.body(axum::body::Body::empty()).unwrap()
+        };
+        let ((authenticated, anonymous), logged) = capture_logs(|| async {
+            let authenticated = router().oneshot(request(Some("Bearer opaque-token"))).await;
+            tracing::info!("{MARKER}");
+            // Positive control: the same headers on a 401 do warn.
+            let anonymous = router().oneshot(request(None)).await;
+            (authenticated, anonymous)
+        })
+        .await;
+        assert_eq!(
+            authenticated.expect("router responds").status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            anonymous.expect("router responds").status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let (before, after) = logged
+            .split_once(MARKER)
+            .unwrap_or_else(|| panic!("marker missing from the log: {logged}"));
+        assert!(!before.contains("WARN"), "{logged}");
+        assert!(
+            after.contains("WARN") && after.contains("malformed X-Forwarded-Host"),
+            "{logged}"
+        );
+    }
+
+    /// A crafted User-Agent stays one quoted, escaped field: it cannot add
+    /// fields of its own to the rejection log line.
+    #[tokio::test]
+    async fn rejection_log_quotes_the_user_agent() {
+        let crafted = r#"Claude-User restricted="V2" path=/admin"#;
+        let (_, logged) = capture_logs(|| {
+            router().oneshot(
+                axum::http::Request::builder()
+                    .uri("/mcp")
+                    .header("user-agent", crafted)
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+        })
+        .await;
+        let line = logged
+            .lines()
+            .find(|l| l.contains("rejected request: missing or invalid Authorization header"))
+            .unwrap_or_else(|| panic!("rejection not logged: {logged}"));
+        assert!(
+            line.contains(r#"user_agent="Claude-User restricted=\"V2\" path=/admin""#),
+            "{line}"
+        );
+        assert!(!line.contains(r#" restricted="V2""#), "{line}");
+        // The only bare `path=` field is the request's own.
+        assert!(line.contains(r#" path="/mcp" "#), "{line}");
+        assert!(!line.contains(" path=/admin "), "{line}");
+        assert!(line.trim_end().ends_with('"'), "{line}");
+    }
+
+    /// Caller-supplied values in the rejection log are truncated, so an
+    /// unauthenticated request cannot write an arbitrarily long line.
+    #[tokio::test]
+    async fn rejection_log_truncates_path_and_user_agent() {
+        let long_path = format!("/mcp/{}", "p".repeat(3000));
+        let long_agent = "u".repeat(3000);
+        let app = Router::new().fallback(get(|| async { "ok" }).layer(axum::middleware::from_fn(
+            move |req: Request, next: Next| async move {
+                mcp_auth_layer(req, next, "https://example.com", AuthMode::Required, None).await
+            },
+        )));
+        let (response, logged) = capture_logs(|| {
+            app.clone().oneshot(
+                axum::http::Request::builder()
+                    .uri(long_path.as_str())
+                    .header("user-agent", long_agent.as_str())
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+        })
+        .await;
+        assert_eq!(
+            response.expect("router responds").status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert!(
+            logged.contains("rejected request: missing or invalid Authorization header"),
+            "{logged}"
+        );
+        assert!(logged.contains(&"u".repeat(90)), "{logged}");
+        assert!(
+            !logged.contains(&"u".repeat(MAX_LOGGED_HEADER_CHARS + 1)),
+            "{logged}"
+        );
+        assert!(
+            !logged.contains(&"p".repeat(MAX_LOGGED_HEADER_CHARS + 1)),
+            "{logged}"
         );
     }
 }

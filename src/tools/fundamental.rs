@@ -8,6 +8,7 @@ use rmcp::schemars::JsonSchema;
 use rmcp::serde::Deserialize;
 use serde_json::Value;
 
+use crate::error::LogSafe;
 use crate::metrics::record_enrichment_failure;
 use crate::serialize::{convert_unix_paths, round_decimals};
 use crate::tools::McpContext;
@@ -609,7 +610,7 @@ async fn enrich_pe_ttm(mctx: &McpContext, tool: &str, value: &mut Value) {
             fundamental_labels::attach_pe_ttm(value, &pe_ttm);
         }
         Err(err) => {
-            tracing::warn!(tool, error = ?err, "pe_ttm enrichment via calc_indexes failed");
+            tracing::warn!(tool, error = %err.log_safe(), "pe_ttm enrichment via calc_indexes failed");
             record_enrichment_failure(tool, "pe_ttm");
         }
     }
@@ -1733,7 +1734,7 @@ where
     F: FnMut(String, Option<Vec<String>>) -> Fut,
     R: Fn(&E) -> bool,
     Fut: std::future::Future<Output = Result<Vec<ValuationComparisonItem>, E>>,
-    E: std::fmt::Display,
+    E: LogSafe,
 {
     let Some(batches) = batches else {
         let list = fetch(primary.to_owned(), None).await?;
@@ -1772,7 +1773,7 @@ where
             Err(err) => err,
         };
         if is_rate_limited(&err) {
-            tracing::warn!(error = %err, "valuation_comparison batch rate-limited");
+            tracing::warn!(error = %err.log_safe(), "valuation_comparison batch rate-limited");
             out.failed.extend(batch.iter().cloned());
             first_error.get_or_insert(err);
             continue;
@@ -1790,7 +1791,7 @@ where
             match fetch(peer.clone(), Some(vec![peer.clone()])).await {
                 Ok(rows) => merge_comparison(&mut out.list, rows),
                 Err(e) => {
-                    tracing::warn!(peer = %peer, error = %e, "valuation_comparison peer request failed");
+                    tracing::warn!(peer = %peer, error = %e.log_safe(), "valuation_comparison peer request failed");
                     out.failed.push(peer.clone());
                 }
             }
@@ -2141,6 +2142,54 @@ mod comparison_batch_tests {
                 && !note.contains("missing_symbols"),
             "{note}"
         );
+    }
+
+    #[tokio::test]
+    async fn comparison_failures_are_logged_without_the_upstream_body() {
+        use crate::test_support::{UPSTREAM_BODY_MARKER, capture_logs, upstream_error_with_body};
+
+        let leak = || longbridge::Error::HttpClient(upstream_error_with_body());
+        let batches = comparison_batches("AAPL.US", Some("MSFT.US,GOOG.US")).expect("valid peers");
+        let (rate_limited, logged_rate_limited) = capture_logs(|| {
+            compare_in_batches(
+                "AAPL.US",
+                batches.clone(),
+                |_: String, _: Option<Vec<String>>| async move { Err(leak()) },
+                |_: &longbridge::Error| true,
+                Duration::ZERO,
+            )
+        })
+        .await;
+        assert!(rate_limited.is_err());
+        let (peers_failed, logged_peers) = capture_logs(|| {
+            compare_in_batches(
+                "AAPL.US",
+                batches.clone(),
+                |symbol: String, peers: Option<Vec<String>>| async move {
+                    match peers.as_deref() {
+                        Some([only]) if *only == symbol && symbol == "AAPL.US" => {
+                            Ok(vec![item(&symbol)])
+                        }
+                        _ => Err(leak()),
+                    }
+                },
+                |_: &longbridge::Error| false,
+                Duration::ZERO,
+            )
+        })
+        .await;
+        assert!(peers_failed.is_ok());
+        assert!(
+            logged_rate_limited.contains("valuation_comparison batch rate-limited"),
+            "{logged_rate_limited}"
+        );
+        assert!(
+            logged_peers.contains("valuation_comparison peer request failed"),
+            "{logged_peers}"
+        );
+        for logged in [&logged_rate_limited, &logged_peers] {
+            assert!(!logged.contains(UPSTREAM_BODY_MARKER), "{logged}");
+        }
     }
 
     fn item(symbol: &str) -> ValuationComparisonItem {
