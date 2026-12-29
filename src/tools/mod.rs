@@ -8165,8 +8165,10 @@ impl ServerHandler for Longbridge {
                 client,
                 format!(
                     "Not authenticated: `{}` needs a signed-in session. Call the \
-                     `authenticate` tool first.",
-                    request.name
+                     `authenticate` tool first with a one-time authorization code generated at \
+                     {}.",
+                    request.name,
+                    crate::tools::authenticate::connect_page_url()
                 ),
                 serde_json::json!({ "error_code": NOT_AUTHENTICATED }),
             )));

@@ -795,6 +795,11 @@ mod tests {
             );
             assert_eq!(envelope["error_reason"], "unauthorized", "{name}: {called}");
             assert_eq!(envelope["recoverable"], "reauth", "{name}: {called}");
+            let message = envelope["message"].as_str().unwrap_or_default();
+            assert!(
+                message.contains(crate::endpoints::connect_page_url()),
+                "{name}: {message}"
+            );
             let hint = envelope["hint"].as_str().unwrap_or_default();
             assert!(hint.contains("`authenticate`"), "{name}: {hint}");
             assert!(!hint.contains("reconnect"), "{name}: {hint}");

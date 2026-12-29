@@ -198,7 +198,7 @@ fn forwarded_scheme(headers: &HeaderMap, fallback: &'static str) -> &'static str
         Some(p) if p.eq_ignore_ascii_case("http") => "http",
         Some(p) => {
             tracing::warn!(
-                x_forwarded_proto = %truncate_chars(p, MAX_LOGGED_HEADER_CHARS),
+                x_forwarded_proto = ?truncate_chars(p, MAX_LOGGED_HEADER_CHARS),
                 "ignoring X-Forwarded-Proto that is not http or https"
             );
             fallback
@@ -288,7 +288,7 @@ fn resolve_public_url(
             // non-host entry, which would otherwise disable the global entry
             // silently.
             None => tracing::warn!(
-                x_host = %truncate_chars(raw, MAX_LOGGED_HEADER_CHARS),
+                x_host = ?truncate_chars(raw, MAX_LOGGED_HEADER_CHARS),
                 "allowlisted X-Host is not a valid host; check LONGBRIDGE_PUBLIC_HOSTS"
             ),
         }
@@ -311,12 +311,12 @@ fn resolve_public_url(
             // A legitimate gateway on a new domain lands here too; the fix is
             // to add it to LONGBRIDGE_TRUSTED_FORWARDED_DOMAINS.
             Some(_) => tracing::warn!(
-                x_forwarded_host = %truncate_chars(raw, MAX_LOGGED_HEADER_CHARS),
+                x_forwarded_host = ?truncate_chars(raw, MAX_LOGGED_HEADER_CHARS),
                 "ignoring X-Forwarded-Host outside trusted domains; using Host"
             ),
             // E.g. a proxy chain's comma list; Host still names this entry.
             None => tracing::warn!(
-                x_forwarded_host = %truncate_chars(raw, MAX_LOGGED_HEADER_CHARS),
+                x_forwarded_host = ?truncate_chars(raw, MAX_LOGGED_HEADER_CHARS),
                 "ignoring malformed X-Forwarded-Host; using Host"
             ),
         }
@@ -332,7 +332,7 @@ fn resolve_public_url(
     };
     let Some(host) = parse_host_authority(host) else {
         tracing::warn!(
-            host = %truncate_chars(host, MAX_LOGGED_HEADER_CHARS),
+            host = ?truncate_chars(host, MAX_LOGGED_HEADER_CHARS),
             "malformed Host header; using the configured base URL"
         );
         return configured();

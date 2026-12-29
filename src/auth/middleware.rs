@@ -130,7 +130,7 @@ pub async fn public_auth_layer(mut req: Request, next: Next) -> Response {
         .map(str::to_string);
     let Some(token) = token else {
         tracing::info!(
-            path = %truncate_chars(req.uri().path(), MAX_LOGGED_HEADER_CHARS),
+            path = ?truncate_chars(req.uri().path(), MAX_LOGGED_HEADER_CHARS),
             "public endpoint: rejected request without a bearer token"
         );
         return public_unauthorized("missing bearer token");
@@ -232,8 +232,8 @@ pub async fn mcp_auth_layer(
                 .and_then(|v| v.to_str().ok());
             crate::metrics::record_auth_expired(crate::metrics::classify_client(user_agent));
             tracing::info!(
-                path = %truncate_chars(req.uri().path(), MAX_LOGGED_HEADER_CHARS),
-                user_agent = %truncate_chars(user_agent.unwrap_or(""), MAX_LOGGED_HEADER_CHARS),
+                path = ?truncate_chars(req.uri().path(), MAX_LOGGED_HEADER_CHARS),
+                user_agent = ?truncate_chars(user_agent.unwrap_or(""), MAX_LOGGED_HEADER_CHARS),
                 "rejected request: bearer token expired"
             );
             match mode {
@@ -281,9 +281,9 @@ pub async fn mcp_auth_layer(
                     .and_then(|v| v.to_str().ok())
                     .unwrap_or("");
                 tracing::warn!(
-                    path = %truncate_chars(req.uri().path(), MAX_LOGGED_HEADER_CHARS),
+                    path = ?truncate_chars(req.uri().path(), MAX_LOGGED_HEADER_CHARS),
                     restricted = restricted.map(|v| format!("{v:?}")),
-                    user_agent = %truncate_chars(user_agent, MAX_LOGGED_HEADER_CHARS),
+                    user_agent = ?truncate_chars(user_agent, MAX_LOGGED_HEADER_CHARS),
                     "rejected request: missing or invalid Authorization header"
                 );
                 return (
@@ -585,6 +585,36 @@ mod tests {
             after.contains("WARN") && after.contains("malformed X-Forwarded-Host"),
             "{logged}"
         );
+    }
+
+    /// A crafted User-Agent stays one quoted, escaped field: it cannot add
+    /// fields of its own to the rejection log line.
+    #[tokio::test]
+    async fn rejection_log_quotes_the_user_agent() {
+        let crafted = r#"Claude-User restricted="V2" path=/admin"#;
+        let (_, logged) = capture_logs(|| {
+            router().oneshot(
+                axum::http::Request::builder()
+                    .uri("/mcp")
+                    .header("user-agent", crafted)
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+        })
+        .await;
+        let line = logged
+            .lines()
+            .find(|l| l.contains("rejected request: missing or invalid Authorization header"))
+            .unwrap_or_else(|| panic!("rejection not logged: {logged}"));
+        assert!(
+            line.contains(r#"user_agent="Claude-User restricted=\"V2\" path=/admin""#),
+            "{line}"
+        );
+        assert!(!line.contains(r#" restricted="V2""#), "{line}");
+        // The only bare `path=` field is the request's own.
+        assert!(line.contains(r#" path="/mcp" "#), "{line}");
+        assert!(!line.contains(" path=/admin "), "{line}");
+        assert!(line.trim_end().ends_with('"'), "{line}");
     }
 
     /// Caller-supplied values in the rejection log are truncated, so an
