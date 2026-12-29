@@ -274,14 +274,24 @@ fn resolve_public_url(
         .and_then(|v| v.to_str().ok())
         .map(str::trim)
         .filter(|h| !h.is_empty());
-    if let Some(host) = x_host
-        && allowed_x_hosts.iter().any(|a| a.eq_ignore_ascii_case(host))
-        && let Some(host) = parse_host_authority(host)
+    if let Some(raw) = x_host
+        && allowed_x_hosts.iter().any(|a| a.eq_ignore_ascii_case(raw))
     {
-        return PublicUrl {
-            url: format!("{scheme}://{}", host.authority),
-            via_global_entry: true,
-        };
+        match parse_host_authority(raw) {
+            Some(host) => {
+                return PublicUrl {
+                    url: format!("{scheme}://{}", host.authority),
+                    via_global_entry: true,
+                };
+            }
+            // Only reachable when LONGBRIDGE_PUBLIC_HOSTS itself holds a
+            // non-host entry, which would otherwise disable the global entry
+            // silently.
+            None => tracing::warn!(
+                x_host = %truncate_chars(raw, MAX_LOGGED_HEADER_CHARS),
+                "allowlisted X-Host is not a valid host; check LONGBRIDGE_PUBLIC_HOSTS"
+            ),
+        }
     }
 
     // A value that is not visible ASCII is kept (as a non-host placeholder)
@@ -517,6 +527,7 @@ pub async fn server_card() -> Json<&'static ServerCard> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::capture_logs;
 
     const BASE: &str = "https://localhost:8000";
 
@@ -730,6 +741,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn allowlisted_but_malformed_x_host_is_ignored_with_a_warning() {
+        let bad = "mcp-global.longbridge.xyz/x";
+        let h = headers(&[
+            ("x-host", bad),
+            ("host", "mcp.longbridge.xyz"),
+            ("x-forwarded-proto", "https"),
+        ]);
+        let allowlist = allow(&[bad]);
+        let (got, logged) =
+            capture_logs(|| async { resolve_public_url(&h, BASE, &allowlist, &trusted()) }).await;
+        assert_eq!(got.url, "https://mcp.longbridge.xyz");
+        assert!(!got.via_global_entry);
+        assert!(
+            logged.contains("WARN") && logged.contains("allowlisted X-Host is not a valid host"),
+            "{logged}"
+        );
+    }
+
+    #[tokio::test]
     async fn logged_header_values_are_truncated() {
         let long = format!("{}.example", "a".repeat(5000));
         let malformed = format!("{long}/x");
@@ -738,10 +768,8 @@ mod tests {
             ("host", "mcp.longbridge.cn"),
             ("x-forwarded-proto", malformed.as_str()),
         ]);
-        let (got, logged) = crate::test_support::capture_logs(|| async {
-            resolve_public_url(&h, BASE, &[], &trusted())
-        })
-        .await;
+        let (got, logged) =
+            capture_logs(|| async { resolve_public_url(&h, BASE, &[], &trusted()) }).await;
         assert_eq!(got.url, "https://mcp.longbridge.cn");
         assert!(
             logged.contains("ignoring malformed X-Forwarded-Host"),

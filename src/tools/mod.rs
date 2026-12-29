@@ -10980,7 +10980,7 @@ mod tool_error_tests {
     // process-global `crate::test_support::LOG_CAPTURE_LOCK` (see its docs for
     // why the callsite interest cache forces this). Shared across modules so
     // these can't race `auth::middleware`'s log-capturing test either.
-    use crate::test_support::LOG_CAPTURE_LOCK;
+    use crate::test_support::{LOG_CAPTURE_LOCK, capture_logs};
 
     fn text_of(result: &CallToolResult) -> String {
         result
@@ -12078,7 +12078,7 @@ mod tool_error_tests {
         // off-by-default `error_detail` target is NOT capped here — that cap
         // is asserted separately in `logging.rs`'s tests, against the real
         // filter stack.
-        let ((), logged) = crate::test_support::capture_logs(|| async {
+        let ((), logged) = capture_logs(|| async {
             // Success logs nothing — volume for successful calls is covered
             // by the metric recorded alongside, not by a per-call log line.
             measured_tool_call("logged_ok_tool", "test-params".to_string(), || async {

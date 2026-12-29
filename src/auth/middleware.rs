@@ -550,20 +550,41 @@ mod tests {
     /// always sends a malformed one does not cause a warning per call.
     #[tokio::test]
     async fn authenticated_request_with_malformed_forwarding_headers_logs_no_warning() {
-        let (response, logged) = capture_logs(|| {
-            router().oneshot(
-                axum::http::Request::builder()
-                    .uri("/mcp")
-                    .header("Authorization", "Bearer opaque-token")
-                    .header("x-forwarded-host", "a.example/.longbridge.cn")
-                    .header("x-forwarded-proto", "https://a.example/#")
-                    .body(axum::body::Body::empty())
-                    .unwrap(),
-            )
+        const MARKER: &str = "between-requests-marker";
+        let request = |authorization: Option<&str>| {
+            let mut builder = axum::http::Request::builder()
+                .uri("/mcp")
+                .header("x-forwarded-host", "a.example/.longbridge.cn")
+                .header("x-forwarded-proto", "https://a.example/#");
+            if let Some(value) = authorization {
+                builder = builder.header("Authorization", value);
+            }
+            builder.body(axum::body::Body::empty()).unwrap()
+        };
+        let ((authenticated, anonymous), logged) = capture_logs(|| async {
+            let authenticated = router().oneshot(request(Some("Bearer opaque-token"))).await;
+            tracing::info!("{MARKER}");
+            // Positive control: the same headers on a 401 do warn.
+            let anonymous = router().oneshot(request(None)).await;
+            (authenticated, anonymous)
         })
         .await;
-        assert_eq!(response.expect("router responds").status(), StatusCode::OK);
-        assert!(!logged.contains("WARN"), "{logged}");
+        assert_eq!(
+            authenticated.expect("router responds").status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            anonymous.expect("router responds").status(),
+            StatusCode::UNAUTHORIZED
+        );
+        let (before, after) = logged
+            .split_once(MARKER)
+            .unwrap_or_else(|| panic!("marker missing from the log: {logged}"));
+        assert!(!before.contains("WARN"), "{logged}");
+        assert!(
+            after.contains("WARN") && after.contains("malformed X-Forwarded-Host"),
+            "{logged}"
+        );
     }
 
     /// Caller-supplied values in the rejection log are truncated, so an

@@ -55,10 +55,12 @@ pub(crate) static LOG_CAPTURE_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> 
 /// output and the log.
 ///
 /// `make` is run once beforehand with no subscriber, so every callsite the
-/// code reaches is already registered. Otherwise another test's thread could
-/// register one of them concurrently and store an interest computed before
-/// this subscriber existed, after `rebuild_interest_cache` below, dropping
-/// the events this test asserts on.
+/// code reaches is already registered. That greatly narrows a race in which
+/// another test's thread, registering one of them concurrently, stores an
+/// interest computed before this subscriber existed (after
+/// `rebuild_interest_cache` below) and drops the events this test asserts
+/// on; a thread already mid-registration when the warm-up runs can still do
+/// so.
 ///
 /// So the code runs twice: keep `make` free of side effects that a second
 /// run would break. Only events emitted on the current thread are captured,
