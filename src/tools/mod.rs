@@ -16,12 +16,18 @@ use rmcp::tool;
 use rmcp::tool_handler;
 use rmcp::tool_router;
 
+use crate::auth::jwt;
 use crate::auth::middleware::{
     AgentEndpoint, BearerToken, RestrictedEndpoint, RestrictedVersion, UpstreamUnauthorized,
 };
 use crate::error::Error;
 use crate::serialize::to_tool_json;
+use crate::tools::support::iso_date::{YearLast, loses_precision, normalize as normalize_dates};
+use crate::tools::support::language::{
+    client_accept_language, language_tag, upstream_language_for, year_last_for,
+};
 use crate::tools::support::text::truncate_chars;
+use longbridge::Language;
 
 /// Registered name of the reverse-auth tool, used as the filter key in both
 /// `tools_main_endpoint` (excluded) and `tools_agent_endpoint` (only this one).
@@ -304,7 +310,9 @@ fn tool_error(name: &str, err: &McpError) -> CallToolResult {
         } else {
             (
                 recoverable,
-                us_ap_only_hint(name, err).or_else(|| error_hint(err)),
+                us_ap_only_hint(name, err)
+                    .or_else(|| news_keyword_hint(name, err))
+                    .or_else(|| error_hint(err)),
             )
         };
     let envelope = serde_json::json!({
@@ -511,6 +519,17 @@ fn error_reason_of(name: &str, err: &McpError) -> &'static str {
     }
 }
 
+/// The tool error code of a record-detail lookup upstream failed with an
+/// ambiguous code (an unknown id or an outage): `upstream_unavailable`,
+/// `backoff`, and never `fix_params` or `no_data`, so a model does not report
+/// the record as missing.
+pub(crate) const DETAIL_LOOKUP_FAILED: &str = "detail_lookup_failed";
+
+/// The tool error code in `err`'s data (e.g. `invalid_tech_values`), if any.
+fn tool_error_code_of(err: &McpError) -> Option<&str> {
+    err.data.as_ref()?.get("error_code")?.as_str()
+}
+
 /// The `error_reason` of an error code this server sets itself.
 fn reason_for_code(code: &str) -> Option<&'static str> {
     Some(match code {
@@ -520,7 +539,9 @@ fn reason_for_code(code: &str) -> Option<&'static str> {
         "tool_not_on_endpoint" => "not_available",
         "news_not_found" => "no_data",
         "no_quote_access" => "no_quote_access",
-        "jq_sandbox_busy" | "jq_sandbox_unavailable" => "upstream_unavailable",
+        "jq_sandbox_busy" | "jq_sandbox_unavailable" | DETAIL_LOOKUP_FAILED => {
+            "upstream_unavailable"
+        }
         "invalid_arguments"
         | "invalid_tech_values"
         | "too_many_symbols"
@@ -836,6 +857,9 @@ fn error_hint(err: &McpError) -> Option<&'static str> {
 fn recoverable_of(err: &McpError) -> &'static str {
     if err.code == rmcp::model::ErrorCode::INVALID_PARAMS {
         return "fix_params";
+    }
+    if tool_error_code_of(err) == Some(DETAIL_LOOKUP_FAILED) {
+        return "backoff";
     }
     if history_quota_exhausted(err).is_some() {
         return "none";
@@ -1201,9 +1225,8 @@ impl McpContext {
     /// stock transfers, deposits, withdrawals, rewards).
     ///
     /// These tools used to call the gateway through [`Self::create_http_client`],
-    /// so the context forwards the client's headers the same way, and a client
-    /// that sent no `accept-language` gets an empty one instead of the SDK's
-    /// default language: upstream then localizes the status texts as before.
+    /// so the context forwards the client's headers the same way, including
+    /// the [`Self::accept_language`] fallback.
     pub fn create_asset_context(&self) -> longbridge::asset::AssetContext {
         longbridge::asset::AssetContext::new(Arc::new(self.build_config(true)))
     }
@@ -1222,13 +1245,7 @@ impl McpContext {
             for (key, value) in &self.extra_headers {
                 config = config.header(key.as_str(), value.as_str());
             }
-            if !self
-                .extra_headers
-                .iter()
-                .any(|(key, _)| key == "accept-language")
-            {
-                config = config.header("accept-language", "");
-            }
+            config = config.header("accept-language", self.accept_language());
         }
         // Identify MCP-originated requests on the Context path (REST and
         // WebSocket upgrades), mirroring how longbridge-cli tags itself.
@@ -1242,22 +1259,30 @@ impl McpContext {
         if Self::papertrading_requested(&self.extra_headers) {
             config = config.enable_papertrading();
         }
-        if let Some(ref lang) = self.language {
-            let lb_lang = if lang.contains("zh-CN") || lang.contains("zh-Hans") {
-                longbridge::Language::ZH_CN
-            } else if lang.contains("zh") {
-                longbridge::Language::ZH_HK
-            } else {
-                longbridge::Language::EN
-            };
-            config = config.language(lb_lang);
-        }
+        config = config.language(self.upstream_language());
         // Tag the originating tool so server-side stats can attribute Context
         // (REST + WS upgrade) requests per tool, mirroring the CLI's x-cli-cmd.
         if let Ok(tool) = CURRENT_TOOL.try_with(|t| *t) {
             config = config.header("x-mcp-tool", tool);
         }
         config
+    }
+
+    /// The language upstream answers in, from the preferred tag of the
+    /// client's `accept-language`, or [`DEFAULT_ACCEPT_LANGUAGE`](crate::tools::support::language::DEFAULT_ACCEPT_LANGUAGE) when it names
+    /// none (upstream's own default is Chinese, which a model answering in
+    /// English then has to translate). Anything but Chinese is English.
+    pub fn upstream_language(&self) -> Language {
+        upstream_language_for(self.language.as_deref())
+    }
+
+    /// The `accept-language` sent upstream: [`Self::upstream_language`] as one
+    /// tag (`en`, `zh-CN` or `zh-HK`), in place of the client's own header.
+    /// Every path then asks for the same language, the SDK contexts and the
+    /// forwarded REST calls alike, whatever upstream does with a language it
+    /// does not offer (`ja-JP`) or a weighted list.
+    pub fn accept_language(&self) -> &'static str {
+        language_tag(self.upstream_language())
     }
 
     /// Build an SDK `HttpClient` for this request. The base URL follows the same
@@ -1278,6 +1303,7 @@ impl McpContext {
         for (key, value) in &self.extra_headers {
             client = client.header(key.as_str(), value.as_str());
         }
+        client = client.header("accept-language", self.accept_language());
         // Tag the originating tool so server-side stats can attribute requests
         // per tool, mirroring the CLI's x-cli-cmd.
         if let Ok(tool) = CURRENT_TOOL.try_with(|t| *t) {
@@ -1474,9 +1500,11 @@ fn restricted_version(ctx: &RequestContext<RoleServer>) -> Option<RestrictedVers
 const ERROR_INSTRUCTIONS: &str = "On failure, tools return a JSON envelope with `error_code`, `error_reason` (what went wrong, e.g. `no_data`, `scope_missing`, `history_quota_exhausted`) and `recoverable`, which says what to do next: `reauth` (re-authenticate, then retry), `backoff` (wait, then retry), `fix_params` (fix the arguments, then retry) or `none` (do not retry; tell the user). `retryable` only says whether the identical call could succeed later; `retryable: false` with `fix_params` still means fix the arguments and call again.";
 
 const PUBLIC_INSTRUCTIONS: &str = "Public market-data endpoint — login-free market data for US, \
-     HK, A-share, and SG markets: quotes, charts, order-book depth, fundamentals, valuations, \
-     analyst research, news, filings and screeners. No account, portfolio, order or watchlist \
-     access. On a rate-limit error, wait before retrying.";
+     HK and A-share markets: quotes, charts, order-book depth, fundamentals, valuations, \
+     analyst research, news, filings and screeners. Singapore (.SG) securities have reference \
+     data and fundamentals but no real-time quotes, charts or depth here; for SG quotes, point \
+     the user to their broker's app. No account, portfolio, order or \
+     watchlist access. On a rate-limit error, wait before retrying.";
 
 /// How a failed call is reported on `/public`, where nobody signs in, so
 /// there is nothing to re-authorize.
@@ -1662,7 +1690,9 @@ const AP_ONLY_TOOLS: &[&str] = &[
     // server error from them).
     "bank_cards",
     "deposits",
+    "deposit_detail",
     "withdrawals",
+    "withdrawal_detail",
     "edda_authorizations",
     "edda_status",
     "stock_transfers_in",
@@ -1760,24 +1790,54 @@ fn is_hong_kong_channel(account_channel: &str) -> bool {
         .any(|hk| channel.eq_ignore_ascii_case(hk))
 }
 
-/// True when `name` is withheld from accounts on `account_channel` — i.e. it
-/// should be hidden from `tools/list` and rejected by `call_tool`.
-fn is_hidden_for_account_channel(name: &str, account_channel: &str) -> bool {
-    HK_HIDDEN_TOOLS.contains(&name) && is_hong_kong_channel(account_channel)
+/// The app id of the Longbridge Hong Kong app. A paper-trading token names
+/// the shared `lb_papertrading` channel whatever the user's region, so for a
+/// paper-trading account the app the token was issued for is what marks a
+/// Hong Kong user.
+const HK_APP_IDS: &[&str] = &["longbridge"];
+
+/// Whether a token on `account_channel`, issued for `app_id`, belongs to a
+/// Longbridge Hong Kong user: a Hong Kong channel ([`is_hong_kong_channel`]),
+/// or a paper-trading account issued for the Hong Kong app ([`HK_APP_IDS`]).
+fn is_hong_kong_account(account_channel: &str, app_id: Option<&str>) -> bool {
+    let papertrading = account_channel
+        .trim()
+        .to_ascii_lowercase()
+        .contains("papertrading");
+    let hk_app = app_id.is_some_and(|app| {
+        HK_APP_IDS
+            .iter()
+            .any(|hk| app.trim().eq_ignore_ascii_case(hk))
+    });
+    is_hong_kong_channel(account_channel) || (papertrading && hk_app)
+}
+
+/// True when `name` is withheld from this account — i.e. it should be hidden
+/// from `tools/list` and rejected by `call_tool`.
+fn is_hidden_for_account(name: &str, account_channel: &str, app_id: Option<&str>) -> bool {
+    HK_HIDDEN_TOOLS.contains(&name) && is_hong_kong_account(account_channel, app_id)
 }
 
 /// The rejection for an [`HK_HIDDEN_TOOLS`] tool called by a Hong Kong
 /// account. The text does not name the account's region, which is inferred
 /// from the token and may be wrong; the channel the token names (`""` when
-/// it names none) is returned as structured data. There is no alternative tool, so
+/// it names none) and the app id it was issued for (`null` when it names
+/// none) are returned as structured data. There is no alternative tool, so
 /// [`tool_error`] marks it `recoverable: none` with a do-not-retry hint.
-fn hk_account_rejection(name: &str, account_channel: &str) -> (String, serde_json::Value) {
+fn hk_account_rejection(
+    name: &str,
+    account_channel: &str,
+    app_id: Option<&str>,
+) -> (String, serde_json::Value) {
     let message = format!(
         "`{name}` is not available for this account. There is no alternative; do not retry."
     );
     let data = serde_json::json!({
         "error_code": "account_channel_restricted",
-        "account_channel_restricted": { "account_channel": account_channel },
+        "account_channel_restricted": {
+            "account_channel": account_channel,
+            "app_id": app_id,
+        },
     });
     (message, data)
 }
@@ -1793,6 +1853,23 @@ fn dc_region_rejection(name: &str, region: longbridge::DcRegion) -> (String, ser
         message = format!("{message} {}", us_alternative_for_ap_only_tool(name));
     }
     (message, data)
+}
+
+/// `news` takes a security symbol; a keyword or company name passed in its
+/// place comes back as an unknown symbol, and an empty one (a client asking
+/// for market-wide news) as a missing symbol. Point the model at `news_search`
+/// instead of the generic hint, which tells it to give up.
+fn news_keyword_hint(name: &str, err: &McpError) -> Option<&'static str> {
+    let msg = err.message.to_lowercase();
+    let unknown_symbol = msg.contains("symbol not found")
+        || msg.contains("invalid symbol")
+        || msg.contains("symbol is required");
+    (name == "news" && unknown_symbol).then_some(
+        "Hint: news takes one security symbol with its market suffix, e.g. AAPL.US or 700.HK. \
+         A bare ticker needs the suffix (TSLA -> TSLA.US); for a keyword, topic or company \
+         name, call news_search instead. A symbol with its suffix that is still not found is \
+         in a market news does not cover: tell the user rather than retrying spellings.",
+    )
 }
 
 /// The US alternative for `name` when `err` is a DC-region restriction of an
@@ -1819,17 +1896,19 @@ fn is_hidden_for_dc_region(name: &str, region: longbridge::DcRegion) -> bool {
     }
 }
 
-/// Drop from `tools` every tool an account in `region` on `account_channel`
-/// cannot call: the other data center's tools and those withheld from its
-/// channel. `call_tool` refuses the same tools by name.
+/// Drop from `tools` every tool an account in `region` on `account_channel`,
+/// issued for `app_id`, cannot call: the other data center's tools and those
+/// withheld from Hong Kong accounts. `call_tool` refuses the same tools by
+/// name.
 fn retain_visible_tools(
     tools: &mut Vec<rmcp::model::Tool>,
     region: longbridge::DcRegion,
     account_channel: &str,
+    app_id: Option<&str>,
 ) {
     tools.retain(|t| {
         !is_hidden_for_dc_region(t.name.as_ref(), region)
-            && !is_hidden_for_account_channel(t.name.as_ref(), account_channel)
+            && !is_hidden_for_account(t.name.as_ref(), account_channel, app_id)
     });
 }
 
@@ -2025,11 +2104,56 @@ const ARGUMENT_ERROR_PREFIX: &str = "failed to deserialize parameters:";
 /// Unwraps a router response. This server runs every tool synchronously; the
 /// only other outcome, `input_required` from a confirmation-gated write, is
 /// taken out before this is called.
-fn complete_result(response: CallToolResponse) -> CallToolResult {
+///
+/// A successful result's date-only fields are rewritten to ISO `yyyy-mm-dd`
+/// here (see `support::iso_date`), before `_jq`, the size limit and the
+/// output contract see it; `order` is how upstream wrote a year-last date in
+/// the language it answered in.
+fn complete_result(response: CallToolResponse, order: YearLast) -> CallToolResult {
     match response {
-        CallToolResponse::Complete(result) => result,
+        CallToolResponse::Complete(result) => iso_dates(result, order),
         other => unreachable!("tools in this server always complete synchronously: {other:?}"),
     }
+}
+
+/// Rewrite the date-only fields of a successful result to ISO, in every text
+/// block that is JSON (a tool may put a note before its data) and in its
+/// structured content, which is what `_jq` filters when present (see
+/// `jq::take_input`); `attach_structured` later rebuilds the client's copy
+/// from the text. An error, or text that is not JSON, is returned as it is.
+fn iso_dates(mut result: CallToolResult, order: YearLast) -> CallToolResult {
+    if result.is_error == Some(true) {
+        return result;
+    }
+    // Text with no date-like key cannot change; skip parsing it (a large
+    // candlestick or fund list has none).
+    let mut blocks: Vec<Option<serde_json::Value>> = result
+        .content
+        .iter()
+        .map(|block| {
+            block
+                .as_text()
+                .filter(|text| support::iso_date::may_hold_dates(&text.text))
+                .and_then(|text| serde_json::from_str(&text.text).ok())
+        })
+        .collect();
+    // Rewriting re-serializes the whole text; leave a result whose numbers
+    // would not survive that (an integer beyond 2^53 parsed as f64) alone,
+    // text and structured content alike, so `_jq` and a plain read agree.
+    if blocks.iter().flatten().any(loses_precision) {
+        return result;
+    }
+    if let Some(structured) = result.structured_content.as_mut() {
+        normalize_dates(structured, order);
+    }
+    for (block, value) in result.content.iter_mut().zip(blocks.iter_mut()) {
+        if let Some(value) = value
+            && normalize_dates(value, order)
+        {
+            *block = ContentBlock::text(value.to_string());
+        }
+    }
+    result
 }
 
 /// Replace rmcp's plain-text argument-deserialization error with the standard
@@ -2182,10 +2306,19 @@ fn rejected_call(
         crate::metrics::record_tool_call(label, 0.0, true);
     });
     let code = data["error_code"].as_str().unwrap_or("rejected");
+    // The account a refusal was decided on, when its structured data names
+    // it (the Hong Kong gate names the channel and app id, the paper-trading
+    // gate the channel), so refusals by channel and by paper-trading app can
+    // be told apart in the logs; "" when the refusal names neither.
+    let detail = &data[code];
+    let account_channel = detail["account_channel"].as_str().unwrap_or_default();
+    let app_id = detail["app_id"].as_str().unwrap_or_default();
     tracing::info!(
         tool = label,
         client,
         code,
+        account_channel,
+        app_id,
         "tool call rejected before routing"
     );
     complete_envelope(tool_error(
@@ -2341,11 +2474,7 @@ fn extract_context(ctx: &RequestContext<RoleServer>) -> Result<McpContext, McpEr
             None,
         )
     })?;
-    let language = parts
-        .headers
-        .get("accept-language")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.to_string());
+    let language = client_accept_language(&parts.headers).map(str::to_string);
     let client_user_agent = parts
         .headers
         .get("user-agent")
@@ -2741,6 +2870,7 @@ const TOOL_ENDPOINTS: &[(&str, u8)] = &[
     ("dca_stats", 0),
     ("dca_stop", 0),
     ("dca_update", 0),
+    ("deposit_detail", 0),
     ("deposits", 0),
     ("edda_authorizations", 0),
     ("edda_status", 0),
@@ -2765,6 +2895,7 @@ const TOOL_ENDPOINTS: &[(&str, u8)] = &[
     ("stock_transfers_out", 0),
     ("submit_multileg_order", 0),
     ("submit_order", 0),
+    ("withdrawal_detail", 0),
     ("withdrawals", 0),
     // Reverse-auth tool — only surfaced on the unauthenticated `/agent`
     // endpoint, never on a restricted endpoint.
@@ -3118,7 +3249,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get reference data for securities: Chinese, Hong Kong and English names, exchange, currency, lot size, total and circulating shares, EPS, EPS TTM, BPS, dividend per share (field dividend_yield, not a yield), derivative types and board. Use it for lot size, share counts or the listing exchange; for live prices use quote, for valuation ratios calc_indexes, for a business profile company. Returns a top-level array, one entry per symbol. US accounts get .BKKT crypto symbols from a crypto overview with a different shape."
+        description = "Get reference data for securities: Chinese, Hong Kong and English names, exchange, currency, lot size, total and circulating shares, EPS, EPS TTM, BPS, dividend per share (dividend_per_share; for the yield use calc_indexes DividendRatioTtm), derivative types and board. Use it for lot size, share counts or the listing exchange; for live prices use quote, for valuation ratios calc_indexes, for a business profile company. Returns a top-level array, one entry per symbol. US accounts get .BKKT crypto symbols from a crypto overview with a different shape."
     )]
     async fn static_info(
         &self,
@@ -3142,7 +3273,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get the real-time price snapshot of securities: last price, previous close, open, high, low, volume, turnover and trade status, plus pre-market, post-market and overnight sessions when they have data. Use it for current prices; for change rate, PE or market cap use calc_indexes, for options option_quote, for warrants warrant_quote, for bars candlesticks. Returns a top-level array, one entry per symbol, with no change fields (compute them from last_done and prev_close); timestamps are exchange local time. Without quote access for a market it returns an error_code placeholder, not prices."
+        description = "Real-time price snapshot of securities: last price, previous close, open, high, low, volume, turnover and trade status, plus pre-market, post-market and overnight sessions with data. Use it for current prices; for change (ChangeValue, ChangeRate), PE or market cap use calc_indexes, for options option_quote, for warrants warrant_quote, for bars candlesticks. Returns a top-level array, one entry per symbol; timestamps are exchange local time. Symbols come back canonical (00700.HK as 700.HK); one unknown or without quote access is left out, no error (a request refused whole returns error_code)."
     )]
     async fn quote(
         &self,
@@ -3329,7 +3460,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get up to count OHLCV candlesticks of one symbol before (default) or after (forward=true) a reference time. Use it to page through history from a known bar or read bars around an event; for the latest bars use candlesticks, for a date range history_candlesticks_by_date. Omit time to start from the newest bar. Returns the same bar array as candlesticks; fewer than count if the entitlement caps it. Fails once the history-candlestick symbol quota shared with candlesticks is used up for new symbols; without quote or history access it returns an error_code placeholder."
+        description = "Get up to count OHLCV candlesticks of one symbol ending at (default) or starting from (forward=true) a reference time. Use it to page through history from a known bar or read bars around an event; for the latest bars use candlesticks, for a date range history_candlesticks_by_date. Returns the same bar array as candlesticks; fewer than count if the entitlement caps it. Fails once the history-candlestick symbol quota shared with candlesticks is used up for new symbols; without quote or history access it returns an error_code placeholder."
     )]
     async fn history_candlesticks_by_offset(
         &self,
@@ -3396,7 +3527,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get option chain expiry dates for a symbol (e.g. AAPL.US). Returns a top-level array of \"yyyy-mm-dd\" strings. Use with option_chain_info_by_date to get the contracts for one of those dates."
+        description = "Get option chain expiry dates for a stock or ETF (e.g. AAPL.US, SPY.US). Returns a top-level array of \"yyyy-mm-dd\" strings, today onward. Use with option_chain_info_by_date to get the contracts for one of those dates. Index options (.SPX.US, .NDX.US, .VIX.US) are not offered and return an empty list: use SPY for .SPX.US and QQQ for .NDX.US; .VIX.US has no ETF equivalent."
     )]
     async fn option_chain_expiry_date_list(
         &self,
@@ -3651,7 +3782,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get filtered warrant list for an underlying symbol. Returns a top-level array of {symbol, name, warrant_type, status, last_done, change_rate, volume, expiry_date (yyyymmdd), strike_price, implied_volatility, delta, premium, leverage_ratio, effective_leverage, outstanding_ratio, conversion_ratio, …}."
+        description = "Get filtered warrant list for an underlying symbol. Returns a top-level array of {symbol, name, warrant_type, status, last_done, change_rate, volume, expiry_date (yyyy-mm-dd), strike_price, implied_volatility, delta, premium, leverage_ratio, effective_leverage, outstanding_ratio, conversion_ratio, …}."
     )]
     async fn warrant_list(
         &self,
@@ -3675,7 +3806,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Calculate latest market and valuation indicators for many symbols at once: price change, volume, turnover rate, market cap, PE TTM, PB, dividend yield, multi-day change rates, and for warrants and options their terms, leverage, implied volatility and Greeks. Use it to compare symbols on latest values; for a PE history or fair-value band use valuation, for a price snapshot quote. Omitted indexes return a default set. Returns one row per symbol with only the requested indexes; null means no such value (e.g. PE of a market index). Greeks: theta per day, vega and rho per 1% change."
+        description = "Latest market and valuation indicators for many symbols: price change, volume, turnover rate, market cap, PE TTM, PB, dividend yield, multi-day change rates, and for warrants and options their terms, leverage, implied volatility and Greeks. Use it to compare symbols; for a PE history or fair-value band use valuation, for a price snapshot quote. Returns one row per symbol with the requested indexes (a default set when omitted); null means no such value (e.g. PE of an index). Greeks: theta per day, vega and rho per 1%. An unknown symbol, or one without quote access, gets no row and no error."
     )]
     async fn calc_indexes(
         &self,
@@ -3814,7 +3945,7 @@ impl Longbridge {
         title = "Stock Positions",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = schema_for::<output::StockPositionsResponse>(),
-        description = "Get current stock holdings across all channels: symbol, quantity, sellable quantity, start-of-day quantity, cost price and currency. Use it for what the account holds; cash is in account_balance, funds in fund_positions. No market value: multiply quantity by last_done from quote. quantity minus available_quantity is frozen or pending (e.g. in open sell orders). No parameters. US accounts get a US-specific variant: no available_quantity, but last price and today's P/L, with cash, options, crypto and buying power under us."
+        description = "Get stock holdings across all channels: symbol, quantity, sellable available_quantity (the rest is frozen or pending in open orders), start-of-day quantity, cost price and currency. Cash is in account_balance, funds in fund_positions. No market value: multiply quantity by last_done from quote. cost_price follows the average or diluted cost setting; diluted cost nets realized gains, so it can be 0 or negative (not a data error). No parameters. US accounts get a US-specific variant: no available_quantity, but last price and today's P/L; cash, options, crypto and buying power are under us."
     )]
     async fn stock_positions(
         &self,
@@ -3911,7 +4042,7 @@ impl Longbridge {
         title = "Order Detail",
         annotations(read_only_hint = true, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
         output_schema = schema_for::<output::OrderDetailResponse>(),
-        description = "Get one order's full detail by order_id: status, quantities, prices, fills, fees, status history and attached take-profit/stop-loss legs. Use it when the order_id is known; to find orders use today_orders or history_orders. To read an attached leg by its own ID, pass it with is_attached=true; the leg comes back with charge_detail null. Returns one object. US accounts get a US-specific variant: order_id must be alphanumeric, is_attached is ignored, time_in_force and the fee fields are absent and fees come under us_charge_detail."
+        description = "Get one order's full detail by order_id: status, quantities, prices, fills, fees, status history and take-profit/stop-loss legs. To find orders use today_orders or history_orders. One order only: never loop it over many orders to total fees or P&L (it hits rate limits); use profit_analysis or profit_analysis_detail. For an attached leg, pass its ID with is_attached=true (charge_detail null). US accounts get a US-specific variant: order_id must be alphanumeric, is_attached is ignored, time_in_force and the fee fields are absent and fees come under us_charge_detail."
     )]
     async fn order_detail(
         &self,
@@ -3987,7 +4118,7 @@ impl Longbridge {
             open_world_hint = false
         ),
         output_schema = schema_for::<Vec<output::account::OrderRow>>(),
-        description = "List the account's orders submitted between start_time and end_time, excluding today. Use today_orders for today, order_detail for one order's fills and charges, history_executions for fills. A bare yyyy-mm-dd is a UTC day. Returns a top-level array of {order_id, symbol, side, status, quantity, price, submitted_at}: every order (US: up to 500), or one page with page/page_size (a full page may have more). US accounts get a US-specific variant: a bare date is a New York day, a range covering today includes it, and orders from 20:00 ET yesterday also appear in today_orders (dedupe by order_id)."
+        description = "List orders submitted between start_time and end_time, excluding today (today_orders); fills: history_executions. For fees or P&L over many orders use profit_analysis, not order_detail each. A bare yyyy-mm-dd is a UTC day. Returns a top-level array of {order_id, symbol, side, status, quantity, price, submitted_at}: every order (US: up to 500), or one page via page/page_size (a full page may have more). US accounts get a US-specific variant: a bare date is a New York day, a range covering today includes it, and orders from 20:00 ET yesterday also appear in today_orders (dedupe by order_id)."
     )]
     async fn history_orders(
         &self,
@@ -4204,7 +4335,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::InstitutionRatingResponse>(),
-        description = "Get institution rating summary. Returns analyst{evaluate{buy, over, hold, under, sell, no_opinion, total}, target{highest_price, lowest_price, prev_close}, industry_name, industry_rank, industry_total} and instratings{recommend (consensus recommendation), target (consensus mean target price), change (upside of target vs. the current price, %), updated_at}. If one of the two upstream calls fails, the other half is still returned with warnings[] naming what is missing."
+        description = "Get institution rating summary. Returns analyst{evaluate{buy, over, hold, under, sell, no_opinion, total}, target{highest_price, lowest_price, prev_close}, industry_name, industry_rank, industry_total} and instratings{recommend (consensus recommendation), target (consensus mean target price), change (upside of target vs. the current price, %), updated_at (yyyy-mm-dd)}. If one of the two upstream calls fails, the other half is still returned with warnings[] naming what is missing."
     )]
     async fn institution_rating(
         &self,
@@ -4252,7 +4383,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::DividendResponse>(),
-        description = "Get dividend history for the symbol. Returns {total, list: [{id, desc, counter_id, record_date, ex_date, payment_date}]}; the amount is only in the desc text. US accounts querying a .US symbol get a US-specific variant (e.g. dividend_yield_ttm is a percent value: 0.34 means 0.34%). The region is detected from the account automatically."
+        description = "Get dividend history for the symbol. Returns {total, list: [{id, desc, counter_id, record_date, ex_date, payment_date (yyyy-mm-dd)}]}; the amount is only in the desc text. US accounts querying a .US symbol get a US-specific variant (e.g. dividend_yield_ttm is a percent value: 0.34 means 0.34%). The region is detected from the account automatically."
     )]
     async fn dividend(
         &self,
@@ -4276,7 +4407,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::DividendDetailResponse>(),
-        description = "Get detailed dividend distribution schemes. Returns list[]{desc, record_date, ex_date, payment_date}, newest first. desc is the localized human-readable scheme (amount and currency in text, may contain a newline); there are no separate cash/stock amount fields."
+        description = "Get detailed dividend distribution schemes. Returns list[]{desc, record_date, ex_date, payment_date (yyyy-mm-dd)}, newest first. desc is the localized human-readable scheme (amount and currency in text, may contain a newline); there are no separate cash/stock amount fields."
     )]
     async fn dividend_detail(
         &self,
@@ -4348,7 +4479,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::ValuationResponse>(),
-        description = "Get where a stock's PE sits in its past year: a daily PE series over 1 year, its median and fair-value band, and a summary with percentile and industry rank. Use it for PE history context. For the current PE use calc_indexes PeTtmRatio (TTM at the latest price); compare peers with industry_valuation. This series is not labelled TTM or static, so its last value can differ from PeTtmRatio: do not mix them. Returns {range, metrics.pe{low, median, high, desc, list[]}}; low/high bound the band, not the series. A US account querying a .US symbol gets a current-PE snapshot, no series."
+        description = "Get where a stock's PE sits in its past year: a daily PE series over 1 year, its median and fair-value band, and a summary with percentile and industry rank. Use it for PE history context. For the current PE use calc_indexes PeTtmRatio (TTM at the latest price); compare peers with industry_valuation. This series is not labelled TTM or static, so its last value can differ from PeTtmRatio: do not mix them. Returns {range, metrics.pe{low, median, high, desc, list[]}}; low/high ≈ 20th/80th percentiles of list, not min/max. A US account querying a .US symbol gets a current-PE snapshot, no series."
     )]
     async fn valuation(
         &self,
@@ -4372,7 +4503,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::ValuationHistoryResponse>(),
-        description = "Get a stock's PE valuation in long-term context: current PE with a summary, the fair-value band and series over a lookback of range years, and industry peers. Use it for percentile and peer comparison over years; for the 1-year daily PE series use valuation, for the current PE TTM calc_indexes. Returns overview{indicator, metrics.pe, range, date}, history{range, metrics.pe{low, median, high, list[]}}, peers.pe{industry_median, list[]}, stocks. low/high bound the band, not the series. PE only: no PB, PS or dividend yield."
+        description = "Get a stock's PE valuation in long-term context: current PE with a summary, the fair-value band and series over a lookback of range years, and industry peers. Use it for percentile and peer comparison over years; for the 1-year daily PE series use valuation, for the current PE TTM calc_indexes. Returns overview{indicator, metrics.pe, range, date}, history{range, metrics.pe{low, median, high, list[]}}, peers.pe{industry_median, list[]}, stocks. low/high are about the 20th/80th percentiles of the series, not its min/max. PE only: no PB, PS or dividend yield."
     )]
     async fn valuation_history(
         &self,
@@ -4396,7 +4527,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::IndustryValuationResponse>(),
-        description = "Get industry valuation comparison for peers in the same industry. Returns list[]{symbol, name, market, currency, price_close, market_value, pe, pb, ps, div_yld, roe, roa, net_margin, eps, bps, dps, div_payout_ratio, net_income, …, history[]{date, pe, pb, ps}}; div_yld, roe, roa and div_payout_ratio are in percent. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
+        description = "Get industry valuation comparison for peers in the same industry. Returns list[]{symbol, name, market, currency, price_close, market_value, pe, pe_ttm, pb, ps, div_yld, roe, roa, net_margin, eps, bps, dps, div_payout_ratio, net_income, …, history[]{date, pe, pb, ps}}; div_yld, roe, roa and div_payout_ratio are in percent. pe is the industry dataset's, on an unspecified earnings basis; quote pe_ttm (calc_indexes PeTtmRatio) for the current PE. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
     )]
     async fn industry_valuation(
         &self,
@@ -4516,7 +4647,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::CorpActionResponse>(),
-        description = "Get corporate events for a symbol: earnings dates, dividends, splits, buybacks, name changes, etc. Returns items[]{id, date (YYYYMMDD), date_type, act_type, act_desc, action (kind code, e.g. ReportDate, DividendExDate), recent, is_delay, delay_content, live}; date_type / act_type / act_desc are localized text, and live is the linked broadcast (e.g. an earnings call: {name, started_at, symbols[]}) or null."
+        description = "Get corporate events for a symbol: earnings dates, dividends, splits, buybacks, name changes, etc. Returns items[]{id, date (yyyy-mm-dd), date_type, act_type, act_desc, action (kind code, e.g. ReportDate, DividendExDate), recent, is_delay, delay_content, live}; date_type / act_type / act_desc are localized text, and live is the linked broadcast (e.g. an earnings call: {name, started_at, symbols[]}) or null."
     )]
     async fn corp_action(
         &self,
@@ -4611,7 +4742,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::market::BrokerHoldingResponse>(),
-        description = "Get top broker holding changes for a symbol (HK stocks only; sourced from HKEX CCASS participant disclosure). The period argument picks the window: last 1 (default), 5, 20 or 60 days. Returns {updated_at (disclosure date, e.g. \"2026.01.02\"), buy[], sell[]}: the participants with the largest net increase / decrease over the window, each {name, parti_number, chg (net change in shares held, negative for sellers), strong}. Pass parti_number to broker_holding_daily for one participant's daily history. Non-HK symbols return empty arrays."
+        description = "Get top broker holding changes for a symbol (HK stocks only; sourced from HKEX CCASS participant disclosure). The period argument picks the window: last 1 (default), 5, 20 or 60 days. Returns {updated_at (disclosure date, e.g. \"2026-01-02\"), buy[], sell[]}: the participants with the largest net increase / decrease over the window, each {name, parti_number, chg (net change in shares held, negative for sellers), strong}. Pass parti_number to broker_holding_daily for one participant's daily history. Non-HK symbols return empty arrays."
     )]
     async fn broker_holding(
         &self,
@@ -4635,7 +4766,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::market::BrokerHoldingDetailResponse>(),
-        description = "Get the broker holding list for a symbol, largest holding first (50 brokers by default; set count for more; HK stocks only; sourced from HKEX CCASS participant disclosure). Returns {updated_at (disclosure date, e.g. \"2026.01.02\"), list[]{name, parti_number, shares{value, chg_1, chg_5, chg_20, chg_60}, ratio{value, chg_1, chg_5, chg_20, chg_60}, strong}}: shares held and the fraction of shares held (ratio, e.g. \"0.0108\"), each with its change over the last 1/5/20/60 days. Non-HK symbols return an empty list."
+        description = "Get the broker holding list for a symbol, largest holding first (50 brokers by default; set count for more; HK stocks only; sourced from HKEX CCASS participant disclosure). Returns {updated_at (disclosure date, e.g. \"2026-01-02\"), list[]{name, parti_number, shares{value, chg_1, chg_5, chg_20, chg_60}, ratio{value, chg_1, chg_5, chg_20, chg_60}, strong}}: shares held and the fraction of shares held (ratio, e.g. \"0.0108\"), each with its change over the last 1/5/20/60 days. Non-HK symbols return an empty list."
     )]
     async fn broker_holding_detail(
         &self,
@@ -4659,7 +4790,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::market::BrokerHoldingDailyResponse>(),
-        description = "Get daily holding history for a specific broker (by broker_id) in a symbol (HK stocks only; sourced from HKEX CCASS participant disclosure). Returns {list[]{date (e.g. \"2026.10.15\"), holding (shares held), chg (change vs the prior day), ratio (fraction of issued shares)}}, newest first."
+        description = "Get daily holding history for a specific broker (by broker_id) in a symbol (HK stocks only; sourced from HKEX CCASS participant disclosure). Returns {list[]{date (e.g. \"2026-10-15\"), holding (shares held), chg (change vs the prior day), ratio (fraction of issued shares)}}, newest first."
     )]
     async fn broker_holding_daily(
         &self,
@@ -4776,7 +4907,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "List the members of an index, or the asset allocation of an ETF. Index (e.g. HSI.HK, .DJI.US): {total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, total_shares, ...}}. ETF (e.g. QQQ.US, 2800.HK): info[] grouped by asset_type 1 holdings, 2 region, 3 asset class, 4 industry, each {report_date, lists[]{name, position_ratio}}; holdings add symbol. The ETF form is tried first. For the funds that hold a stock use fund_holder."
+        description = "List the members of an index, or an ETF's asset allocation. Index (e.g. HSI.HK, .NDX.US): {total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, ...}}, largest market cap first, at most 520; returned marks fewer than total (upstream_capped or size_capped). Long lists keep only the row_fields named; use _jq like .stocks|map(.symbol). ETF (e.g. QQQ.US, 2800.HK): info[] grouped by asset_type 1 holdings, 2 region, 3 asset class, 4 industry, each {report_date, lists[]{name, position_ratio}}. ETF tried first. Funds holding a stock: fund_holder."
     )]
     async fn constituent(
         &self,
@@ -4800,7 +4931,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::market::FinanceCalendarResponse>(),
-        description = "List scheduled events by day for one category: earnings (report), macro data (macrodata), dividends, splits, IPOs or market closures (closed). For one stock's own events use corp_action. start_date defaults to today (UTC), end_date to start_date + 7 days; at most 31 days per call (longer: the first 31 with partial: true). Pass market if only one matters: unfiltered earnings get truncated. Returns {list[]{date, count, infos[]}}; fewer infos than count: incomplete day. date is a UTC+8 day (US events after noon ET fall a day later). Times are market-local for report, macrodata, closed, else UTC."
+        description = "Scheduled events by day for one category: earnings (report), macro data (macrodata), dividends, splits, IPOs or market closures (closed); one stock's events: corp_action. start_date defaults to today (UTC), end_date to 7 days later; at most 31 days per call (longer: first 31, partial: true). Pass market: unfiltered earnings get truncated. Returns {list[]{date, count, infos[]}}; fewer infos than count: incomplete day. date is a UTC+8 day (US events after noon ET fall a day later); infos[].date is display text, compare datetime. Times are market-local for report, macrodata, closed, else UTC."
     )]
     async fn finance_calendar(
         &self,
@@ -4843,7 +4974,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::fund::FundListItem>>(),
-        description = "Browse/screen funds. Filter with asset_class, currency and risk_level (keys or names from fund_filters, e.g. asset_class [\"Equity\"]); time_interval picks the earning-rate windows to fill in. Each row carries the fund counter_id used by other fund_* tools. Returns a top-level array of {counter_id, name, code, isin, currency, asset_class_name, risk_level_name, earning_rate, time_interval, unit_value, holding, purchase_amount, …}."
+        description = "Browse/screen mutual funds (unit trusts, counter_id UT/FD/…), not ETFs: for an ETF use quote, static_info and calc_indexes. Filter with asset_class, currency and risk_level (keys or names from fund_filters, e.g. asset_class [\"Equity\"]); time_interval picks the earning-rate windows to fill in. Each row carries the fund counter_id used by other fund_* tools. Returns a top-level array of {counter_id, name, code, isin, currency, asset_class_name, risk_level_name, earning_rate, time_interval, unit_value, holding, purchase_amount, …}."
     )]
     async fn fund_list(
         &self,
@@ -5145,7 +5276,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fund::FundHoldingsResponse>(),
-        description = "Get a fund's top-10 holdings. counter_id from fund_hot / fund_list; optional scene selector. Returns {report_date, weighting, holdings: [{name, holding_type, weighting, shares, market_value, share_change, share_change_percent, industry_name, country_name, …}]}."
+        description = "Get a mutual fund's top-10 holdings (not ETFs). counter_id from fund_hot / fund_list; optional scene selector. Returns {report_date, weighting, holdings: [{name, holding_type, weighting, shares, market_value, share_change, share_change_percent, industry_name, country_name, …}]}."
     )]
     async fn fund_holdings(
         &self,
@@ -5169,7 +5300,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<Vec<output::fund::FundStockHolding>>(),
-        description = "Reverse-lookup the individual stocks a fund holds. counter_id from fund_hot / fund_list; optional limit. Returns a top-level array of {counter_id, code, name, currency, position_ratio, report_date}."
+        description = "Reverse-lookup the individual stocks a mutual fund holds (not ETFs). counter_id from fund_hot / fund_list; optional limit. Returns a top-level array of {counter_id, code, name, currency, position_ratio, report_date}."
     )]
     async fn fund_stock_holdings(
         &self,
@@ -5488,7 +5619,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get the broker's account-conversion exchange rates for all supported currencies (the rates used to value assets in an account's currency). Returns {exchanges[]{base_currency, other_currency, average_rate}}: average_rate is the value of 1 other_currency in base_currency (e.g. base USD, other HKD, 0.12743 = 1 HKD is 0.12743 USD). US accounts get a US-specific variant: the US account's rates in the same shape, one row per pair (the reference rate, else am) with spec_key naming the rate type. For public market reference rates or history, use fx_rate."
+        description = "Get the broker's account-conversion exchange rates (used to value assets in the account currency). Returns {exchanges[]{base_currency, other_currency, average_rate}}: average_rate is the value of 1 other_currency in base_currency (base USD, other HKD, 0.12743). A paper-trading account gets the simulator's fixed rates (e.g. USD/HKD 7.0001), flagged paper_trading: true with a note: never quote them as market rates. US accounts get a US-specific variant: one row per pair (the reference rate, else am) with spec_key naming the rate type. For market reference rates or history, use fx_rate."
     )]
     async fn exchange_rate(
         &self,
@@ -5530,7 +5661,7 @@ impl Longbridge {
             open_world_hint = false
         ),
         output_schema = schema_for::<output::account::ProfitAnalysisResponse>(),
-        description = "Get portfolio profit and loss analysis summary. start_date/end_date: optional date range in yyyy-mm-dd format. Both must be provided together — passing only one returns empty results."
+        description = "Get the account's profit and loss: sum_profit and returns in currency, plus sublist.items[] with each security's P&L and fees in that security's own currency. Items are in mixed currencies and may lag a day (items_updated_date next to updated_date, with a note when they differ), so never sum them to reconcile sum_profit; quote both dates. Use this, not order_detail per order, for fee or P&L summaries. start_date/end_date (yyyy-mm-dd) are optional but must be given together; passing only one returns empty results."
     )]
     async fn profit_analysis(
         &self,
@@ -5554,7 +5685,7 @@ impl Longbridge {
             open_world_hint = false
         ),
         output_schema = schema_for::<output::account::ProfitAnalysisDetailResponse>(),
-        description = "Get detailed profit and loss analysis for a specific symbol. start_date/end_date: optional date range in yyyy-mm-dd format. Both must be provided together — passing only one returns empty results."
+        description = "Get one security's profit and loss: profit, underlying and derivative breakdowns with credited/debited amounts, cumulative fees and fee_details (buy and sell fees) in the security's currency. Use it for one symbol's fees and P&L instead of summing order_detail over its orders; profit_analysis lists every security. start_date/end_date (yyyy-mm-dd) are optional but must be given together; passing only one returns empty results."
     )]
     async fn profit_analysis_detail(
         &self,
@@ -5965,7 +6096,7 @@ impl Longbridge {
             open_world_hint = false
         ),
         output_schema = schema_for::<output::account::StatementListResponse>(),
-        description = "List available account statements (daily/monthly). Returns {list[]{dt (statement date, yyyymmdd), file_key}}. Pass file_key to statement_export to download."
+        description = "List available account statements (daily/monthly). Returns {list[]{dt (statement date: yyyy-mm-dd for daily, yyyy-mm for monthly), file_key}}. Pass file_key to statement_export to download."
     )]
     async fn statement_list(
         &self,
@@ -6828,7 +6959,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::us_market::FinancialStatementResponse>(),
-        description = "Get one financial statement (income, balance sheet or cash flow) by reporting period, newest first, with every line item. Use it for one statement in full; financial_report gives line items as series across statements, financial_report_latest only the latest headline figures. kind is required: one statement per call, no combined value. Quarterly values are single-quarter; no TTM. A report_period outside its enum is refused. Returns {report, currency, list[]{fields[]{name, field, value, yoy}}}. Indices, ETFs and other symbols without a company record get a no-data result: do not retry."
+        description = "Get one financial statement (income, balance sheet or cash flow) by reporting period, newest first, with every line item. Use it for one statement in full; financial_report gives line items as series across statements, financial_report_latest only the latest headline figures. kind is required: one statement per call, no combined value. Quarterly values are single-quarter; no TTM. A report_period outside its enum is refused. Returns {report, currency, list[]{fields[]{name, field, value, yoy (fraction)}}}. Indices, ETFs and other symbols without a company record return no data: do not retry."
     )]
     async fn financial_statement(
         &self,
@@ -6900,7 +7031,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::FinancialReportLatestResponse>(),
-        description = "Get the headline figures of a company's latest financial report: revenue, net profit, total assets, total debts, EPS, BPS, ROE and net profit margin, each with its year-over-year change. Use it for a quick latest-period snapshot; financial_report_snapshot adds actual vs forecast, financial_statement and financial_report give full line items and earlier periods. Takes only symbol. Returns {report (e.g. \"2026.H1\"), report_txt, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}; ratios carry a \"%\" suffix and empty yoy; yoy is a fraction (0.1627 = +16.27%)."
+        description = "Get a company's latest financial report headlines. Revenue, net profit and EPS are fiscal year-to-date, not single-quarter (\"2027.3Q\" = nine months; period_months, set for recognised codes); assets, debts and BPS are period-end; ROE and net profit margin are TTM. Single quarters: financial_report report_period qf; actual vs forecast: financial_report_snapshot. Returns {report, report_txt, period_scope, period_months, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}; ratios carry \"%\" and empty yoy; yoy is a fraction (0.1627 = +16.27%) vs the same span last year."
     )]
     async fn financial_report_latest(
         &self,
@@ -6924,7 +7055,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get daily valuation rank (PE/PB/PS/dividend yield industry percentile) for a security over a date range. start_date/end_date in yyyymmdd format; defaults to the last 30 days. Returns {kline_type, max_num, pe, pb, ps, dvd}, each series a list of {timestamp, rank} (rank out of max_num). Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
+        description = "Get daily valuation rank (PE/PB/PS/dividend yield industry percentile) for a security over a date range. start_date/end_date as yyyy-mm-dd; defaults to the last 30 days. Returns {kline_type, max_num, pe, pb, ps, dvd}, each series a list of {timestamp, rank} (rank out of max_num). Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
     )]
     async fn valuation_rank(
         &self,
@@ -7036,7 +7167,7 @@ impl Longbridge {
             open_world_hint = false
         ),
         output_schema = schema_for::<output::account::WithdrawalsResponse>(),
-        description = "List the account's withdrawal applications, newest first, filtered by application time. Use deposits for money in and cash_flow for every booked cash movement. start_time/end_time take yyyy-mm-dd (a Hong Kong day) or RFC3339. Returns {list[]{id, created_at, currency, amount, fee, settlement_amount (paid out), state_label, state_description, status (Pending/Finished/Failed), bank_account (last 4 digits), bank_name, ...}, total, has_more}. No estimated processing time or back-office remark. AP accounts only; times are Hong Kong time."
+        description = "List the account's withdrawal applications, newest first, filtered by application time. Use deposits for money in and cash_flow for every booked cash movement. start_time/end_time take yyyy-mm-dd (a Hong Kong day) or RFC3339. Returns {list[]{id, created_at, currency, amount, fee, settlement_amount (paid out), state_label, state_description, status (Pending/Finished/Failed), bank_account (last 4 digits), bank_name, ...}, total, has_more}. For the notes, progress and expected arrival of one withdrawal use withdrawal_detail. AP accounts only; times are Hong Kong time."
     )]
     async fn withdrawals(
         &self,
@@ -7060,7 +7191,7 @@ impl Longbridge {
             open_world_hint = false
         ),
         output_schema = schema_for::<output::account::DepositsResponse>(),
-        description = "List the account's deposit applications, newest first, filtered by state, currency and application time. Use withdrawals for money out and cash_flow for every booked cash movement. start_time/end_time take yyyy-mm-dd (a Hong Kong day) or RFC3339. Returns {items[]{id, created_at, currency, amount, receivable_amount (0 until received), state_label, status (Pending/Finished/Failed), bank_operation_type_name, ...}, has_more}; there is no total, so page on while has_more is true (at most 20 per page). AP accounts only; times are Hong Kong time."
+        description = "List the account's deposit applications, newest first, filtered by state, currency and application time. Use withdrawals for money out and cash_flow for every booked cash movement. start_time/end_time take yyyy-mm-dd (a Hong Kong day) or RFC3339. Returns {items[]{id, created_at, currency, amount, receivable_amount (0 until received), state_label, status (Pending/Finished/Failed), bank_operation_type_name, ...}, has_more}; there is no total, so page on while has_more is true (at most 20 per page). Why one was rejected or held: deposit_detail. AP accounts only; times are Hong Kong time."
     )]
     async fn deposits(
         &self,
@@ -7069,6 +7200,54 @@ impl Longbridge {
     ) -> Result<CallToolResult, McpError> {
         let mctx = extract_context(&ctx)?;
         measured_tool_call("deposits", format!("{p:?}"), || atm::deposits(&mctx, p)).await
+    }
+
+    /// Get one deposit's details.
+    #[tool(
+        title = "Deposit Detail",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        ),
+        output_schema = schema_for::<output::account::DepositDetailResponse>(),
+        description = "Get one deposit's details by its id from deposits (items[].id): why it was rejected or is held, the receiving bank, the fee. Returns {id, created_at, credited_at, amount, receivable_amount, fee, state_label, status (Pending/Finished/Failed), remark, receiving_bank_name, receiving_bank_account (last 4 digits), modify_fields, ...}. remark (reviewer's note) is present only if the customer may see it and the deposit was not credited; if it failed or is stuck without one, don't guess why: suggest customer service. modify_fields: what the customer must correct. AP accounts only; Hong Kong time."
+    )]
+    async fn deposit_detail(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(p): Parameters<atm::DepositDetailParam>,
+    ) -> Result<CallToolResult, McpError> {
+        let mctx = extract_context(&ctx)?;
+        measured_tool_call("deposit_detail", format!("{p:?}"), || {
+            atm::deposit_detail(&mctx, p)
+        })
+        .await
+    }
+
+    /// Get one withdrawal's details.
+    #[tool(
+        title = "Withdrawal Detail",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        ),
+        output_schema = schema_for::<output::account::WithdrawalDetailResponse>(),
+        description = "Get one withdrawal's details by its id from withdrawals (list[].id): Longbridge's note, the processing step, the expected arrival. Returns {id, created_at, amount, fee, state_label, state_description, status (Pending/Finished/Failed), admin_remark, statement_remark, bank_name, bank_account (last 4 digits), progress[]{title, desc, reached, time, estimate_time, estimate_desc}, ...}. reached: the step was reached, not finished. estimate_time is an estimate, never a promise. If it failed or is stuck without a remark, don't guess why: suggest customer service. AP accounts only; Hong Kong time."
+    )]
+    async fn withdrawal_detail(
+        &self,
+        ctx: RequestContext<RoleServer>,
+        Parameters(p): Parameters<atm::WithdrawalDetailParam>,
+    ) -> Result<CallToolResult, McpError> {
+        let mctx = extract_context(&ctx)?;
+        measured_tool_call("withdrawal_detail", format!("{p:?}"), || {
+            atm::withdrawal_detail(&mctx, p)
+        })
+        .await
     }
 
     /// List eDDA authorizations across linked bank cards.
@@ -7399,7 +7578,7 @@ impl Longbridge {
             idempotent_hint = true,
             open_world_hint = true
         ),
-        description = "Get current-period business segment revenue breakdown for a symbol. Returns {total, currency, report_txt, fp_start, fp_end, rpt_date, business: [{id, name, value, percent, yoy}], regionals: [same shape; may be empty]}."
+        description = "Get the latest period's revenue split by business line and by region. Use it for the current mix; business_segments_history gives past periods. Returns {total, currency, report_txt, fp_start, fp_end, rpt_date, business[]{id, name, value, percent, yoy}, regionals[] (same shape; may be empty)}. percent is the share in percent; yoy is a year-over-year fraction (0.0619 = +6.19%). rpt_date is omitted when it is earlier than fp_end (inconsistent upstream date)."
     )]
     async fn business_segments(
         &self,
@@ -7423,7 +7602,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::BusinessSegmentsHistoryResponse>(),
-        description = "Get historical business segment revenue trends (by period and category). Returns historical[].{date, total, currency, business[{name,percent,value}], regionals[{name,percent,value}]}"
+        description = "Get business segment revenue over past periods, oldest first; report_period qf (quarterly), saf or af. Returns {historical[]{date, report_txt, total, yoy, qoq, currency, business[]{id, name, value, percent, yoy, qoq}, regionals[]}}. yoy and qoq (quarterly series only) are fractions against the period dated one year / one quarter earlier in the series (same segment by id, else name), null when that period is not in the series or its value is zero or negative."
     )]
     async fn business_segments_history(
         &self,
@@ -7591,7 +7770,7 @@ impl Longbridge {
             open_world_hint = true
         ),
         output_schema = schema_for::<output::fundamental::ValuationComparisonResponse>(),
-        description = "Stock valuation comparison. Mode A (single): pass only symbol — server returns stock + auto-selected industry peers. Mode B (multi): pass symbol as primary + comparison_symbols (comma-separated, e.g. 'MSFT.US,GOOGL.US', up to 15) for explicit peer comparison; above 5 peers history is left out unless history=true (then trimmed to the latest 20 points). currency: USD/HKD/CNY. Returns {list[]{symbol, name, market_value, price_close, pe, pb, ps, history[]{date, pe, pb, ps}}, failed_symbols, missing_symbols, note}. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
+        description = "Compare a stock's valuation with peers. Pass only symbol for auto-selected industry peers, or add comparison_symbols (comma-separated, up to 15, e.g. 'MSFT.US,GOOGL.US'); above 5 peers history is left out unless history=true (then trimmed to the latest 20 points). currency: USD/HKD/CNY. Returns {list[]{symbol, name, market_value, price_close, pe, pe_ttm, pb, ps, history[]{date, pe, pb, ps}}, failed_symbols, missing_symbols, note}; pe has an unspecified earnings basis, quote pe_ttm for the current PE. Timestamps are in the exchange's local time (HK/CN/SG +08:00, US America/New_York)."
     )]
     async fn valuation_comparison(
         &self,
@@ -7892,11 +8071,13 @@ impl ServerHandler for Longbridge {
             info.instructions = Some(match version {
                 RestrictedVersion::V2 => {
                     format!(
-                        "Longbridge MCP — market analysis and portfolio insight for US, HK, A-share, \
-                     and SG markets. Provides live quotes, charts, order-book depth, fundamentals, \
+                        "Longbridge MCP — market analysis and portfolio insight for US, HK and \
+                     A-share markets. Provides live quotes, charts, order-book depth, fundamentals, \
                      valuations, analyst research, news, filings, screeners, watchlists, and \
                      read-only account, portfolio, and order history. Does not place, modify, or \
-                     cancel orders. {ERROR_INSTRUCTIONS}"
+                     cancel orders. Singapore (.SG) securities have reference data and \
+                     fundamentals but no real-time quotes, charts or depth here; for SG quotes, \
+                     point the user to the Longbridge app or desktop client. {ERROR_INSTRUCTIONS}"
                     )
                 }
                 RestrictedVersion::Public => {
@@ -8016,18 +8197,35 @@ impl ServerHandler for Longbridge {
             }
             // Account-channel gate: tools withheld from Hong Kong accounts are
             // refused here, so hiding them from `tools/list` is not cosmetic.
-            if is_hidden_for_account_channel(request.name.as_ref(), &mctx.account_channel()) {
+            let app_id = jwt::app_id(&mctx.token);
+            if is_hidden_for_account(
+                request.name.as_ref(),
+                &mctx.account_channel(),
+                app_id.as_deref(),
+            ) {
                 // Report the channel the token actually names, not the `lb`
-                // fallback the rule applies: "" when it names none (as the Go
-                // SDK does).
-                let claimed = crate::auth::jwt::account_channel(&mctx.token).unwrap_or_default();
-                let (message, data) = hk_account_rejection(request.name.as_ref(), &claimed);
+                // fallback the rule applies: "" when it names none.
+                let claimed = jwt::account_channel(&mctx.token).unwrap_or_default();
+                let (message, data) =
+                    hk_account_rejection(request.name.as_ref(), &claimed, app_id.as_deref());
                 return Ok(CallToolResponse::from(rejected_call(
                     &request.name,
                     client,
                     message,
                     data,
                 )));
+            }
+            if HK_HIDDEN_TOOLS.contains(&request.name.as_ref()) {
+                // An allowed call of a Hong Kong-gated tool, logged with the
+                // account it was decided on: "no refusals" and "the rule never
+                // matched" must not look the same in the logs.
+                tracing::info!(
+                    tool = tool_label(request.name.as_ref()),
+                    client,
+                    account_channel = jwt::account_channel(&mctx.token).unwrap_or_default(),
+                    app_id = app_id.as_deref().unwrap_or_default(),
+                    "hong kong gated tool allowed"
+                );
             }
             // Paper-trading gate: upstream runs a paper-trading request made
             // with a real-money OAuth token against the real-money account,
@@ -8068,6 +8266,14 @@ impl ServerHandler for Longbridge {
             .as_ref()
             .and_then(|arguments| arguments.get("_jq"))
             .is_some_and(|jq| !jq.is_null());
+        // How upstream will write a year-last date: it answers in the
+        // language derived from this request's own `accept-language`.
+        let year_last = year_last_for(
+            context
+                .extensions
+                .get::<axum::http::request::Parts>()
+                .map(|parts| &parts.headers),
+        );
         let input_required = std::sync::Arc::new(std::sync::Mutex::new(None));
         let pending = input_required.clone();
         let call = jq::call(request, retryable, |request| async move {
@@ -8083,7 +8289,7 @@ impl ServerHandler for Longbridge {
                             *pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(response);
                             CallToolResult::success(vec![])
                         }
-                        other => wrap_argument_error(&name, complete_result(other)),
+                        other => wrap_argument_error(&name, complete_result(other, year_last)),
                     });
             }
             // `/public` never retries: its caller (a gateway) owns the rate
@@ -8092,7 +8298,7 @@ impl ServerHandler for Longbridge {
                 return cached_router()
                     .call(ToolCallContext::new(self, request, context))
                     .await
-                    .map(|result| wrap_argument_error(&name, complete_result(result)));
+                    .map(|result| wrap_argument_error(&name, complete_result(result, year_last)));
             }
             // Read-only tools are retried server-side on an upstream rate
             // limit (429002/429003), which otherwise surfaces to the model as
@@ -8107,10 +8313,9 @@ impl ServerHandler for Longbridge {
                 let armed = attempt < RATE_LIMIT_ATTEMPTS
                     && started.elapsed() + 2 * BACKOFF_MAX <= RATE_LIMIT_BUDGET;
                 if !armed {
-                    return cached_router()
-                        .call(call)
-                        .await
-                        .map(|result| wrap_argument_error(&name, complete_result(result)));
+                    return cached_router().call(call).await.map(|result| {
+                        wrap_argument_error(&name, complete_result(result, year_last))
+                    });
                 }
                 let (result, delay) = BACKOFF_RETRY
                     .scope(std::cell::Cell::new(None), async {
@@ -8119,8 +8324,9 @@ impl ServerHandler for Longbridge {
                     })
                     .await;
                 let Some(delay) = delay else {
-                    return result
-                        .map(|result| wrap_argument_error(&name, complete_result(result)));
+                    return result.map(|result| {
+                        wrap_argument_error(&name, complete_result(result, year_last))
+                    });
                 };
                 crate::metrics::record_backoff_retry(request.name.as_ref());
                 tokio::time::sleep(jittered(delay)).await;
@@ -8225,7 +8431,13 @@ impl ServerHandler for Longbridge {
             };
             if let Ok(mctx) = extract_context(&context) {
                 let region = mctx.dc_region().await;
-                retain_visible_tools(&mut tools, region, &mctx.account_channel());
+                let app_id = jwt::app_id(&mctx.token);
+                retain_visible_tools(
+                    &mut tools,
+                    region,
+                    &mctx.account_channel(),
+                    app_id.as_deref(),
+                );
             }
             tools
         };
@@ -8395,6 +8607,123 @@ mod tests {
                 && value
                     == "192.0.2.1, 192.0.2.2, 192.0.2.3, 192.0.2.4, 192.0.2.5, 192.0.2.6, 192.0.2.7, 192.0.2.8, 192.0.2.9, 192.0.2.10"
         }));
+    }
+
+    /// Every successful result reaches `_jq` and the client with ISO dates, in
+    /// each JSON text block (a note before the data is skipped); an error
+    /// envelope is left as it is.
+    #[test]
+    fn results_carry_iso_dates() {
+        use super::YearLast;
+        use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock as Content};
+        let body = r#"{"list":[{"ex_date":"2026.12.01","dt":20240115,"desc":"20261201"}]}"#;
+        let mut ok = CallToolResult::success(vec![Content::text(body)]);
+        ok.structured_content = Some(serde_json::from_str(body).expect("valid json"));
+        let ok = super::complete_result(CallToolResponse::Complete(ok), YearLast::MonthFirst);
+        let text: serde_json::Value =
+            serde_json::from_str(&ok.content[0].as_text().expect("a text block").text)
+                .expect("still json");
+        assert_eq!(text["list"][0]["ex_date"], "2026-12-01");
+        assert_eq!(text["list"][0]["dt"], "2024-01-15");
+        assert_eq!(text["list"][0]["desc"], "20261201", "not a date field");
+        assert_eq!(
+            ok.structured_content.expect("kept, as _jq reads it")["list"][0]["ex_date"],
+            "2026-12-01"
+        );
+
+        let noted = CallToolResult::success(vec![
+            Content::text("Showing the first 20 rows."),
+            Content::text(body),
+        ]);
+        let noted = super::complete_result(CallToolResponse::Complete(noted), YearLast::MonthFirst);
+        assert_eq!(
+            noted.content[0].as_text().expect("a text block").text,
+            "Showing the first 20 rows."
+        );
+        let data: serde_json::Value =
+            serde_json::from_str(&noted.content[1].as_text().expect("a text block").text)
+                .expect("still json");
+        assert_eq!(
+            data["list"][0]["ex_date"], "2026-12-01",
+            "data after a note"
+        );
+
+        let error = CallToolResult::error(vec![Content::text(r#"{"date":"20261201"}"#)]);
+        let error = super::complete_result(CallToolResponse::Complete(error), YearLast::MonthFirst);
+        assert_eq!(
+            error.content[0].as_text().expect("a text block").text,
+            r#"{"date":"20261201"}"#
+        );
+    }
+
+    /// The date order `call_tool` uses and the language the context sends
+    /// upstream come from the same header by the same rule.
+    #[test]
+    fn date_order_follows_the_language_sent_upstream() {
+        use super::YearLast;
+        use axum::http::{HeaderMap, HeaderValue};
+        for (header, order) in [
+            (None, YearLast::MonthFirst),
+            (Some("zh-HK"), YearLast::DayFirst),
+            (Some("zh-TW,zh;q=0.9"), YearLast::DayFirst),
+            (Some("zh-CN"), YearLast::Unknown),
+            (Some("ja-JP"), YearLast::MonthFirst),
+        ] {
+            let mut headers = HeaderMap::new();
+            if let Some(value) = header {
+                headers.insert("accept-language", HeaderValue::from_static(value));
+            }
+            assert_eq!(super::year_last_for(Some(&headers)), order, "{header:?}");
+            let ctx = ctx_with_language(super::client_accept_language(&headers));
+            assert_eq!(
+                YearLast::for_language(ctx.upstream_language()),
+                order,
+                "the context agrees for {header:?}"
+            );
+        }
+        assert_eq!(
+            super::year_last_for(None),
+            YearLast::MonthFirst,
+            "no request parts"
+        );
+    }
+
+    fn ctx_with_language(language: Option<&str>) -> super::McpContext {
+        super::McpContext {
+            token: String::new(),
+            language: language.map(str::to_owned),
+            client_user_agent: None,
+            extra_headers: language
+                .map(|lang| vec![("accept-language".to_string(), lang.to_string())])
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Most MCP clients send no `accept-language`, and upstream then answers in
+    /// Chinese; such a request gets English. A client's own choice is kept,
+    /// sent upstream as the one tag the SDK contexts use too.
+    #[test]
+    fn upstream_language_defaults_to_english() {
+        assert_eq!(ctx_with_language(None).accept_language(), "en");
+        for any in ["*", "", "  ", "*;q=0.5"] {
+            let ctx = ctx_with_language(Some(any));
+            assert_eq!(ctx.accept_language(), "en", "{any:?} names no language");
+        }
+        for (header, sent) in [
+            ("zh-CN", "zh-CN"),
+            ("zh-CN,zh;q=0.9,en;q=0.8", "zh-CN"),
+            ("zh-TW", "zh-HK"),
+            ("en-US,en;q=0.9,zh-CN;q=0.8", "en"),
+            ("ja-JP,ja;q=0.9", "en"),
+        ] {
+            let ctx = ctx_with_language(Some(header));
+            assert_eq!(ctx.accept_language(), sent, "{header}");
+            assert_eq!(
+                super::language_tag(ctx.upstream_language()),
+                sent,
+                "the SDK contexts ask for the same: {header}"
+            );
+        }
     }
 
     fn ctx_with_ua(ua: Option<&str>) -> super::McpContext {
@@ -8603,6 +8932,29 @@ mod tests {
             ("lb_us", ctx_for("lb_us", false), false),
             ("lb_papertrading", ctx_for("lb_papertrading", false), false),
             (
+                "lb_papertrading on the Hong Kong app",
+                plain(crate::auth::jwt::test_token(
+                    r#"{"sub":"{\"account_channel\":\"lb_papertrading\",\"app_id\":\"longbridge\"}"}"#,
+                )),
+                true,
+            ),
+            (
+                "lb_papertrading on the Singapore app",
+                plain(crate::auth::jwt::test_token(
+                    r#"{"sub":"{\"account_channel\":\"lb_papertrading\",\"app_id\":\"longbridge_sg\"}"}"#,
+                )),
+                false,
+            ),
+            (
+                "lb_sg on the Hong Kong app",
+                // A real Singapore account: only a paper-trading account takes
+                // its region from the app.
+                plain(crate::auth::jwt::test_token(
+                    r#"{"sub":"{\"account_channel\":\"lb_sg\",\"app_id\":\"longbridge\"}"}"#,
+                )),
+                false,
+            ),
+            (
                 "us_lb_apex",
                 // A US API-key access token: `us_` region prefix, channel in `ac`.
                 plain(format!(
@@ -8639,6 +8991,29 @@ mod tests {
         }
     }
 
+    /// A paper-trading account counts as Hong Kong only when its token was
+    /// issued for the Hong Kong app; a real account goes by its channel alone.
+    #[test]
+    fn hong_kong_accounts_include_hong_kong_paper_trading() {
+        let cases = [
+            ("lb", None, true),
+            ("lb_hk", Some("longbridge_sg"), true),
+            ("lb_papertrading", Some("longbridge"), true),
+            ("LB_PaperTrading", Some(" Longbridge "), true),
+            ("lb_papertrading", Some("longbridge_sg"), false),
+            ("lb_papertrading", None, false),
+            ("lb_sg", Some("longbridge"), false),
+            ("lbus", Some("longbridge"), false),
+        ];
+        for (channel, app_id, hk) in cases {
+            assert_eq!(
+                super::is_hong_kong_account(channel, app_id),
+                hk,
+                "{channel} / {app_id:?}"
+            );
+        }
+    }
+
     #[test]
     fn hk_hidden_tools_are_registered() {
         let live = super::list_tools();
@@ -8657,6 +9032,7 @@ mod tests {
         let listed = |tools: &[rmcp::model::Tool], name: &str| tools.iter().any(|t| t.name == name);
         for (label, ctx, hk) in hk_channel_cases() {
             let channel = ctx.account_channel();
+            let app_id = crate::auth::jwt::app_id(&ctx.token);
             // US channels (`lbus`, `lb_us`, `us_lb_apex`) live in the US data
             // center; every other case here is an AP account.
             let region = if channel.to_ascii_lowercase().contains("us") {
@@ -8669,7 +9045,7 @@ mod tests {
                 ("v2", super::tools_v2_endpoint()),
             ] {
                 let mut tools = base.to_vec();
-                super::retain_visible_tools(&mut tools, region, &channel);
+                super::retain_visible_tools(&mut tools, region, &channel, app_id.as_deref());
                 for name in ["signals", "signal_detail"] {
                     assert_eq!(
                         listed(&tools, name),
@@ -8685,7 +9061,7 @@ mod tests {
                 // Nothing else is withheld by channel: the only difference from
                 // the region-only filter is the two signal tools.
                 let mut region_only = base.to_vec();
-                super::retain_visible_tools(&mut region_only, region, "lb_sg");
+                super::retain_visible_tools(&mut region_only, region, "lb_sg", None);
                 let expected = region_only.len() - if hk { 2 } else { 0 };
                 assert_eq!(
                     tools.len(),
@@ -8700,16 +9076,17 @@ mod tests {
     fn signals_calls_are_refused_for_hong_kong_accounts_only() {
         for (label, ctx, hk) in hk_channel_cases() {
             let channel = ctx.account_channel();
+            let app_id = crate::auth::jwt::app_id(&ctx.token);
             for name in ["signals", "signal_detail"] {
                 assert_eq!(
-                    super::is_hidden_for_account_channel(name, &channel),
+                    super::is_hidden_for_account(name, &channel, app_id.as_deref()),
                     hk,
                     "{label}: `{name}` refused"
                 );
             }
             for name in ["security_facts", "quote", "submit_order"] {
                 assert!(
-                    !super::is_hidden_for_account_channel(name, &channel),
+                    !super::is_hidden_for_account(name, &channel, app_id.as_deref()),
                     "{label}: `{name}` must stay callable"
                 );
             }
@@ -8718,7 +9095,7 @@ mod tests {
 
     #[test]
     fn hk_account_rejection_is_terminal_with_a_no_retry_hint() {
-        let (message, data) = super::hk_account_rejection("signals", "lb");
+        let (message, data) = super::hk_account_rejection("signals", "lb", None);
         assert_eq!(
             message,
             "`signals` is not available for this account. There is no alternative; do not retry.",
@@ -8745,7 +9122,7 @@ mod tests {
         assert_eq!(envelope["recoverable"], "none", "not retryable");
         assert_eq!(
             envelope["data"],
-            serde_json::json!({ "account_channel": "lb" }),
+            serde_json::json!({ "account_channel": "lb", "app_id": null }),
             "the refused channel is returned as structured data"
         );
         assert!(
@@ -8888,6 +9265,10 @@ mod tests {
                 ("ac=lb_hk", r#"{"sub":"access_token","ac":"lb_hk"}"#),
                 ("ac=LB_HK", r#"{"sub":"access_token","ac":"LB_HK"}"#),
                 ("no channel", r#"{"sub":"access_token"}"#),
+                (
+                    "lb_papertrading on the Hong Kong app",
+                    r#"{"sub":"{\"account_channel\":\"lb_papertrading\",\"app_id\":\"longbridge\"}"}"#,
+                ),
             ] {
                 // The channel the token really names; "" for none, not the
                 // `lb` fallback the rule applies.
@@ -8895,8 +9276,10 @@ mod tests {
                     "ac=lb" => "lb",
                     "ac=lb_hk" => "lb_hk",
                     "ac=LB_HK" => "LB_HK",
+                    "lb_papertrading on the Hong Kong app" => "lb_papertrading",
                     _ => "",
                 };
+                let app_id = (label == "lb_papertrading on the Hong Kong app").then_some("longbridge");
                 for name in ["signals", "signal_detail"] {
                     let result = call_tool_end_to_end(token(payload), name, &upstream).await;
                     assert_eq!(result.is_error, Some(true), "{label}: `{name}` refused");
@@ -8915,8 +9298,8 @@ mod tests {
                     assert_eq!(envelope["recoverable"], "none", "{label}: `{name}`");
                     assert_eq!(
                         envelope["data"],
-                        serde_json::json!({ "account_channel": reported }),
-                        "{label}: `{name}` reports the token's own channel"
+                        serde_json::json!({ "account_channel": reported, "app_id": app_id }),
+                        "{label}: `{name}` reports the token's own channel and app"
                     );
                 }
             }
@@ -8926,17 +9309,18 @@ mod tests {
                 "a refused call must not open any upstream connection"
             );
 
-            let allowed = call_tool_end_to_end(
-                token(r#"{"sub":"access_token","ac":"us_lb_apex"}"#),
-                "signals",
-                &upstream,
-            )
-            .await;
-            let text = format!("{allowed:?}");
-            assert!(
-                !text.contains("account_channel_restricted"),
-                "a non-Hong Kong token is not refused: {text}"
-            );
+            for payload in [
+                r#"{"sub":"access_token","ac":"us_lb_apex"}"#,
+                // Paper trading on the Singapore app is not a Hong Kong account.
+                r#"{"sub":"{\"account_channel\":\"lb_papertrading\",\"app_id\":\"longbridge_sg\"}"}"#,
+            ] {
+                let allowed = call_tool_end_to_end(token(payload), "signals", &upstream).await;
+                let text = format!("{allowed:?}");
+                assert!(
+                    !text.contains("account_channel_restricted"),
+                    "a non-Hong Kong token is not refused ({payload}): {text}"
+                );
+            }
             assert!(
                 hits.load(Ordering::SeqCst) > 0,
                 "an allowed call reaches the fake upstream, so the zero above is meaningful"
@@ -9531,6 +9915,8 @@ mod tests {
             // Money movement / PCI.
             "deposits",
             "withdrawals",
+            "deposit_detail",
+            "withdrawal_detail",
             "bank_cards",
             "edda_authorizations",
             "edda_status",
@@ -9921,7 +10307,11 @@ mod tests {
 
     /// Asserts `value` — a tool's structured output — conforms to that tool's
     /// declared `output_schema`.
-    fn assert_conforms_to_output_schema(tool: &str, label: &str, value: &serde_json::Value) {
+    pub(crate) fn assert_conforms_to_output_schema(
+        tool: &str,
+        label: &str,
+        value: &serde_json::Value,
+    ) {
         let schema = super::output_schema_map()
             .get(tool)
             .unwrap_or_else(|| panic!("tool `{tool}` must declare an output_schema"));
@@ -10725,6 +11115,39 @@ mod tool_error_tests {
         let result = tool_error("quote", &err);
         let v: serde_json::Value = serde_json::from_str(&text_of(&result)).unwrap();
         assert_eq!(v["message"], "some raw failure");
+    }
+
+    #[test]
+    fn news_unknown_symbol_points_at_news_search() {
+        let hint_of = |tool: &str, err: &McpError| {
+            let v: serde_json::Value =
+                serde_json::from_str(&text_of(&tool_error(tool, err))).unwrap();
+            v["hint"].as_str().unwrap_or_default().to_owned()
+        };
+        let upstream = McpError::internal_error(
+            "openapi error: code=400: symbol not found".to_string(),
+            None,
+        );
+        // A keyword with a space or in CJK fails `path_segment` locally with
+        // "invalid symbol"; it gets the same hint.
+        let local = crate::tools::support::parse::path_segment("symbol", "Tesla stock")
+            .expect_err("a space is not allowed in a symbol");
+        let cjk = crate::tools::support::parse::path_segment("symbol", "海南自贸区")
+            .expect_err("a CJK keyword is not a symbol");
+        // An empty symbol (a client asking for market-wide news) too.
+        let empty = crate::tools::support::parse::path_segment("symbol", "")
+            .expect_err("an empty symbol is refused");
+        for err in [&upstream, &local, &cjk, &empty] {
+            let hint = hint_of("news", err);
+            assert!(
+                hint.contains("news_search") && hint.contains("TSLA.US"),
+                "news should suggest a market suffix and news_search: {hint}"
+            );
+        }
+        assert!(
+            !hint_of("quote", &upstream).contains("news_search"),
+            "other tools keep the generic symbol hint"
+        );
     }
 
     #[test]
@@ -12231,6 +12654,22 @@ mod output_contract_fixture_tests {
             include_str!("fixtures/market/valuation.expected.json"),
         ),
         (
+            "financial_report_latest",
+            include_str!("fixtures/market/financial_report_latest.expected.json"),
+        ),
+        (
+            "business_segments",
+            include_str!("fixtures/market/business_segments.expected.json"),
+        ),
+        (
+            "business_segments_history",
+            include_str!("fixtures/market/business_segments_history.expected.json"),
+        ),
+        (
+            "industry_valuation",
+            include_str!("fixtures/market/industry_valuation.expected.json"),
+        ),
+        (
             "financial_statement",
             include_str!("fixtures/market/financial_statement.expected.json"),
         ),
@@ -12259,7 +12698,47 @@ mod output_contract_fixture_tests {
             "history_candlesticks_by_offset",
             include_str!("fixtures/market/candlesticks.expected.json"),
         ),
+        (
+            "constituent",
+            include_str!("fixtures/market/constituent_capped.expected.json"),
+        ),
     ];
+
+    /// `constituent` publishes the markers it sets on a capped or slimmed
+    /// list, with their types, so the schema cannot drift from the tool.
+    #[test]
+    fn constituent_schema_declares_its_cap_markers() {
+        let schema = output_schema_map()
+            .get("constituent")
+            .expect("constituent publishes an output schema");
+        let properties = schema
+            .get("properties")
+            .and_then(|p| p.as_object())
+            .expect("constituent schema lists properties");
+        let types = |key: &str| {
+            let property = properties
+                .get(key)
+                .unwrap_or_else(|| panic!("constituent schema must describe `{key}`"));
+            serde_json::to_string(&property["type"]).expect("serializes")
+        };
+        assert!(
+            types("upstream_capped").contains("boolean"),
+            "upstream_capped is a bool"
+        );
+        assert!(
+            types("size_capped").contains("boolean"),
+            "size_capped is a bool"
+        );
+        assert!(types("returned").contains("integer"), "returned is a count");
+        assert!(
+            types("row_fields").contains("array"),
+            "row_fields lists fields"
+        );
+        assert!(
+            !properties.contains_key("truncated"),
+            "the old marker name is gone (it read as the generic `_truncated`)"
+        );
+    }
 
     /// Every kept expected output validates against its tool's published
     /// schema, so a schema change that would push real responses into the

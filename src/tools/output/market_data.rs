@@ -318,6 +318,22 @@ pub struct ConstituentResponse {
     /// Index only: number of constituents.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub total: Option<i64>,
+    /// Index only, present when `stocks` holds fewer constituents than
+    /// `total`: the number it holds (the largest by market cap).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub returned: Option<i64>,
+    /// Index only, present (`true`) when upstream sent fewer constituents
+    /// than `total`: the index has more members than are requested.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream_capped: Option<bool>,
+    /// Index only, present (`true`) when rows were dropped so the list fits
+    /// the result size limit (long names).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size_capped: Option<bool>,
+    /// Index only, present when the list was too long to return whole rows:
+    /// the fields each `stocks` row keeps, e.g. `["symbol", "name", "chg"]`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row_fields: Option<Vec<String>>,
     /// Index only: constituents up today.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rise_num: Option<i64>,
@@ -376,7 +392,7 @@ pub struct ConstituentStock {
 /// One ETF asset allocation group in `constituent`'s `info[]`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct AssetAllocationGroup {
-    /// Report date, yyyymmdd (e.g. "20260601").
+    /// Report date, `yyyy-mm-dd` (e.g. "2026-06-01").
     pub report_date: String,
     /// Group kind: 1 holdings, 2 regions, 3 asset classes, 4 industries.
     pub asset_type: i64,
@@ -427,6 +443,14 @@ pub struct ExchangeRateResponse {
     /// One row per currency pair.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exchanges: Option<Vec<ExchangeRateRow>>,
+    /// Paper-trading accounts only: `true`. The rates are then the simulated
+    /// account's fixed conversion rates, not market exchange rates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paper_trading: Option<bool>,
+    /// Paper-trading accounts only: says the rates are fixed simulated
+    /// conversion rates and points to `fx_rate` for market rates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// A rate sent as a JSON number, or as a string when the US feed's value is
@@ -862,11 +886,11 @@ pub struct StaticInfoRow {
     /// Book value per share (decimal string, at most 6 decimals).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bps: Option<String>,
-    /// Despite the name, the dividend per share in `currency` (decimal
-    /// string, at most 6 decimals), not a yield: e.g. 5.315994 for 700.HK.
-    /// For the yield use `calc_indexes` `DividendRatioTtm`.
+    /// Dividend per share in `currency` (decimal string, at most 6
+    /// decimals), e.g. 0.61 for 179.HK; not a yield. For the yield use
+    /// `calc_indexes` `DividendRatioTtm`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub dividend_yield: Option<String>,
+    pub dividend_per_share: Option<String>,
     /// Derivatives listed on the security, e.g. "OPTION" or "WARRANT"
     /// (several joined with " | ").
     #[serde(skip_serializing_if = "Option::is_none")]

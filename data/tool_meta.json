@@ -159,6 +159,10 @@
     "domain": "watchlist_alerts",
     "risk_tier": "R3"
   },
+  "deposit_detail": {
+    "domain": "assets",
+    "risk_tier": "R2"
+  },
   "deposits": {
     "domain": "assets",
     "risk_tier": "R2"
@@ -805,6 +809,10 @@
   },
   "watchlist": {
     "domain": "watchlist_alerts",
+    "risk_tier": "R2"
+  },
+  "withdrawal_detail": {
+    "domain": "assets",
     "risk_tier": "R2"
   },
   "withdrawals": {

@@ -34,7 +34,9 @@ pub struct FinancialReportField {
     /// generic `financial_statement` path drops it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value_type: Option<String>,
-    /// Year-over-year change. Empty string when not applicable.
+    /// Year-over-year change as a fraction (1.032137 = +103.21%), unlike
+    /// `financial_report`'s percent figures. Empty string when not
+    /// applicable.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub yoy: Option<String>,
     /// Row identifier.
@@ -352,7 +354,7 @@ pub struct EtfDocFile {
     /// Download URL.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_path: Option<String>,
-    /// Last-updated date, e.g. "06/18/2026".
+    /// Last-updated date, `yyyy-mm-dd` (e.g. "2026-06-18").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update_date: Option<String>,
     /// Backend document-type code.

@@ -1,6 +1,6 @@
 ## Code formatting
 
-Use `cargo +nightly fmt` for code formatting.
+Use `cargo +nightly-2026-12-15 fmt` for code formatting: CI pins that nightly (see `.github/workflows/ci.yml`), because newer nightlies fail to compile `poem` (E0477). Use the same toolchain for clippy and tests, and move all three forward together.
 
 ## Code style
 
@@ -28,7 +28,7 @@ Do not use decorative divider comments (e.g. `// ── Section name ───�
 
 ### Clippy
 
-Run `cargo clippy --all-features --all-targets` and fix all warnings before committing.
+Run `cargo +nightly-2026-12-15 clippy --all-features --all-targets -- -D warnings` (as CI does) and fix all warnings before committing. An error inside `poem` with a newer nightly is the toolchain regression above, not your change.
 
 ### Documentation
 

@@ -6,6 +6,7 @@ mod oauth_proxy;
 use std::sync::Arc;
 
 use axum::Router;
+use axum::http::StatusCode;
 use axum::response::Response;
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
@@ -336,8 +337,8 @@ async fn scopes_json() -> axum::Json<&'static serde_json::Value> {
     axum::Json(&*SCOPES_JSON)
 }
 
-async fn health() -> axum::http::StatusCode {
-    axum::http::StatusCode::OK
+async fn health() -> StatusCode {
+    StatusCode::OK
 }
 
 /// Human-facing landing page served at `/` for browser visits. Static
@@ -404,6 +405,11 @@ async fn openai_apps_challenge() -> &'static str {
     OPENAI_APPS_CHALLENGE
 }
 
+/// A bare `404 Not Found`.
+async fn not_found() -> StatusCode {
+    StatusCode::NOT_FOUND
+}
+
 pub struct AppState {
     pub base_url: String,
 }
@@ -442,14 +448,16 @@ pub fn create_router(state: Arc<AppState>) -> Router {
 
     let health_route = Router::new().route("/health", axum::routing::get(health));
 
+    // `/metrics` lives on the internal metrics listener only. Answer it here
+    // with a plain 404 rather than letting it fall through to the MCP root,
+    // whose 401 and OAuth challenge suggest a token would unlock it.
+    let metrics_not_public_route = Router::new()
+        .route("/metrics", axum::routing::any(not_found))
+        .route("/metrics/", axum::routing::any(not_found));
+
     let openai_apps_challenge_route = Router::new().route(
         "/.well-known/openai-apps-challenge",
         axum::routing::get(openai_apps_challenge),
-    );
-
-    let metrics_route = Router::new().route(
-        "/metrics",
-        axum::routing::get(crate::metrics::metrics_handler),
     );
 
     let tools_route: Router = Router::new()
@@ -552,8 +560,8 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .merge(metadata_routes)
         .merge(server_card_route)
         .merge(health_route)
+        .merge(metrics_not_public_route)
         .merge(openai_apps_challenge_route)
-        .merge(metrics_route)
         .merge(tools_route)
         .merge(oauth_proxy_routes)
         .nest_service("/agent", mcp_agent)
@@ -589,6 +597,34 @@ mod tests {
         create_router(Arc::new(AppState {
             base_url: "http://127.0.0.1:8000".to_string(),
         }))
+    }
+
+    /// `/metrics` is not served on the public router (it would be reachable
+    /// through the ingress): a plain 404, not the MCP root's 401. It lives on
+    /// the internal metrics listener.
+    #[tokio::test]
+    async fn public_router_does_not_serve_metrics() {
+        crate::metrics::record_tool_call("quote", 0.001, false);
+        for path in ["/metrics", "/metrics/"] {
+            let response = router()
+                .oneshot(
+                    Request::builder()
+                        .uri(path)
+                        .body(Body::empty())
+                        .expect("request should build"),
+                )
+                .await
+                .expect("router should respond");
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path} status");
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("body should read");
+            let text = String::from_utf8_lossy(&body);
+            assert!(
+                !text.contains("# HELP") && !text.contains("mcp_tool_calls_total"),
+                "the public router served metrics on {path}: {text}"
+            );
+        }
     }
 
     /// A declared length over the limit is refused before anything is read.

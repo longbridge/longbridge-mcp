@@ -13,7 +13,7 @@ use crate::tools::tool_json;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct AlertAddParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// Alert condition: `price_*` compares the last price with `price`;
     /// `percent_*` compares the day's change (in %) with it.

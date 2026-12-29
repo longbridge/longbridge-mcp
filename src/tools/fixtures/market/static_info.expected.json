@@ -13,7 +13,7 @@
     "eps": "27.383777",
     "eps_ttm": "30.241108",
     "bps": "155.260892",
-    "dividend_yield": "5.315994",
+    "dividend_per_share": "5.315994",
     "stock_derivatives": "WARRANT",
     "board": "HKEquity"
   },
@@ -31,7 +31,7 @@
     "eps": "9.095331",
     "eps_ttm": "9.095331",
     "bps": "7.713432",
-    "dividend_yield": "1.07",
+    "dividend_per_share": "1.07",
     "stock_derivatives": "OPTION",
     "board": "USMain"
   }

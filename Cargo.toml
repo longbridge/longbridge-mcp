@@ -1,13 +1,13 @@
 [package]
 name = "longbridge-mcp"
-version = "0.20.1"
+version = "0.23.1"
 edition = "2024"
 
 [dependencies]
 # OutsideRTH::PreMarketAndOvernight (longbridge/openapi#649); back to a crates.io
 # version once the SDK release ships it.
-longbridge = { git = "https://github.com/longbridge/openapi", rev = "814876d776e08afeb4c972caa57c80ee4a177886" }
-longbridge-proto = { git = "https://github.com/longbridge/openapi", rev = "814876d776e08afeb4c972caa57c80ee4a177886" }
+longbridge = { git = "https://github.com/longbridge/openapi", rev = "bf1fd4a4610c24d3df35d1d5199b50400aa31c64" }
+longbridge-proto = { git = "https://github.com/longbridge/openapi", rev = "bf1fd4a4610c24d3df35d1d5199b50400aa31c64" }
 rust_decimal = "1"
 rmcp = { version = "3.11", features = [
     "skills-fs",
@@ -27,7 +27,7 @@ tokio = { version = "1", features = [
     "io-util",
 ] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 serde_urlencoded = "0.7"
 schemars = "1"
 clap = { version = "4", features = ["derive"] }

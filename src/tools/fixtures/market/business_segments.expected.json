@@ -1,0 +1,13 @@
+{
+  "total": "63613000000",
+  "currency": "USD",
+  "date": "2026-11-30",
+  "report_txt": "2027.Q1",
+  "fp_start": "2026-08-30",
+  "fp_end": "2026-11-30",
+  "business": [
+    {"name": "Cloud Memory Business Unit (CMBU)", "percent": "32.87", "value": "20909000000", "id": "159320", "yoy": "2.95704"},
+    {"name": "All Other", "percent": "0.01", "value": "4000000", "id": "116784", "yoy": "-0.2"}
+  ],
+  "regionals": []
+}

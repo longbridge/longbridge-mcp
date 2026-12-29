@@ -72,7 +72,7 @@
       "title": "保证金比率",
       "description": "查询标的保证金比率，返回 {im_factor（初始保证金）, mm_factor（维持保证金）, fm_factor（强平保证金）}",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "risk_assessment": {
@@ -81,7 +81,7 @@
     },
     "profit_analysis": {
       "title": "盈亏分析",
-      "description": "获取组合盈亏分析汇总。start_date/end_date（yyyy-mm-dd）须成对传入，只传其中之一会返回空结果",
+      "description": "获取账户盈亏：sum_profit 与收益率（以 currency 计），以及 sublist.items[] 中各证券的盈亏和费用（以该证券自身币种计）。各证券明细币种不一，且可能晚一天更新（items_updated_date 与 updated_date 并列，两者不同时附 note），因此切勿将明细相加来核对 sum_profit；请同时注明两个日期。汇总费用或盈亏请用本工具，不要逐笔调用 order_detail。start_date/end_date（yyyy-mm-dd）可选，但须成对传入，只传其中之一会返回空结果",
       "properties": {
         "start_date": "起始日期（`yyyy-mm-dd`）。必须与 `end_date` 成对传入，只传其一会返回空结果",
         "end_date": "结束日期（`yyyy-mm-dd`）。必须与 `start_date` 成对传入，只传其一会返回空结果"
@@ -89,9 +89,9 @@
     },
     "profit_analysis_detail": {
       "title": "盈亏分析明细",
-      "description": "获取指定标的详细盈亏分析。start_date/end_date（yyyy-mm-dd）须成对传入，只传其中之一会返回空结果",
+      "description": "获取单个证券的盈亏：profit、标的与衍生品明细（含入账/出账金额）、累计费用及 fee_details（买入、卖出费用），以该证券币种计。查询某只证券的费用与盈亏请用本工具，不要对其委托逐笔调用 order_detail；全部证券见 profit_analysis。start_date/end_date（yyyy-mm-dd）可选，但须成对传入，只传其中之一会返回空结果",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错",
+        "symbol": "证券代码，例如 `\"700.HK\"`",
         "start_date": "起始日期（`yyyy-mm-dd`）。必须与 `end_date` 成对传入，只传其一会返回空结果",
         "end_date": "结束日期（`yyyy-mm-dd`）。必须与 `start_date` 成对传入，只传其一会返回空结果"
       }
@@ -113,16 +113,16 @@
     },
     "statement_list": {
       "title": "对账单列表",
-      "description": "列出可获取的账户对账单（日报/月报），返回 {list[]{dt（对账单日期，yyyymmdd）, file_key}}，用 file_key 调用 statement_export 下载",
+      "description": "列出可获取的账户对账单（日报/月报），返回 {list[]{dt（对账单日期：日报为 yyyy-mm-dd，月报为 yyyy-mm）, file_key}}，用 file_key 调用 statement_export 下载",
       "properties": {
         "statement_type": "对账单类型：`\"daily\"`（默认，日报）或 `\"monthly\"`（月报）",
-        "start_date": "起始日期（`yyyy-mm-dd`）。`daily` 默认 30 天前，`monthly` 默认 12 个月前",
+        "start_date": "起始日期（`yyyy-mm-dd`，或月报 dt 那样的 `yyyy-mm` 月份）。`daily` 默认 30 天前，`monthly` 默认 12 个月前",
         "limit": "返回条数。`daily` 默认 30，`monthly` 默认 12"
       }
     },
     "stock_positions": {
       "title": "股票持仓",
-      "description": "获取各渠道当前股票持仓：代码、数量、可卖数量、日初数量、成本价和币种。用于查询账户持有什么；现金见 account_balance，基金见 fund_positions。不含市值：用 quantity 乘以 quote 的 last_done。quantity 减 available_quantity 为冻结或挂单中的数量（例如未成交卖单）。无参数。美国账户返回美国专用格式：没有 available_quantity，但附带最新价和当日盈亏，现金、期权、加密货币和购买力在 us 下。"
+      "description": "获取各渠道当前股票持仓：代码、数量、可卖数量 available_quantity（其余为挂单中冻结的数量）、日初数量、成本价和币种。现金见 account_balance，基金见 fund_positions。不含市值：用 quantity 乘以 quote 的 last_done。cost_price 取决于平均成本或摊薄成本设置；摊薄成本会扣除已实现盈利，因此可能为 0 或负数（并非数据错误）。无参数。美国账户返回美国专用格式：没有 available_quantity，但附带最新价和当日盈亏；现金、期权、加密货币和购买力在 us 下。"
     },
     "dca_history": {
       "title": "定投执行历史",
@@ -171,7 +171,7 @@
     },
     "history_orders": {
       "title": "历史委托",
-      "description": "列出账户在 start_time 至 end_time 之间提交的订单，不含今日。今日订单用 today_orders，单笔订单的成交与费用用 order_detail，成交明细用 history_executions。只写 yyyy-mm-dd 时按 UTC 自然日。返回顶层数组 {order_id, symbol, side, status, quantity, price, submitted_at}：默认返回全部订单（美股账户最多 500 条），或用 page/page_size 取其中一页（返回满一页时可能还有下一页）。美股账户返回美股专用格式：日期按纽约自然日，区间覆盖今日时包含今日，且昨日 20:00 ET 起的订单也会出现在 today_orders 中（按 order_id 去重）。",
+      "description": "列出在 start_time 至 end_time 之间提交的订单，不含今日（今日用 today_orders）；成交明细用 history_executions。汇总多笔委托的费用或盈亏请用 profit_analysis，不要逐笔调用 order_detail。只写 yyyy-mm-dd 时按 UTC 自然日。返回顶层数组 {order_id, symbol, side, status, quantity, price, submitted_at}：默认返回全部订单（美股账户最多 500 条），或用 page/page_size 取其中一页（返回满一页时可能还有下一页）。美股账户返回美股专用格式：日期按纽约自然日，区间覆盖今日时包含今日，且昨日 20:00 ET 起的订单也会出现在 today_orders 中（按 order_id 去重）。",
       "properties": {
         "symbol": "按证券筛选（可选）",
         "start_time": "起始时间：RFC3339（如 2026-09-01T00:00:00Z），或日期（yyyy-mm-dd，表示当天 UTC 0 点；美股账户按纽约时间）",
@@ -183,7 +183,7 @@
     },
     "order_detail": {
       "title": "委托详情",
-      "description": "按 order_id 获取单笔委托的完整详情：状态、数量、价格、成交、费用、状态历史以及止盈/止损附加单。已知 order_id 时使用；查找委托请用 today_orders 或 history_orders。要按附加单自身 ID 查询，传入该 ID 并设 is_attached=true，返回该附加单，其 charge_detail 为 null。返回单个对象。美国账户返回美国专用格式：order_id 须为字母数字，is_attached 无效，没有 time_in_force 和费用字段，费用在 us_charge_detail 下。",
+      "description": "按 order_id 获取单笔委托的完整详情：状态、数量、价格、成交、费用、状态历史以及止盈/止损附加单。查找委托请用 today_orders 或 history_orders。仅用于单笔委托：不要对大量委托逐笔调用来汇总费用或盈亏（会触发限频），请用 profit_analysis 或 profit_analysis_detail。要按附加单自身 ID 查询，传入该 ID 并设 is_attached=true（charge_detail 为 null）。美国账户返回美国专用格式：order_id 须为字母数字，is_attached 无效，没有 time_in_force 和费用字段，费用在 us_charge_detail 下。",
       "properties": {
         "order_id": "委托单号：母单单号，或（配合 is_attached=true）止盈/止损附加单单号",
         "is_attached": "设为 true 表示 order_id 是止盈/止损附加单单号，返回该附加单本身（charge_detail 为 null）；查询母单时省略或传 false。美股账户下无效"
@@ -349,7 +349,7 @@
       "title": "A/H 溢价",
       "description": "获取 A/H 两地上市港股标的（如 939.HK）的 A/H 股溢价历史，返回 {klines[]{timestamp, aprice, apreclose, hprice, hpreclose, currency_rate, ahpremium_rate}}；ahpremium_rate 为比率（-0.27 表示 H 股较 A 股低 27%）时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错",
+        "symbol": "证券代码，例如 `\"700.HK\"`",
         "period": "K 线周期：`1m`、`5m`、`15m`、`30m`、`60m`、`day`（默认）、`week`、`month`、`year`",
         "count": "返回的 K 线数量（默认 100）"
       }
@@ -358,14 +358,14 @@
       "title": "A/H 溢价（分时）",
       "description": "获取 A/H 两地上市港股标的（如 939.HK）当日逐分钟的 A/H 股溢价，返回 {klines[]{timestamp, aprice, hprice, ahpremium_rate, currency_rate}, apreclose, hpreclose}；ahpremium_rate 为比率时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "alert_add": {
       "title": "新增价格预警",
       "description": "为一只证券新建价格预警。price_rise/price_fall 用最新价与 price 比较；percent_rise/percent_fall 用当日涨跌幅（%）比较。暂停或恢复已有预警请用 alert_disable/alert_enable。执行后返回该预警，status 为 \"added\"（服务端给出 alert_id 时才带，否则到 alert_list 查）。未在 execute 中传入本次同一请求试运行返回的 confirmation_code 时，本工具只做 DRY RUN（试运行），不会执行：先不带 execute 调用，向用户展示预览，待用户明确确认后再带 execute 调用；不得自行代填，也不得在用户首次提出请求的同一轮中调用。若客户端能直接询问用户，会改为弹出确认表单，execute 将被忽略。",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错",
+        "symbol": "证券代码，例如 `\"700.HK\"`",
         "condition": "预警条件：`price_rise`、`price_fall`、`percent_rise`、`percent_fall`",
         "price": "阈值价格或百分比数值",
         "frequency": "预警频率：`once`（触发一次后停用）、`daily`（每日一次）、`every`（每次满足条件都触发）",
@@ -411,9 +411,9 @@
     },
     "broker_holding": {
       "title": "券商持仓",
-      "description": "获取指定证券的主要券商持仓变动（仅港股，数据来自港交所 CCASS 参与者披露）。period 参数选择统计窗口：近 1 日（默认）、5 日、20 日或 60 日。返回 {updated_at（披露日期，如 \"2026.01.02\"）, buy[], sell[]}：窗口内净增持 / 净减持最多的参与者，每项 {name, parti_number, chg（持股净变动，卖方为负）, strong}。将 parti_number 传给 broker_holding_daily 可获取单个参与者的每日历史。非港股标的返回空数组",
+      "description": "获取指定证券的主要券商持仓变动（仅港股，数据来自港交所 CCASS 参与者披露）。period 参数选择统计窗口：近 1 日（默认）、5 日、20 日或 60 日。返回 {updated_at（披露日期，如 \"2026-01-02\"）, buy[], sell[]}：窗口内净增持 / 净减持最多的参与者，每项 {name, parti_number, chg（持股净变动，卖方为负）, strong}。将 parti_number 传给 broker_holding_daily 可获取单个参与者的每日历史。非港股标的返回空数组",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错",
+        "symbol": "证券代码，例如 `\"700.HK\"`",
         "period": "时间窗口：`rct_1`（近 1 日，默认）、`rct_5`（近 5 日）、`rct_20`（近 20 日）、`rct_60`（近 60 日）"
       }
     },
@@ -421,15 +421,15 @@
       "title": "券商持仓（日度）",
       "description": "获取指定券商（broker_id）对某证券的逐日持仓历史，返回 {list[]{date, holding（持股数）, chg（较前一日变动）, ratio（占已发行股份比例）}}，最新在前",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错",
+        "symbol": "证券代码，例如 `\"700.HK\"`",
         "broker_id": "券商参与者编号"
       }
     },
     "broker_holding_detail": {
       "title": "券商持仓明细",
-      "description": "获取指定证券的券商持仓列表，按持股数从大到小（默认 50 家，更多用 count 指定；仅港股，数据来自港交所 CCASS 参与者披露）。返回 {updated_at（披露日期，如 \"2026.01.02\"）, list[]{name, parti_number, shares{value, chg_1, chg_5, chg_20, chg_60}, ratio{value, chg_1, chg_5, chg_20, chg_60}, strong}}：持股数量及持股比例（ratio，如 \"0.0108\"），并各自给出近 1/5/20/60 日的变动。非港股标的返回空列表",
+      "description": "获取指定证券的券商持仓列表，按持股数从大到小（默认 50 家，更多用 count 指定；仅港股，数据来自港交所 CCASS 参与者披露）。返回 {updated_at（披露日期，如 \"2026-01-02\"）, list[]{name, parti_number, shares{value, chg_1, chg_5, chg_20, chg_60}, ratio{value, chg_1, chg_5, chg_20, chg_60}, strong}}：持股数量及持股比例（ratio，如 \"0.0108\"），并各自给出近 1/5/20/60 日的变动。非港股标的返回空列表",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错",
+        "symbol": "证券代码，例如 `\"700.HK\"`",
         "count": "返回的券商数量，持股最多的在前。默认 50（每条约 230 字节），一只股票可能有 400 多家"
       }
     },
@@ -437,12 +437,12 @@
       "title": "经纪商队列",
       "description": "获取经纪商买卖盘队列（仅港股），返回 {bid_brokers[], ask_brokers[]}，按价位由优到劣排列，每档 {position（从 1 开始）, broker_ids[]}。数组可能为空。通过 participants 将经纪商 ID 映射为名称",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "calc_indexes": {
       "title": "指标计算",
-      "description": "一次为多个标的计算最新的行情与估值指标：涨跌、成交量、换手率、市值、PE TTM、PB、股息率、多日涨跌幅，以及涡轮和期权的条款、杠杆、隐含波动率和希腊字母。用于按最新值比较多个标的；PE 历史或合理估值区间用 valuation，价格快照用 quote。不传 indexes 时返回默认指标集。每个标的一行，只含所请求的指标；null 表示该标的没有此值（例如市场指数的 PE）。希腊字母已归一化：theta 为每日值，vega 和 rho 按每变动 1% 计。",
+      "description": "一次为多个标的计算最新的行情与估值指标：涨跌、成交量、换手率、市值、PE TTM、PB、股息率、多日涨跌幅，以及涡轮和期权的条款、杠杆、隐含波动率和希腊字母。用于按最新值比较多个标的；PE 历史或合理估值区间用 valuation，价格快照用 quote。不传 indexes 时返回默认指标集。每个标的一行，只含所请求的指标；null 表示该标的没有此值（例如市场指数的 PE）。希腊字母已归一化：theta 为每日值，vega 和 rho 按每变动 1% 计。代码不存在或没有行情权限的标的不返回该行，且不报错。",
       "properties": {
         "symbols": "证券代码，例如 `[\"700.HK\", \"AAPL.US\"]`",
         "indexes": "待计算指标：`LastDone`、`ChangeValue`、`ChangeRate`、`Volume`、`Turnover`、`YtdChangeRate`、`TurnoverRate`、`TotalMarketValue`、`CapitalFlow`、`Amplitude`、`VolumeRatio`、`PeTtmRatio`、`PbRatio`、`DividendRatioTtm`、`FiveDayChangeRate`、`TenDayChangeRate`、`HalfYearChangeRate`、`FiveMinutesChangeRate`、`ExpiryDate`、`StrikePrice`、`UpperStrikePrice`、`LowerStrikePrice`、`OutstandingQty`、`OutstandingRatio`、`Premium`、`ItmOtm`、`ImpliedVolatility`、`WarrantDelta`、`CallPrice`、`ToCallPrice`、`EffectiveLeverage`、`LeverageRatio`、`ConversionRatio`、`BalancePoint`、`OpenInterest`、`Delta`、`Gamma`、`Theta`、`Vega`、`Rho`"
@@ -463,42 +463,42 @@
       "title": "资金分布",
       "description": "获取资金分布（大/中/小单流入流出），返回 {timestamp, capital_in{large, medium, small}, capital_out{large, medium, small}, data_available}（仅最近一个交易日，无历史）。data_available 为 false 时表示该标的（如指数）没有资金流数据，此时其余字段仍会返回但都是无意义的零值。各数值目前约小了 10000 倍（上游缺陷，修复中）：只用于比较大/中/小单的占比，不要当作金额。时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "capital_flow": {
       "title": "资金流向",
       "description": "获取标的最近一个交易日的分钟级资金净流入；没有更早日期的历史（更早的日子请看 candlesticks 的成交量和成交额）。返回顶层数组 {timestamp, inflow}。inflow 目前约小了 10000 倍（上游缺陷，修复中）：只用于各时点之间的比较，不要当作金额报给用户。时间为交易所当地时间（HK/CN/SG +08:00，US America/New_York）",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "company": {
       "title": "公司概况",
       "description": "获取公司概况，返回全部为字符串的扁平对象：name、company_name、ticker、market、sector、category、region、founded、listing_date、employees、chairman、manager、website、address、profile 等。美股账户查询 `.US` 标的会得到美股专属变体 {intro, market_cap, ccy_symbol, top_rank_tags[], share_list[], detail_url}。区域由账户自动识别",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "consensus": {
       "title": "一致预期",
       "description": "获取未来各期的财务一致预期，返回 {currency, current_period, opt_periods, current_index, list: [{fiscal_year, fiscal_period, period_text, details: [{key（revenue/ebit/net_income/normalized_net_income/eps/normalized_eps）, estimate, actual, is_released, comp, comp_value, comp_desc}]}], legend: {<key>: {name, description}}}。美股账户查询 `.US` 标的会得到美股专属变体（新增 ai_summary，各期字段不同）。区域由账户自动识别",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "constituent": {
       "title": "指数成份股 / ETF 资产分布",
-      "description": "列出指数成分股，或 ETF 的资产配置。指数（如 HSI.HK、.DJI.US）：{total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, total_shares, ...}}。ETF（如 QQQ.US、2800.HK）：info[] 按 asset_type 分组，1 持仓、2 地区、3 资产类别、4 行业，每组 {report_date, lists[]{name, position_ratio}}；持仓组另含 symbol。优先按 ETF 查询。查询哪些基金持有某只股票请用 fund_holder。",
+      "description": "列出指数成分股，或 ETF 的资产配置。指数（如 HSI.HK、.NDX.US）：{total, rise_num, fall_num, flat_num, stocks[]{symbol, name, last_done, prev_close, chg, inflow, ...}}，按市值从大到小，最多 520 只；返回数量少于 total 时附 returned（upstream_capped 或 size_capped 说明原因）。成分股较多时每行只保留 row_fields 所列字段；可用 _jq，如 .stocks|map(.symbol)。ETF（如 QQQ.US、2800.HK）：info[] 按 asset_type 分组，1 持仓、2 地区、3 资产类别、4 行业，每组 {report_date, lists[]{name, position_ratio}}。优先按 ETF 查询。查询哪些基金持有某只股票请用 fund_holder。",
       "properties": {
         "symbol": "指数或 ETF 代码，例如 `\"HSI.HK\"`、`\"QQQ.US\"`"
       }
     },
     "corp_action": {
       "title": "公司行动",
-      "description": "获取证券的公司事件：财报日期、派息、拆股、回购、更名等。返回 items[]{id, date（YYYYMMDD）, date_type, act_type, act_desc, action（类型代码，如 ReportDate、DividendExDate）, recent, is_delay, delay_content, live}；date_type / act_type / act_desc 为本地化文本，live 为关联的直播（如业绩电话会：{name, started_at, symbols[]}）或 null",
+      "description": "获取证券的公司事件：财报日期、派息、拆股、回购、更名等。返回 items[]{id, date（yyyy-mm-dd）, date_type, act_type, act_desc, action（类型代码，如 ReportDate、DividendExDate）, recent, is_delay, delay_content, live}；date_type / act_type / act_desc 为本地化文本，live 为关联的直播（如业绩电话会：{name, started_at, symbols[]}）或 null",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "dca_check": {
@@ -512,21 +512,21 @@
       "title": "盘口深度",
       "description": "获取买卖盘深度（最多 10 档），返回 {bids[]{position, price, volume, order_num}, asks[]{position, price, volume, order_num}}",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "dividend": {
       "title": "派息历史",
-      "description": "获取证券的派息历史，返回 {total, list: [{id, desc, counter_id, record_date, ex_date, payment_date}]}；金额只在 desc 文本中。美股账户查询 `.US` 标的会得到美股专属变体（如 dividend_yield_ttm 为百分比数值：0.34 代表 0.34%）。区域由账户自动识别",
+      "description": "获取证券的派息历史，返回 {total, list: [{id, desc, counter_id, record_date, ex_date, payment_date（yyyy-mm-dd）}]}；金额只在 desc 文本中。美股账户查询 `.US` 标的会得到美股专属变体（如 dividend_yield_ttm 为百分比数值：0.34 代表 0.34%）。区域由账户自动识别",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "dividend_detail": {
       "title": "派息明细",
-      "description": "获取详细派息分配方案，返回 list[]{desc, record_date, ex_date, payment_date}，按时间由新到旧。desc 为本地化的可读方案文本（金额与币种写在文本中，可能含换行）；没有单独的现金/股票金额字段",
+      "description": "获取详细派息分配方案，返回 list[]{desc, record_date, ex_date, payment_date（yyyy-mm-dd）}，按时间由新到旧。desc 为本地化的可读方案文本（金额与币种写在文本中，可能含换行）；没有单独的现金/股票金额字段",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "etf_docs": {
@@ -539,7 +539,7 @@
     },
     "exchange_rate": {
       "title": "汇率",
-      "description": "获取券商账户折算汇率（用于将资产折算为账户币种），覆盖全部支持币种，返回 {exchanges[]{base_currency, other_currency, average_rate}}：average_rate 为 1 单位 other_currency 折合的 base_currency（如 base USD、other HKD、0.12743 即 1 HKD = 0.12743 USD）。美股账户返回美股账户自身的汇率，结构相同，每个币种对一条（优先 reference 汇率，否则 am），spec_key 标明汇率类型。如需公开市场参考汇率或历史汇率，请用 fx_rate"
+      "description": "获取券商账户折算汇率（用于将资产折算为账户币种），返回 {exchanges[]{base_currency, other_currency, average_rate}}：average_rate 为 1 单位 other_currency 折合的 base_currency（如 base USD、other HKD、0.12743）。模拟账户返回模拟盘的固定折算汇率（如 USD/HKD 7.0001），并带 paper_trading: true 和 note：切勿当作市场汇率引用。美股账户返回美股专用格式：每个币种对一条（优先 reference 汇率，否则 am），spec_key 标明汇率类型。如需市场参考汇率或历史汇率，请用 fx_rate"
     },
     "fx_rate": {
       "title": "外汇参考汇率",
@@ -556,19 +556,19 @@
       "title": "高管与董事",
       "description": "获取公司高管及董事会成员信息，返回 professional_list[]（每个证券一条）{symbol, total, forward_url, professionals[]{id, name, title, biography, wiki_url}}",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "filings": {
       "title": "监管公告",
       "description": "获取证券的监管文件（8-K、10-Q、10-K 等），返回顶层数组 {id, title, description, file_name, file_urls[], publish_at}",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "finance_calendar": {
       "title": "财经日历",
-      "description": "按日列出某一类别的预定事件：财报（report）、CPI、非农、利率决议等宏观数据（macrodata）、分红、拆合股、IPO 或休市（closed）。单只股票自身的事件请用 corp_action。start_date 默认今天（UTC），end_date 默认 start_date 加 7 天；每次最多 31 天（更长时返回前 31 天并带 partial: true）。只关心一个市场时请传 market：不筛选的财报数据会被截断。返回 {list[]{date, count, infos[]}}；infos 少于 count 表示当天不完整。date 是 UTC+8 的日期（美东中午之后的美股事件会落在后一天），按 infos[].datetime 判断当地日期。report、macrodata、closed 的时间为市场当地时间，其余为 UTC。",
+      "description": "按日列出某一类别的预定事件：财报（report）、CPI、非农、利率决议等宏观数据（macrodata）、分红、拆合股、IPO 或休市（closed）。单只股票自身的事件请用 corp_action。start_date 默认今天（UTC），end_date 默认 start_date 加 7 天；每次最多 31 天（更长时返回前 31 天并带 partial: true）。只关心一个市场时请传 market：不筛选的财报数据会被截断。返回 {list[]{date, count, infos[]}}；infos 少于 count 表示当天不完整。date 是 UTC+8 的日期（美东中午之后的美股事件会落在后一天），按 infos[].datetime 判断当地日期；infos[].date 是展示文字，比较时用 datetime。report、macrodata、closed 的时间为市场当地时间，其余为 UTC。",
       "properties": {
         "market": "可选的市场过滤：HK、US、CN、SG、JP、UK、DE、AU，省略则包含所有市场",
         "start_date": "起始日期（`yyyy-mm-dd`，含当日），可选，默认为今天（UTC）",
@@ -598,14 +598,14 @@
       "title": "EPS 预测",
       "description": "获取 EPS 预测历史，返回 items[]，每个预测窗口一份分析师一致预期快照：{forecast_start_date, forecast_end_date, forecast_eps_mean, forecast_eps_median, forecast_eps_lowest, forecast_eps_highest, institution_total, institution_up, institution_down}。仅含预测，不含实际 EPS 或超预期幅度；预期与实际对比请用 consensus",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "fund_holder": {
       "title": "持仓基金",
       "description": "获取持有指定证券的基金及 ETF，返回 lists[]{symbol（基金代码）, name, currency, position_ratio（所查股票在该基金中的权重，百分比）, report_date}",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "grid_symbol_info": {
@@ -745,23 +745,23 @@
       "title": "历史 K 线（按日期）",
       "description": "获取单个标的在起止日期之间的 OHLCV K 线。问题指明日历区间（某年、某季度、某月）时使用；要最近 N 根用 candlesticks，要某一时间点之前或之后的 K 线用 history_candlesticks_by_offset。不传 start_date 和 end_date 时返回最近 100 根。返回与 candlesticks 相同的 K 线数组，timestamp 为 K 线开始时间（交易所当地时间）。与 candlesticks 共用账号的历史 K 线标的额度，额度用完后查询新标的会失败；没有行情或历史 K 线权限时返回带 error_code 的占位结果。",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错",
+        "symbol": "证券代码，例如 `\"700.HK\"`",
         "period": "K 线周期：`1m`、`5m`、`15m`、`30m`、`60m`、`day`、`week`、`month`、`year`（默认 `day`）",
         "forward_adjust": "是否对拆股 / 派息进行前复权（默认 `false`，不复权）",
-        "start_date": "起始日期（`yyyy-mm-dd`），可选",
-        "end_date": "结束日期（`yyyy-mm-dd`），可选",
+        "start_date": "起始日期（`yyyy-mm-dd`），即交易所的交易日；传入日期时间（如 K 线 `timestamp`）时按字面日期取用。可选",
+        "end_date": "结束日期（`yyyy-mm-dd`），即交易所的交易日；传入日期时间（如 K 线 `timestamp`）时按字面日期取用。可选",
         "trade_sessions": "交易时段：`intraday`（仅常规时段）或 `all`（含盘前盘后，默认）"
       }
     },
     "history_candlesticks_by_offset": {
       "title": "历史 K 线（按偏移）",
-      "description": "获取单个标的在参考时间之前（默认）或之后（forward=true）的最多 count 根 OHLCV K 线。适合从已知的某根 K 线往前或往后翻页，或查看某事件前后的走势；要最新 K 线用 candlesticks，按日期区间用 history_candlesticks_by_date。不传 time 时从最新一根开始。返回与 candlesticks 相同的 K 线数组；权限上限低于 count 时根数会更少。与 candlesticks 共用账号的历史 K 线标的额度，额度用完后查询新标的会失败；没有行情或历史 K 线权限时返回带 error_code 的占位结果。",
+      "description": "获取单个标的截至参考时间（默认）或从参考时间起（forward=true）的最多 count 根 OHLCV K 线。适合从已知的某根 K 线往前或往后翻页，或查看某事件前后的走势；要最新 K 线用 candlesticks，按日期区间用 history_candlesticks_by_date。返回与 candlesticks 相同的 K 线数组；权限上限低于 count 时根数会更少。与 candlesticks 共用账号的历史 K 线标的额度，额度用完后查询新标的会失败；没有行情或历史 K 线权限时返回带 error_code 的占位结果。",
       "properties": {
         "symbol": "证券代码",
         "period": "K 线周期：`1m`、`5m`、`15m`、`30m`、`60m`、`day`、`week`、`month`、`year`（默认 `day`）",
         "forward_adjust": "是否对拆股 / 派息进行前复权（默认 `false`，不复权）",
         "forward": "查询方向：`true` 向后（向未来），`false` 向前（向过去，默认）",
-        "time": "参考时间（`yyyy-mm-ddTHH:MM:SS`），省略则以最新时间为起点",
+        "time": "参考时间，按交易所当地时间：`yyyy-mm-ddTHH:MM:SS`（秒会被忽略）或 `yyyy-mm-dd`（00:00）。本组工具返回的 K 线 `timestamp` 可原样传入（加密货币除外，其交易所时区未知）；其他 UTC 偏移（如末尾的 Z）会被拒绝。参考时间正好是某根 K 线的开始时间时，两个方向都包含该根；落在某根 K 线内部时，向过去查询包含该根，向未来查询从下一根开始。只传日期即当天 00:00；要取某一天的 K 线，用 history_candlesticks_by_date 并令 start_date = end_date。省略则从最新一根开始。",
         "count": "K 线数量（最多 1000，默认 100）",
         "trade_sessions": "交易时段：`intraday`（仅常规时段）或 `all`（含盘前盘后，默认）"
       }
@@ -777,30 +777,30 @@
     },
     "industry_valuation": {
       "title": "行业估值",
-      "description": "获取同行业可比公司的估值对比，返回 list[]{symbol, name, market, currency, price_close, market_value, pe, pb, ps, div_yld（股息率）, roe, roa, net_margin, eps, bps, dps, div_payout_ratio, net_income, …, history[]{date, pe, pb, ps}}；div_yld、roe、roa、div_payout_ratio 为百分数。时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
+      "description": "获取同行业可比公司的估值对比，返回 list[]{symbol, name, market, currency, price_close, market_value, pe, pe_ttm, pb, ps, div_yld（股息率）, roe, roa, net_margin, eps, bps, dps, div_payout_ratio, net_income, …, history[]{date, pe, pb, ps}}；div_yld、roe、roa、div_payout_ratio 为百分数。pe 来自行业数据集，盈利口径未说明；当前 PE 请引用 pe_ttm（calc_indexes 的 PeTtmRatio）。时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "institution_rating": {
       "title": "机构评级",
-      "description": "获取机构评级汇总，返回 analyst{evaluate{buy, over, hold, under, sell, no_opinion, total}, target{highest_price, lowest_price, prev_close}, industry_name, industry_rank, industry_total} 及 instratings{recommend（一致评级）, target（一致平均目标价）, change（目标价相对现价的上涨空间，%）, updated_at}。若两个上游调用之一失败，仍会返回另一半数据，并通过 warnings[] 说明缺失的部分",
+      "description": "获取机构评级汇总，返回 analyst{evaluate{buy, over, hold, under, sell, no_opinion, total}, target{highest_price, lowest_price, prev_close}, industry_name, industry_rank, industry_total} 及 instratings{recommend（一致评级）, target（一致平均目标价）, change（目标价相对现价的上涨空间，%）, updated_at（yyyy-mm-dd）}。若两个上游调用之一失败，仍会返回另一半数据，并通过 warnings[] 说明缺失的部分",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "institution_rating_detail": {
       "title": "机构评级明细",
       "description": "获取历史评级分布与一致目标价历史，返回 evaluate.list[]{date, strong_buy, buy, hold, under, sell}（每个快照的评级家数）、target{updated_at, prediction_accuracy, list[]{date, timestamp, price, avg_target, min_target, max_target, meet}}（一致目标价区间与股价对比）以及 ccy_symbol。为跨分析师的汇总数据，不含按机构或分析师的明细行",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "intraday": {
       "title": "分时数据",
       "description": "获取分时（逐分钟）价格/成交量数据。trade_sessions：\"intraday\"（默认，仅常规时段）或 \"all\"（含盘前盘后）。返回顶层数组 {timestamp, price, avg_price, volume, turnover}时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错",
+        "symbol": "证券代码，例如 `\"700.HK\"`",
         "trade_sessions": "包含的交易时段：`intraday`（默认，仅常规时段）或 `all`（含盘前盘后）"
       }
     },
@@ -808,7 +808,7 @@
       "title": "对外持股",
       "description": "获取该证券所属公司持股的上市公司（投资关系，而非投资者关系活动）。返回 invest_securities[]{company_name, symbol, currency, percent_of_shares（持股比例，%）, shares_value（持股市值）, shares_rank} 及 forward_url。公司没有持有上市公司股份时为空",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "market_status": {
@@ -847,7 +847,7 @@
       "title": "资讯",
       "description": "按时间从新到旧列出某只证券的最新新闻。要按关键词而非证券代码查找文章请用 news_search，要阅读某篇文章的正文请用 news_detail。返回顶层数组 {id, title, description（摘要）, url, published_at（RFC3339）, comments_count, likes_count, shares_count}；上游提供时另含 content_via（0 = 原创或版权内容，非 0 = 第三方转载）、source、source_url、source_logo。count 默认 20；上游最多约提供 50 篇，不支持翻页。",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错",
+        "symbol": "证券代码，例如 `\"700.HK\"`",
         "count": "返回的文章数量，从新到旧。默认 20（每条约 700 字节），上游约返回 50 条"
       }
     },
@@ -866,22 +866,22 @@
       "title": "经营业绩",
       "description": "按报告期获取公司经营回顾（仅港股；其他市场返回空列表）。返回 list[]（最新在前，默认 8 期，更多用 count 指定）{id, report（如 saf）, title, txt（管理层评论 / 经营回顾）, latest, financial{currency, indicators[]{field_name, indicator_name, indicator_value（带本地化单位的展示字符串）, yoy（%）}}}",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错",
+        "symbol": "证券代码，例如 `\"700.HK\"`",
         "count": "返回的报告数量，最新在前。默认 8（每条约 1.6KB），上游最多 50"
       }
     },
     "option_chain_expiry_date_list": {
       "title": "期权到期日列表",
-      "description": "获取标的（如 AAPL.US）的期权链到期日，返回 \"yyyy-mm-dd\" 字符串的顶层数组。配合 option_chain_info_by_date 获取其中某个到期日的合约",
+      "description": "获取股票或 ETF（如 AAPL.US、SPY.US）的期权链到期日，返回今天起的 \"yyyy-mm-dd\" 字符串顶层数组。配合 option_chain_info_by_date 获取其中某个到期日的合约。不提供指数期权（.SPX.US、.NDX.US、.VIX.US 返回空列表），.SPX.US 请用 SPY，.NDX.US 请用 QQQ；.VIX.US 没有对应的 ETF",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "option_chain_info_by_date": {
       "title": "期权链",
       "description": "获取指定到期日的期权合约列表。每份合约一条记录，认购与认沽不再按行权价配对：{symbol, expiry_date, strike_price, direction（Call/Put）, option_type（Monthly/Weekly/Quarterly）, standard_attr（Normal/Old）, days_to_expiry}。按 direction 区分认购与认沽；standard_only=true 可滤掉公司行动遗留的老合约。本接口不含价格与 Greeks，需要时把 symbol 传给 option_quote",
       "properties": {
-        "symbol": "标的证券代码，例如 `\"AAPL.US\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错",
+        "symbol": "标的证券代码，例如 `\"AAPL.US\"`",
         "date": "到期日（`yyyy-mm-dd`），必填。可用 option_chain_expiry_date_list 列出可选到期日",
         "standard_only": "仅返回标准合约。省略或 false 时返回全部，包含公司行动遗留的老合约（`standard_attr: \"Old\"`）"
       }
@@ -914,16 +914,16 @@
     },
     "quote": {
       "title": "行情快照",
-      "description": "获取证券的实时行情快照：最新价、昨收、开盘、最高、最低、成交量、成交额和交易状态；盘前、盘后、夜盘有数据时一并返回。用于查当前价格；涨跌幅、PE、市值用 calc_indexes，期权用 option_quote，涡轮用 warrant_quote，K 线用 candlesticks。返回顶层数组，每个标的一条，不含涨跌字段（用 last_done 与 prev_close 自行计算）；时间戳为交易所当地时间。没有该市场行情权限时返回带 error_code 的占位结果，而不是价格。",
+      "description": "获取证券的实时行情快照：最新价、昨收、开盘、最高、最低、成交量、成交额和交易状态；盘前、盘后、夜盘有数据时一并返回。用于查当前价格；涨跌额、涨跌幅（ChangeValue、ChangeRate）、PE、市值用 calc_indexes，期权用 option_quote，涡轮用 warrant_quote，K 线用 candlesticks。返回顶层数组，每个标的一条；时间戳为交易所当地时间。返回的代码为规范形式（00700.HK 返回为 700.HK）；代码不存在或账户没有该市场行情权限的标的会被省略，且不报错（整个请求被拒绝时返回 error_code）。",
       "properties": {
-        "symbols": "证券代码，例如 `[\"700.HK\", \"AAPL.US\"]`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbols": "证券代码，例如 `[\"700.HK\", \"AAPL.US\"]`"
       }
     },
     "shareholder": {
       "title": "机构股东",
       "description": "获取证券的主要股东及其最新披露的持股变动，返回 shareholder_list[]{shareholder_name, percent_of_shares, shares_changed（负数表示减持）, report_date, stocks[]{symbol, market, code, chg}}；stocks[] 列出与该股东关联的证券，通常为空",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "sharelist_add": {
@@ -996,16 +996,16 @@
     },
     "static_info": {
       "title": "证券基础信息",
-      "description": "获取证券的基础资料：简体、繁体和英文名称，交易所、币种、每手股数、总股本与流通股本、EPS、EPS TTM、BPS、每股股息（字段 dividend_yield，并非收益率）、衍生品类型和所属板块。用于查每手股数、股本或上市交易所；实时价格用 quote，估值指标用 calc_indexes，公司简介用 company。返回顶层数组，每个标的一条。美国账户查询 .BKKT 加密货币时改走加密货币概览，返回结构不同。",
+      "description": "获取证券的基础资料：简体、繁体和英文名称，交易所、币种、每手股数、总股本与流通股本、EPS、EPS TTM、BPS、每股股息（dividend_per_share；股息率用 calc_indexes 的 DividendRatioTtm）、衍生品类型和所属板块。用于查每手股数、股本或上市交易所；实时价格用 quote，估值指标用 calc_indexes，公司简介用 company。返回顶层数组，每个标的一条。美国账户查询 .BKKT 加密货币时改走加密货币概览，返回结构不同。",
       "properties": {
-        "symbols": "证券代码，例如 `[\"700.HK\", \"AAPL.US\"]`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbols": "证券代码，例如 `[\"700.HK\", \"AAPL.US\"]`"
       }
     },
     "topic": {
       "title": "讨论列表",
       "description": "获取证券相关的讨论话题，返回顶层数组 {id, title, description, url, published_at, comments_count, likes_count, shares_count}",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "topic_create": {
@@ -1047,7 +1047,7 @@
       "title": "成交统计",
       "description": "获取用于价量分布的成交统计（按价格的主动买/主动卖/中性盘分布），返回 {trades[]{price, buy_amount, sell_amount, neutral_amount}, statistics{avgprice, trades_count, total_amount, buy, sell, neutral, preclose, timestamp, trade_date[]}}时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。不支持指数（如 HSI.HK、.DJI.US）。",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "trades": {
@@ -1073,16 +1073,16 @@
     },
     "valuation": {
       "title": "估值",
-      "description": "查看股票 PE 在过去一年中所处的位置：1 年的每日 PE 序列、中位数和合理区间，以及含分位数和行业排名的摘要。用于了解 PE 的历史背景。当前 PE 请用 calc_indexes 的 PeTtmRatio（TTM，按最新价）；同业对比用 industry_valuation。本序列未标明是 TTM 还是静态口径，最后一个值可能与 PeTtmRatio 不同，不要混用。返回 {range, metrics.pe{low, median, high, desc, list[]}}；low/high 是合理区间的边界，不是序列的极值。美股账户查询 `.US` 标的会得到当前 PE 快照，没有序列。",
+      "description": "查看股票 PE 在过去一年中所处的位置：1 年的每日 PE 序列、中位数和合理区间，以及含分位数和行业排名的摘要。用于了解 PE 的历史背景。当前 PE 请用 calc_indexes 的 PeTtmRatio（TTM，按最新价）；同业对比用 industry_valuation。本序列未标明是 TTM 还是静态口径，最后一个值可能与 PeTtmRatio 不同，不要混用。返回 {range, metrics.pe{low, median, high, desc, list[]}}；low/high 约为 list 的第 20/80 百分位，不是最小/最大值。美股账户查询 `.US` 标的会得到当前 PE 快照，没有序列。",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "valuation_history": {
       "title": "估值历史",
-      "description": "获取股票在长期视角下的 PE 估值：当前 PE 及摘要、range 年回看期内的合理估值区间和序列，以及同行业公司。用于多年维度的分位和同业比较；1 年每日 PE 序列请用 valuation，当前 PE TTM 请用 calc_indexes。返回 overview{indicator, metrics.pe, range, date}、history{range, metrics.pe{low, median, high, list[]}}、peers.pe{industry_median, list[]}、stocks。low/high 是区间边界，不是序列极值。仅 PE，不含 PB、PS 或股息率。",
+      "description": "获取股票在长期视角下的 PE 估值：当前 PE 及摘要、range 年回看期内的合理估值区间和序列，以及同行业公司。用于多年维度的分位和同业比较；1 年每日 PE 序列请用 valuation，当前 PE TTM 请用 calc_indexes。返回 overview{indicator, metrics.pe, range, date}、history{range, metrics.pe{low, median, high, list[]}}、peers.pe{industry_median, list[]}、stocks。low/high 约为序列的第 20/80 百分位，不是最小/最大值。仅 PE，不含 PB、PS 或股息率。",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "warrant_issuers": {
@@ -1091,7 +1091,7 @@
     },
     "warrant_list": {
       "title": "权证列表",
-      "description": "按条件筛选标的的窝轮/牛熊证列表，返回顶层数组 {symbol, name, warrant_type, status, last_done, change_rate, volume, expiry_date（yyyymmdd）, strike_price, implied_volatility, delta, premium, leverage_ratio, effective_leverage, outstanding_ratio, conversion_ratio, …}",
+      "description": "按条件筛选标的的窝轮/牛熊证列表，返回顶层数组 {symbol, name, warrant_type, status, last_done, change_rate, volume, expiry_date（yyyy-mm-dd）, strike_price, implied_volatility, delta, premium, leverage_ratio, effective_leverage, outstanding_ratio, conversion_ratio, …}",
       "properties": {
         "symbol": "标的代码，例如 `\"700.HK\"`",
         "sort_by": "排序字段（默认 `Volume`）：`LastDone`、`ChangeRate`、`ChangeValue`、`Volume`、`Turnover`、`ExpiryDate`、`StrikePrice`、`UpperStrikePrice`、`LowerStrikePrice`、`OutstandingQuantity`、`OutstandingRatio`、`Premium`、`ItmOtm`、`ImpliedVolatility`、`Delta`",
@@ -1107,7 +1107,7 @@
       "title": "权证报价",
       "description": "获取窝轮/牛熊证行情，返回顶层数组，每个标的一条：last_done（最新价）、prev_close、open、high、low、volume（成交量）、turnover（成交额）、trade_status、timestamp、implied_volatility（隐含波动率）、category、strike_price、expiry_date、conversion_ratio、outstanding_ratio、underlying_symbol。Delta 与杠杆在 warrant_list 中，不在此处时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
       "properties": {
-        "symbols": "证券代码，例如 `[\"700.HK\", \"AAPL.US\"]`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbols": "证券代码，例如 `[\"700.HK\", \"AAPL.US\"]`"
       }
     },
     "quant_run": {
@@ -1141,7 +1141,7 @@
     },
     "financial_statement": {
       "title": "财务报表",
-      "description": "按报告期获取一张财务报表（利润表、资产负债表或现金流量表）的全部明细科目，最新在前。要完整查看一张表用本工具；financial_report 把科目做成跨报表的时间序列，financial_report_latest 只给最新一期的核心数据。kind 必填：每次一张表，没有合并取值。季度数据为单季值；不提供 TTM。report_period 取枚举以外的值会被拒绝，并列出可用取值。返回 {report, currency, list[]{fields[]{name, field, value, yoy}}}。指数、ETF 等没有公司记录的标的会得到无数据结果，不要重试。",
+      "description": "按报告期获取一张财务报表（利润表、资产负债表或现金流量表）的全部明细科目，最新在前。要完整查看一张表用本工具；financial_report 把科目做成跨报表的时间序列，financial_report_latest 只给最新一期的核心数据。kind 必填：每次一张表，没有合并取值。季度数据为单季值；不提供 TTM。report_period 取枚举以外的值会被拒绝，并列出可用取值。返回 {report, currency, list[]{fields[]{name, field, value, yoy（小数）}}}。指数、ETF 等没有公司记录的标的会得到无数据结果，不要重试。",
       "properties": {
         "symbol": "证券代码，例如 `\"AAPL.US\"`",
         "kind": "报表类型（必填，每次一张）：`IS`（利润表）、`BS`（资产负债表）、`CF`（现金流量表）",
@@ -1151,25 +1151,25 @@
     },
     "financial_report_latest": {
       "title": "最新财务报告",
-      "description": "获取公司最新一期财报的核心数据：营收、净利润、总资产、总负债、EPS、BPS、ROE 和净利率，各附同比变化。要快速查看最新一期用本工具；financial_report_snapshot 额外提供实际值与预期对比，financial_statement 和 financial_report 提供完整科目及更早的报告期。只需传 symbol。返回 {report（如 \"2026.H1\"）, report_txt, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}；比率带 \"%\" 后缀且 yoy 为空；yoy 为小数（0.1627 = +16.27%）。",
+      "description": "获取公司最新一期财报的核心数据。营收、净利润和 EPS 是财年年初至今的累计值，不是单季值（\"2027.3Q\" 为前三季度共 9 个月；可识别的报告期代码会给出 period_months）；总资产、总负债和 BPS 为期末值；ROE 和净利率为 TTM。单季数据用 financial_report 并传 report_period qf；实际值与预期对比用 financial_report_snapshot。返回 {report, report_txt, period_scope, period_months, currency, indicators[]{field_name, indicator_name, indicator_value, yoy}}；比率带 \"%\" 后缀且 yoy 为空；yoy 为小数（0.1627 = +16.27%），与上年同一累计期比较。",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "valuation_rank": {
       "title": "估值分位",
-      "description": "获取证券在指定日期区间内的每日估值分位（PE/PB/PS/股息率的行业百分位）。start_date/end_date 格式为 yyyymmdd，默认近 30 天。返回 {kline_type, max_num, pe, pb, ps, dvd}，每个序列为 {timestamp, rank} 列表（rank 以 max_num 为满分）时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
+      "description": "获取证券在指定日期区间内的每日估值分位（PE/PB/PS/股息率的行业百分位）。start_date/end_date 格式为 yyyy-mm-dd，默认近 30 天。返回 {kline_type, max_num, pe, pb, ps, dvd}，每个序列为 {timestamp, rank} 列表（rank 以 max_num 为满分）时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
       "properties": {
         "symbol": "证券代码，例如 `\"AAPL.US\"`",
-        "start_date": "起始日期，yyyymmdd（或 yyyy-mm-dd）格式（默认 end_date 之前 30 天）",
-        "end_date": "结束日期，yyyymmdd（或 yyyy-mm-dd）格式（默认今日）"
+        "start_date": "起始日期，yyyy-mm-dd 格式（也接受 yyyymmdd）（默认 end_date 之前 30 天）",
+        "end_date": "结束日期，yyyy-mm-dd 格式（也接受 yyyymmdd）（默认今日）"
       }
     },
     "institution_rating_history": {
       "title": "机构评级历史",
       "description": "获取机构评级历史，返回 target_history[]{timestamp, close, high_target_price, low_target_price}（分析师目标价区间与收盘价对比）及 evaluate_history[]{start_date, end_date, buy, over, hold, under, sell, no_opinion}（评级家数；连续相同的分布会合并为一个区间）。时间为字符串形式的 Unix 秒级时间戳。仅为汇总家数，不含按机构的评级或目标价变动",
       "properties": {
-        "symbol": "证券代码，例如 `\"700.HK\"`。请用规范代码，补零的代码（如 \"00700.HK\"）会返回空记录而非报错"
+        "symbol": "证券代码，例如 `\"700.HK\"`"
       }
     },
     "institution_rating_industry_rank": {
@@ -1191,7 +1191,7 @@
     },
     "withdrawals": {
       "title": "提款记录",
-      "description": "列出账户的出金申请，按时间倒序，可按申请时间筛选。入金用 deposits，所有已入账的资金变动用 cash_flow。start_time/end_time 可传 yyyy-mm-dd（香港日期）或 RFC3339。返回 {list[]{id, created_at, currency, amount, fee, settlement_amount（实际汇出金额）, state_label, state_description, status（Pending/Finished/Failed）, bank_account（尾号 4 位）, bank_name, ...}, total, has_more}。不含预计处理时间和后台备注。仅限 AP 账户；时间为香港时间。",
+      "description": "列出账户的出金申请，按时间倒序，可按申请时间筛选。入金用 deposits，所有已入账的资金变动用 cash_flow。start_time/end_time 可传 yyyy-mm-dd（香港日期）或 RFC3339。返回 {list[]{id, created_at, currency, amount, fee, settlement_amount（实际汇出金额）, state_label, state_description, status（Pending/Finished/Failed）, bank_account（尾号 4 位）, bank_name, ...}, total, has_more}。单笔出金的备注、进度和预计到账时间用 withdrawal_detail。仅限 AP 账户；时间为香港时间。",
       "properties": {
         "page": "页码（默认 1）",
         "page_size": "每页条数（默认 20）",
@@ -1201,7 +1201,7 @@
     },
     "deposits": {
       "title": "入款记录",
-      "description": "列出账户的入金申请，按时间倒序，可按状态、币种和申请时间筛选。出金用 withdrawals，所有已入账的资金变动用 cash_flow。start_time/end_time 可传 yyyy-mm-dd（香港日期）或 RFC3339。返回 {items[]{id, created_at, currency, amount, receivable_amount（未到账时为 0）, state_label, status（Pending/Finished/Failed）, bank_operation_type_name, ...}, has_more}；没有总条数，has_more 为 true 时继续翻页（每页最多 20 条）。仅限 AP 账户；时间为香港时间。",
+      "description": "列出账户的入金申请，按时间倒序，可按状态、币种和申请时间筛选。出金用 withdrawals，所有已入账的资金变动用 cash_flow。start_time/end_time 可传 yyyy-mm-dd（香港日期）或 RFC3339。返回 {items[]{id, created_at, currency, amount, receivable_amount（未到账时为 0）, state_label, status（Pending/Finished/Failed）, bank_operation_type_name, ...}, has_more}；没有总条数，has_more 为 true 时继续翻页（每页最多 20 条）。单笔入金被驳回或卡住的原因用 deposit_detail。仅限 AP 账户；时间为香港时间。",
       "properties": {
         "page": "页码（默认 1）",
         "page_size": "每页条数（默认 20，最多 20）",
@@ -1329,14 +1329,14 @@
     },
     "business_segments": {
       "title": "主营业务分部",
-      "description": "获取指定证券当期主营业务分部营收构成，返回 {total, currency, report_txt, fp_start, fp_end, rpt_date, business: [{id, name, value, percent, yoy}], regionals: [结构相同；可能为空]}",
+      "description": "获取最新一期按业务线和地区划分的营收构成。查当前结构用本工具；历史各期用 business_segments_history。返回 {total, currency, report_txt, fp_start, fp_end, rpt_date, business[]{id, name, value, percent, yoy}, regionals[]（结构相同；可能为空）}。percent 为占比（百分数）；yoy 为同比小数（0.0619 = +6.19%）。rpt_date 早于 fp_end 时（上游日期不一致）不返回。",
       "properties": {
         "symbol": "证券代码，例如 `\"AAPL.US\"`"
       }
     },
     "business_segments_history": {
       "title": "主营业务分部历史",
-      "description": "获取主营业务分部营收历史趋势，返回 historical[]{date, total, currency, business[{name, percent, value}], regionals[{name, percent, value}]}",
+      "description": "获取过去各期的主营业务分部营收，最早在前；report_period 取 qf（季报）、saf 或 af。返回 {historical[]{date, report_txt, total, yoy, qoq, currency, business[]{id, name, value, percent, yoy, qoq}, regionals[]}}。yoy 与 qoq（仅季报序列）为小数，分别对比序列中日期早一年、早一个季度的那一期（同一分部按 id 匹配，无 id 按 name）；序列中没有该期，或其数值为零或负数时为 null。",
       "properties": {
         "symbol": "证券代码，例如 `\"AAPL.US\"`",
         "report_period": "报告期：`qf`（季报）、`saf`（中报）、`af`（年报）"
@@ -1393,7 +1393,7 @@
     },
     "valuation_comparison": {
       "title": "多股股票对比",
-      "description": "股票估值对比。模式A（单股）：只传 symbol，服务端自动返回该股票及同行业推荐对标股。模式B（多股）：传 symbol 作为主股 + comparison_symbols（逗号分隔，如 'MSFT.US,GOOGL.US'，一次最多 15 个）进行指定股票对比；超过 5 个时默认不返回 history（可传 history=true，此时每只只保留最近 20 个点），失败或无数据的标的列在 failed_symbols / missing_symbols。currency: USD/HKD/CNY。返回 list[]{symbol, name, market_value, price_close, pe, pb, ps, history[]{date, pe, pb, ps}}。时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
+      "description": "股票估值对比。模式A（单股）：只传 symbol，服务端自动返回该股票及同行业推荐对标股。模式B（多股）：传 symbol 作为主股 + comparison_symbols（逗号分隔，如 'MSFT.US,GOOGL.US'，一次最多 15 个）进行指定股票对比；超过 5 个时默认不返回 history（可传 history=true，此时每只只保留最近 20 个点），失败或无数据的标的列在 failed_symbols / missing_symbols。currency: USD/HKD/CNY。返回 list[]{symbol, name, market_value, price_close, pe, pe_ttm, pb, ps, history[]{date, pe, pb, ps}}；pe 口径未说明，当前 PE 请引用 pe_ttm。时间戳为交易所当地时间（港股/A 股/新加坡 +08:00，美股为美东时区）。",
       "properties": {
         "symbol": "要比较的证券代码，如 AAPL.US",
         "currency": "货币单位：USD/HKD/CNY",
@@ -1511,7 +1511,7 @@
     },
     "fund_list": {
       "title": "基金列表",
-      "description": "浏览 / 筛选基金。用 asset_class、currency、risk_level 过滤（取值为 fund_filters 中的 key 或 value，如 asset_class [\"Equity\"]）；time_interval 指定要填充的收益率区间。每行包含供其他 fund_* 工具使用的 counter_id。返回顶层数组 {counter_id, name, code, isin, currency, asset_class_name, risk_level_name, earning_rate, time_interval, unit_value, holding, purchase_amount, …}",
+      "description": "浏览 / 筛选公募基金（单位信托，counter_id 形如 UT/FD/…），不含 ETF：ETF 请用 quote、static_info、calc_indexes。用 asset_class、currency、risk_level 过滤（取值为 fund_filters 中的 key 或 value，如 asset_class [\"Equity\"]）；time_interval 指定要填充的收益率区间。每行包含供其他 fund_* 工具使用的 counter_id。返回顶层数组 {counter_id, name, code, isin, currency, asset_class_name, risk_level_name, earning_rate, time_interval, unit_value, holding, purchase_amount, …}",
       "properties": {
         "asset_class": "只保留这些资产类别的基金：fund_filters 中 asset_class 的 key 或 value（如 4 或 Equity）",
         "currency": "只保留这些币种的基金，如 [\"USD\"]",
@@ -1615,7 +1615,7 @@
     },
     "fund_holdings": {
       "title": "基金持仓 Top10",
-      "description": "获取基金前十大持仓。counter_id 来自 fund_hot / fund_list；scene 可选。返回 {report_date, weighting, holdings: [{name, holding_type, weighting, shares, market_value, share_change, share_change_percent, industry_name, country_name, …}]}",
+      "description": "获取公募基金前十大持仓（不含 ETF）。counter_id 来自 fund_hot / fund_list；scene 可选。返回 {report_date, weighting, holdings: [{name, holding_type, weighting, shares, market_value, share_change, share_change_percent, industry_name, country_name, …}]}",
       "properties": {
         "counter_id": "基金 counter_id（如 UT/FD/HK0000384492），来自 fund_hot / fund_list",
         "scene": "持仓场景选择（服务端定义，如股票 / 债券分布），省略用默认"
@@ -1623,7 +1623,7 @@
     },
     "fund_stock_holdings": {
       "title": "基金重仓个股",
-      "description": "反查基金持有的个股。counter_id 来自 fund_hot / fund_list；limit 可选。返回顶层数组 {counter_id, code, name, currency, position_ratio, report_date}",
+      "description": "反查公募基金持有的个股（不含 ETF）。counter_id 来自 fund_hot / fund_list；limit 可选。返回顶层数组 {counter_id, code, name, currency, position_ratio, report_date}",
       "properties": {
         "counter_id": "基金 counter_id（如 UT/FD/HK0000384492），来自 fund_hot / fund_list",
         "limit": "返回个股数量上限，省略用服务端默认"
@@ -1752,6 +1752,20 @@
       "properties": {
         "order_id": "要撤销的基金订单 id（来自 fund_orders）",
         "execute": "本次试运行返回的 confirmation_code。省略（默认）表示 DRY RUN：只校验并回显请求，同时返回一个三位确认码，不会发往基金通道。必须先不带该参数调用一次，把预览展示给用户，待用户明确确认后才可再次调用并回填该码。确认码由订单本身推导而来，只对这一笔完全相同的请求生效——改动任何字段即失效。不可自行决定回填。"
+      }
+    },
+    "deposit_detail": {
+      "title": "入金详情",
+      "description": "按 deposits 返回的 id（items[].id）查询一笔入金的详情：被驳回或卡住的原因、收款银行和手续费。返回 {id, created_at, credited_at, amount, receivable_amount, fee, state_label, status（Pending/Finished/Failed）, remark, receiving_bank_name, receiving_bank_account（尾号 4 位）, modify_fields, ...}。remark 是审核备注，仅在允许客户查看且入金未到账时返回；入金失败或长时间未到账且没有 remark 时，不要推测原因，建议联系长桥客服。modify_fields 是需要客户修改的字段。仅限 AP 账户；时间为香港时间。",
+      "properties": {
+        "id": "入金 id，取自 deposits（items[].id）"
+      }
+    },
+    "withdrawal_detail": {
+      "title": "出金详情",
+      "description": "按 withdrawals 返回的 id（list[].id）查询一笔出金的详情：长桥的备注、当前处理环节和预计到账时间。返回 {id, created_at, amount, fee, state_label, state_description, status（Pending/Finished/Failed）, admin_remark, statement_remark, bank_name, bank_account（尾号 4 位）, progress[]{title, desc, reached, time, estimate_time, estimate_desc}, ...}。reached 只表示已到达该环节，不代表已完成。estimate_time 只是预估，不能当作承诺。出金失败或长时间未到账且没有备注时，不要推测原因，建议联系长桥客服。仅限 AP 账户；时间为香港时间。",
+      "properties": {
+        "id": "出金 id，取自 withdrawals（list[].id）"
       }
     }
   }

@@ -27,9 +27,9 @@ use crate::tools::output::AttachedOrderDetailResponse;
 /// Returned by `statement_list`.
 ///
 /// Wraps a `list` array of statement entries. The SDK's `StatementItem`
-/// (`{ dt: i32, file_key: String }`) is emitted unchanged by the transform
-/// pipeline: `dt` is a plain integer date (`yyyymmdd`, e.g. `20240115`) that is
-/// not a `*_at` field and so is left as a number.
+/// (`{ dt: i32, file_key: String }`) carries `dt` as a `yyyymmdd` integer
+/// (daily) or `yyyymm` (monthly); it is returned as ISO `yyyy-mm-dd` or
+/// `yyyy-mm`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct StatementListResponse {
     /// Available statements in the requested range.
@@ -39,8 +39,9 @@ pub struct StatementListResponse {
 /// One available account statement.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct StatementItem {
-    /// Statement date as a `yyyymmdd` integer (e.g. `20240115`).
-    pub dt: i32,
+    /// Statement date: `yyyy-mm-dd` for a daily statement (e.g. "2024-01-15"),
+    /// `yyyy-mm` for a monthly one (e.g. "2024-01").
+    pub dt: String,
     /// Opaque file key identifying this statement. Pass to `statement_export`
     /// to obtain a pre-signed download URL.
     pub file_key: String,
@@ -669,6 +670,14 @@ pub struct ProfitAnalysisResponse {
     /// Date the summary was last updated, as upstream sends it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_date: Option<String>,
+    /// Date `sublist.items` were last updated (copied from
+    /// `sublist.updated_date`); often earlier than `updated_date`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub items_updated_date: Option<String>,
+    /// Present when the two dates differ: the items' profits need not add up
+    /// to `sum_profit`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     /// Profit by asset class and trading summary.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profits: Option<ProfitBreakdown>,
@@ -773,8 +782,8 @@ pub struct ProfitSublist {
     pub updated_date: Option<String>,
 }
 
-/// P&L of one security over the period. Amounts are decimal strings in
-/// `currency`.
+/// P&L of one security over the period. Amounts are decimal strings in the
+/// item's own `currency`, which can differ from the summary's.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ProfitSublistItem {
     /// Security symbol.
@@ -1923,6 +1932,202 @@ pub struct DepositRow {
     pub voucher_count: Option<i64>,
 }
 
+/// Returned by `deposit_detail`. Amounts are decimal strings in `currency`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct DepositDetailResponse {
+    /// Deposit ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Order ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order_id: Option<String>,
+    /// Creation time (RFC3339, +08:00).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    /// Last update time (RFC3339, +08:00).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    /// Time the deposit was credited (RFC3339, +08:00).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credited_at: Option<String>,
+    /// Currency.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+    /// Amount notified (decimal string).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amount: Option<String>,
+    /// Amount received (decimal string; 0 until received).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub receivable_amount: Option<String>,
+    /// Fee (decimal string).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fee: Option<String>,
+    /// State as upstream names it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    /// Raw state code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state_code: Option<i64>,
+    /// State name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state_label: Option<String>,
+    /// Raw sub-state code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_state_code: Option<i64>,
+    /// Coarse status: `Pending` / `Finished` / `Failed`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// Reviewer's note (e.g. why the deposit was rejected); only when it may be shown to the customer and the deposit was not credited.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remark: Option<String>,
+    /// Deposit method name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bank_operation_type_name: Option<String>,
+    /// Reference number.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference_no: Option<String>,
+    /// Whether the deposit can still be cancelled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_cancel: Option<bool>,
+    /// Receiving (Longbridge) bank name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub receiving_bank_name: Option<String>,
+    /// Receiving (Longbridge) bank account, masked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub receiving_bank_account: Option<String>,
+    /// Receiving account holder name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub receiving_account_name: Option<String>,
+    /// FPS account to pay to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fps_account: Option<String>,
+    /// Paying bank name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paying_bank_name: Option<String>,
+    /// Paying bank account, masked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paying_bank_account: Option<String>,
+    /// Paying bank SWIFT code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paying_bank_swift_code: Option<String>,
+    /// Number of receipts uploaded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voucher_count: Option<i64>,
+    /// Fields the customer is asked to correct.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modify_fields: Option<Vec<String>>,
+}
+
+/// Returned by `withdrawal_detail`. Amounts are decimal strings in `currency`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct WithdrawalDetailResponse {
+    /// Withdrawal ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Order ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub order_id: Option<String>,
+    /// Request time (RFC3339, +08:00).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    /// Last update time (RFC3339, +08:00).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    /// Currency.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub currency: Option<String>,
+    /// Amount requested (decimal string).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amount: Option<String>,
+    /// Fee (decimal string).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fee: Option<String>,
+    /// Money-market fund fee (decimal string).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mmf_fee: Option<String>,
+    /// Raw state code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<i64>,
+    /// State name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state_label: Option<String>,
+    /// State description from upstream.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state_description: Option<String>,
+    /// Coarse status: `Pending` / `Finished` / `Failed`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// Longbridge's note on the withdrawal, shown to the customer in the app.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub admin_remark: Option<String>,
+    /// Note on the withdrawal's statement, shown to the customer in the app.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub statement_remark: Option<String>,
+    /// Payment method, as upstream names it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payment_method: Option<String>,
+    /// Payee bank name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bank_name: Option<String>,
+    /// Payee bank English name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bank_name_en: Option<String>,
+    /// Payee bank account, masked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bank_account: Option<String>,
+    /// Payee bank SWIFT code.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub swift_code: Option<String>,
+    /// Whether the payee card can still be changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_edit_card: Option<bool>,
+    /// Whether the payee address can still be edited.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_edit_address: Option<bool>,
+    /// Progress steps, in order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<Vec<WithdrawalProgressRow>>,
+}
+
+/// One step of a withdrawal's progress.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct WithdrawalProgressRow {
+    /// Step title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Step description.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub desc: Option<String>,
+    /// Whether the withdrawal got to this step (it has a `time`); this does
+    /// not mean the step finished. For a step not reached, read
+    /// `estimate_time` / `estimate_desc`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reached: Option<bool>,
+    /// Time the step happened (RFC3339, +08:00).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<String>,
+    /// Estimated time, when the step has not happened (RFC3339, +08:00).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub estimate_time: Option<String>,
+    /// Description of the estimate.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub estimate_desc: Option<String>,
+    /// Sub-steps.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub_steps: Option<Vec<WithdrawalProgressSubRow>>,
+}
+
+/// One sub-step of a withdrawal progress step.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct WithdrawalProgressSubRow {
+    /// Sub-step title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Time the sub-step happened (RFC3339, +08:00).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<String>,
+}
+
 /// Returned by `stock_transfers_in`: transfer-in applications (another
 /// broker to this account), forwarded from the gateway with contact details
 /// dropped. Some fields are typed loosely because the gateway may send them
@@ -2328,7 +2533,7 @@ pub struct CouponOrderRow {
     /// Rebate amount (decimal string).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rebate: Option<String>,
-    /// Rebate date, as upstream sends it.
+    /// Rebate date, `yyyy-mm-dd` when upstream sends a date.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rebate_dt: Option<String>,
 }

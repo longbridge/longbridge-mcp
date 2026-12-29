@@ -227,13 +227,27 @@ There is no local instrument-type table either, so nothing distinguishes an ETF 
 
 ## Metrics
 
-Prometheus metrics are exposed at `GET /metrics`:
+Prometheus metrics are exposed at `GET /metrics` on a separate internal listener (`--metrics-bind`, default the `--bind` IP on port `9090`, loopback with TLS, `off` to disable), never on the public port, where `/metrics` returns `404`:
 
 | Metric | Type | Labels |
 |--------|------|--------|
-| `mcp_tool_calls_total` | Counter | `tool_name` |
-| `mcp_tool_call_duration_seconds` | Histogram | `tool_name` |
-| `mcp_tool_call_errors_total` | Counter | `tool_name` |
+| `mcp_tool_calls_total` | Counter | `tool_name`, `client` |
+| `mcp_tool_call_errors_total` | Counter | `tool_name`, `client` |
+| `mcp_tool_call_duration_seconds` | Histogram | `tool_name`, `client` |
+| `mcp_oauth_token_total` | Counter | `grant_type`, `result` |
+| `mcp_oauth_authorize_total` | Counter | — |
+| `mcp_oauth_revoke_total` | Counter | `result` |
+| `mcp_tool_output_schema_violations_total` | Counter | `tool_name` |
+| `mcp_tool_terminal_degraded_total` | Counter | `tool_name`, `code`, `client` |
+| `mcp_tool_jq_errors_total` | Counter | `tool_name`, `stage`, `client` |
+| `mcp_tool_backoff_retries_total` | Counter | `tool_name`, `client` |
+| `mcp_skill_requests_total` | Counter | `kind`, `skill`, `client` |
+| `mcp_task_requests_total` | Counter | `method`, `result` |
+| `mcp_fx_rate_cache_total` | Counter | `result` |
+| `mcp_auth_expired_total` | Counter | `client` |
+| `mcp_tool_legacy_param_total` | Counter | `tool`, `param` |
+| `mcp_tool_response_bytes` | Histogram | `tool_name`, `client` |
+| `mcp_tool_response_truncated_total` | Counter | `tool_name`, `client` |
 
 Every tool call is wrapped with `measured_tool_call()` which records timing and error status.
 
@@ -244,6 +258,7 @@ The server reads configuration from CLI arguments (highest priority), a JSON con
 | Setting | Purpose |
 |---------|---------|
 | `bind` | Listen address (default: `127.0.0.1:8000`) |
+| `metrics_bind` | Internal Prometheus listener for `/metrics`, or `off` (CLI flag `--metrics-bind`; default: the `bind` IP on port `9090`, `127.0.0.1:9090` with TLS). Never served on the public port |
 | `base_url` | Public URL for OAuth metadata (**required for public deployments**) |
 | `tls_cert` / `tls_key` | Enable HTTPS with PEM certificate and key |
 | `canary` | Talk to the Longbridge canary environment (`*.longbridge.xyz`) instead of production (CLI flag `--canary`) |
@@ -260,7 +275,7 @@ The server is designed for containerized deployment:
 - Single static binary (no runtime dependencies beyond CA certificates)
 - No persistent state; the process-local quote WebSocket cache is bounded and disposable
 - Horizontal scaling: any number of instances behind a load balancer
-- Health check: `GET /metrics` returns 200
+- Health check: `GET /health` returns 200
 
 ### CN public-domain network path
 

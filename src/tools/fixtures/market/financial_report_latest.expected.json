@@ -1,0 +1,12 @@
+{
+  "report": "2027.3Q",
+  "report_txt": "2027 3Q",
+  "indicators": [
+    {"field_name": "operating_revenue", "indicator_name": "Revenue", "indicator_value": "293680000000.00", "yoy": "0.9869"},
+    {"field_name": "net_profit", "indicator_name": "Net Profit", "indicator_value": "183296000000.00", "yoy": "1.3772"},
+    {"field_name": "net_profit_margin", "indicator_name": "Profit Margin (TTM)", "indicator_value": "62.54%", "yoy": ""}
+  ],
+  "currency": "USD",
+  "period_scope": "cumulative",
+  "period_months": 9
+}

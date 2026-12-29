@@ -60,7 +60,7 @@ pub struct IpoSubscriptionItem {
     /// Planned proceeds, as upstream formats it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proceeds_planned: Option<String>,
-    /// Last subscription day, as upstream formats it (e.g. "2026.10.20").
+    /// Last subscription day, `yyyy-mm-dd` (e.g. "2026-10-20").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sub_end_date: Option<String>,
     /// Subscription cut-off, RFC3339 UTC (converted from unix seconds).
@@ -217,7 +217,7 @@ pub struct IpoListedItem {
     /// Business description.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// Listing date, as upstream formats it.
+    /// Listing date, `yyyy-mm-dd` when upstream sends a date.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ipo_date: Option<String>,
     /// Issue price.
@@ -486,7 +486,7 @@ pub struct IpoProfitLossItem {
     /// Market code, e.g. "HK".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub market: Option<String>,
-    /// Subscription date (yyyymmdd).
+    /// Subscription date, `yyyy-mm-dd`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ipo_dt: Option<String>,
     /// Whether shares were allotted.

@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.longbridge/mcp",
   "description": "US/HK markets: quotes, options, orders, fundamentals, funds, screener, IPO, alerts, DCA & grid",
-  "version": "0.20.1",
+  "version": "0.23.1",
   "repository": {
     "url": "https://github.com/longbridge/longbridge-mcp",
     "source": "github"
@@ -25,7 +25,7 @@
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/longbridge/longbridge-mcp:0.20.1",
+      "identifier": "ghcr.io/longbridge/longbridge-mcp:0.23.1",
       "transport": {
         "type": "streamable-http",
         "url": "http://localhost:8000/mcp",
@@ -38,7 +38,7 @@
           }
         ]
       },
-      "runtimeArguments": [
+      "packageArguments": [
         {
           "type": "named",
           "name": "--bind",
@@ -52,6 +52,12 @@
           "description": "Externally reachable URL of the server. Required for public deployments; returned via OAuth protected resource metadata.",
           "isRequired": false,
           "default": "http://localhost:8000"
+        },
+        {
+          "type": "named",
+          "name": "--metrics-bind",
+          "description": "Address of the internal Prometheus listener serving GET /metrics, or off. Leave it unset for the default: the --bind IP on port 9090 (0.0.0.0:9090 in the container; 127.0.0.1:9090 with TLS). Setting it makes a bind failure fatal. /metrics is not served on the public port; do not expose this one publicly.",
+          "isRequired": false
         },
         {
           "type": "named",
@@ -127,7 +133,7 @@
           "name": "Hong Kong"
         }
       ],
-      "toolCount": 203,
+      "toolCount": 205,
       "toolCategories": {
         "quote": 32,
         "fundamental": 32,
@@ -141,7 +147,7 @@
         "content": 7,
         "sharelist": 8,
         "alert": 5,
-        "atm": 7,
+        "atm": 9,
         "portfolio": 4,
         "reward": 3,
         "signal": 3,
@@ -164,10 +170,26 @@
       },
       "observability": {
         "prometheusMetricsEndpoint": "/metrics",
+        "prometheusMetricsPort": 9090,
+        "prometheusMetricsNote": "Served only on the internal --metrics-bind listener (default: the --bind IP on port 9090), not on the public port, where /metrics returns 404.",
         "metrics": [
-          "mcp_tool_calls_total",
+          "mcp_auth_expired_total",
+          "mcp_fx_rate_cache_total",
+          "mcp_oauth_authorize_total",
+          "mcp_oauth_revoke_total",
+          "mcp_oauth_token_total",
+          "mcp_skill_requests_total",
+          "mcp_task_requests_total",
+          "mcp_tool_backoff_retries_total",
           "mcp_tool_call_duration_seconds",
-          "mcp_tool_call_errors_total"
+          "mcp_tool_call_errors_total",
+          "mcp_tool_calls_total",
+          "mcp_tool_jq_errors_total",
+          "mcp_tool_legacy_param_total",
+          "mcp_tool_output_schema_violations_total",
+          "mcp_tool_response_bytes",
+          "mcp_tool_response_truncated_total",
+          "mcp_tool_terminal_degraded_total"
         ]
       },
       "transport": {

@@ -8,10 +8,12 @@
 //! reads).
 
 use longbridge::asset::{
-    BankCard, BankCardAuthorization, Deposit, DepositState, DepositsResponse, EddaApplication,
-    GetDepositsOptions, GetStockTransfersOutOptions, GetWithdrawalsOptions, StockTransferOut,
-    StockTransferOutState, TransferStock, Withdrawal, WithdrawalsResponse,
+    BankCard, BankCardAuthorization, Deposit, DepositDetail, DepositState, DepositsResponse,
+    EddaApplication, GetDepositsOptions, GetStockTransfersOutOptions, GetWithdrawalsOptions,
+    StockTransferOut, StockTransferOutState, TransferStock, Withdrawal, WithdrawalDetail,
+    WithdrawalProgressStep, WithdrawalsResponse,
 };
+use longbridge::httpclient::{HttpClientError, RECORD_NOT_FOUND_CODE};
 use rmcp::ErrorData as McpError;
 use rmcp::model::CallToolResult;
 use rmcp::schemars::JsonSchema;
@@ -20,13 +22,16 @@ use serde_json::{Map, Value, json};
 use time::OffsetDateTime;
 
 use crate::serialize::{convert_unix_paths, drop_keys, strip_empty_strings, strip_nulls};
+use crate::tools::DETAIL_LOOKUP_FAILED;
 use crate::tools::support::account::{
     self, code, code_name, decimal_text, hk_time, labelled, sdk_call,
 };
 use crate::tools::support::http_client::{http_get_value, value_result_hong_kong};
 use crate::tools::support::parse;
 use crate::tools::support::parse::MARKET_VALUES;
-use crate::tools::support::tolerant::{tolerant_option_csv, tolerant_option_string};
+use crate::tools::support::tolerant::{
+    tolerant_id_string, tolerant_option_csv, tolerant_option_string,
+};
 
 /// Bank-card fields passed through. This is an allowlist: the upstream card
 /// also carries the holder's name and postal address (`payee_*`), the storage
@@ -278,6 +283,20 @@ pub struct DepositParam {
     /// Applied on or before this date (yyyy-mm-dd or RFC3339)
     #[serde(alias = "end")]
     pub end_time: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DepositDetailParam {
+    /// Deposit ID, from `deposits` (`items[].id`)
+    #[serde(alias = "deposit_id", deserialize_with = "tolerant_id_string")]
+    pub id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct WithdrawalDetailParam {
+    /// Withdrawal ID, from `withdrawals` (`list[].id`)
+    #[serde(alias = "withdrawal_id", deserialize_with = "tolerant_id_string")]
+    pub id: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1179,6 +1198,179 @@ pub async fn deposits(
     finish(shape_deposits(&resp))
 }
 
+/// A record ID from `deposits` / `withdrawals`: digits only. Anything else
+/// (a symbol, a description, a path) is a wrong argument, answered before a
+/// request is made.
+fn record_id(field: &str, id: &str) -> Result<String, McpError> {
+    let id = id.trim();
+    // At most 19 digits: upstream reads the id as an int64.
+    if !id.is_empty() && id.len() <= 19 && id.bytes().all(|b| b.is_ascii_digit()) {
+        Ok(id.to_string())
+    } else {
+        Err(McpError::invalid_params(
+            format!("invalid {field}: '{id}', expected the numeric id from the list tool"),
+            None,
+        ))
+    }
+}
+
+/// One deposit's details. `remark` (the reviewer's note, e.g. why a deposit
+/// was rejected) is the SDK's, which already follows the app: present only
+/// when upstream marks it customer-visible and the deposit was not credited
+/// (staff-only notes never reach this server). Bank account numbers are masked to their last 4 digits.
+fn shape_deposit_detail(item: &DepositDetail) -> Value {
+    json!({
+        "id": item.id,
+        "order_id": item.order_id,
+        "created_at": hk_time(item.created_at),
+        "updated_at": hk_time(item.updated_at),
+        "credited_at": hk_time(item.account_at),
+        "currency": item.currency,
+        "amount": decimal_text(item.amount),
+        "receivable_amount": decimal_text(item.receivable_amount),
+        "fee": decimal_text(item.fee),
+        "state": item.state,
+        "state_code": code(item.state_code_raw),
+        "state_label": code_name(item.state_code_raw, DEPOSIT_STATE),
+        "sub_state_code": item.sub_state_code,
+        "status": item.state_code_raw.and_then(deposit_status),
+        "remark": item.remark,
+        "bank_operation_type_name": item.bank_operation_type_name,
+        "reference_no": item.reference_no,
+        "can_cancel": item.can_cancel,
+        "receiving_bank_name": item.lb_bank_name,
+        "receiving_bank_account": masked(&item.lb_bank_account),
+        "receiving_account_name": item.lb_bank_user_name,
+        "fps_account": item.fps_account,
+        "paying_bank_name": if item.user_bank_name.is_empty() {
+            item.ant_user_bank_name.as_str()
+        } else {
+            item.user_bank_name.as_str()
+        },
+        "paying_bank_account": masked(&item.user_bank_account),
+        "paying_bank_swift_code": item.user_bank_swift_code,
+        "voucher_count": item.voucher_count,
+        "modify_fields": (!item.modify_fields.is_empty()).then_some(&item.modify_fields),
+    })
+}
+
+/// One progress step: its title, description, `reached` (the withdrawal got
+/// to this step: it has a time; that does not mean the step finished), the
+/// time or, for a step not reached yet, its estimate, and the upstream state
+/// code. Upstream's internal node keys are left out.
+fn shape_progress_step(step: &WithdrawalProgressStep) -> Value {
+    let sub_steps: Vec<Value> = step
+        .sub_steps
+        .iter()
+        .map(|sub| json!({ "title": sub.title, "time": hk_time(sub.time) }))
+        .collect();
+    json!({
+        "title": step.title,
+        "desc": step.desc,
+        "reached": step.time.is_some(),
+        "time": hk_time(step.time),
+        "estimate_time": hk_time(step.estimate_time),
+        "estimate_desc": step.estimate_desc,
+        "sub_steps": (!sub_steps.is_empty()).then_some(sub_steps),
+    })
+}
+
+/// One withdrawal's details. Both notes the app shows the customer
+/// (`admin_remark`, `statement_remark`) are kept; the payee account is masked
+/// to its last 4 digits, and the payee's name and address are not given (the
+/// SDK does not model them), as with `bank_cards`.
+fn shape_withdrawal_detail(item: &WithdrawalDetail) -> Value {
+    let progress: Vec<Value> = item.progress.iter().map(shape_progress_step).collect();
+    json!({
+        "id": item.id,
+        "order_id": item.order_id,
+        "created_at": hk_time(item.created_at),
+        "updated_at": hk_time(item.updated_at),
+        "currency": item.currency,
+        "amount": decimal_text(item.amount),
+        "fee": decimal_text(item.fee),
+        "mmf_fee": decimal_text(item.mmf_fee),
+        "state": code(item.state_code_raw),
+        "state_label": code_name(item.state_code_raw, WITHDRAWAL_STATE),
+        "state_description": item.state_description,
+        "status": item.state_code_raw.and_then(withdrawal_status),
+        "admin_remark": item.admin_remark.trim(),
+        "statement_remark": item.statement_remark.trim(),
+        "payment_method": item.payment_method,
+        "bank_name": item.bank,
+        "bank_name_en": item.bank_en,
+        "bank_account": masked(&item.account),
+        "swift_code": item.swift_code,
+        "can_edit_card": item.can_edit_card,
+        "can_edit_address": item.can_edit_address,
+        "progress": (!progress.is_empty()).then_some(progress),
+    })
+}
+
+/// Upstream's code for a detail lookup that failed, per tool: an id the
+/// account has no record of fails the deposit detail with 203501 ("internal
+/// server error") and the withdrawal detail with 2031000 ("系统繁忙"). A real
+/// outage can return the same codes, so neither proves the record is missing.
+const DEPOSIT_LOOKUP_FAILED_CODE: i32 = 203_501;
+const WITHDRAWAL_LOOKUP_FAILED_CODE: i32 = 2_031_000;
+
+/// A detail call's result. Upstream's lookup-failed code is ambiguous (an
+/// unknown id or an outage), and the SDK's empty-record code has never been
+/// seen from the real routes (it could also mean a payload this server does
+/// not understand), so both are a retryable upstream failure (`backoff`)
+/// whose message tells the model not to report the record as missing.
+/// Everything else as [`sdk_call`].
+async fn detail_call<T>(
+    list: &str,
+    id: &str,
+    lookup_failed: i32,
+    result: longbridge::Result<T>,
+) -> Result<T, McpError> {
+    match result {
+        Err(longbridge::Error::HttpClient(HttpClientError::OpenApi { code, .. }))
+            if code == lookup_failed || code == RECORD_NOT_FOUND_CODE =>
+        {
+            let message = format!(
+                "the lookup of id {id} failed (upstream code {code}): the id is not one from \
+                 {list} for this account, or the service is temporarily unavailable. Do not \
+                 tell the user the record does not exist. Check the id against {list}; if it \
+                 is there, retry once later."
+            );
+            Err(McpError::internal_error(
+                message.clone(),
+                Some(json!({
+                    "error_code": DETAIL_LOOKUP_FAILED,
+                    "openapi_error_code": code,
+                    "upstream_message": message,
+                })),
+            ))
+        }
+        other => sdk_call(std::future::ready(other)).await,
+    }
+}
+
+/// One deposit record's details, with the customer-visible reviewer note.
+pub async fn deposit_detail(
+    mctx: &crate::tools::McpContext,
+    p: DepositDetailParam,
+) -> Result<CallToolResult, McpError> {
+    let id = record_id("id", &p.id)?;
+    let result = mctx.create_asset_context().deposit_detail(&id).await;
+    let detail = detail_call("deposits", &id, DEPOSIT_LOOKUP_FAILED_CODE, result).await?;
+    finish(shape_deposit_detail(&detail))
+}
+
+/// One withdrawal record's details, with its notes and progress.
+pub async fn withdrawal_detail(
+    mctx: &crate::tools::McpContext,
+    p: WithdrawalDetailParam,
+) -> Result<CallToolResult, McpError> {
+    let id = record_id("id", &p.id)?;
+    let result = mctx.create_asset_context().withdrawal_detail(&id).await;
+    let detail = detail_call("withdrawals", &id, WITHDRAWAL_LOOKUP_FAILED_CODE, result).await?;
+    finish(shape_withdrawal_detail(&detail))
+}
+
 /// Final pass shared by the SDK-backed account tools: drop unset (`null`)
 /// and empty values, and return the result.
 fn finish(mut value: Value) -> Result<CallToolResult, McpError> {
@@ -1190,6 +1382,210 @@ fn finish(mut value: Value) -> Result<CallToolResult, McpError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The reviewer's note on a deposit follows the app: shown only when
+    /// upstream marks it customer-visible and the deposit was not credited.
+    #[test]
+    fn deposit_detail_shows_the_remark_only_when_the_app_would() {
+        let base = json!({"id": "2275166", "state_code": 5, "remark": " 名字不符 ",
+            "client_to_see_remark": true, "lb_bank_account": "123456789",
+            "user_bank_account": "012345678901", "modify_fields": [],
+            "modify_template": "Dear CHAN TAI MAN", "vochers": [{"key": "k"}]});
+        let shaped = shape_deposit_detail(&decode(base.clone()));
+        assert_eq!(
+            shaped["remark"], "名字不符",
+            "visible note on a rejected deposit"
+        );
+        assert_eq!(shaped["status"], "Failed", "rejected is Failed");
+        assert_eq!(shaped["receiving_bank_account"], "****6789", "masked");
+        assert_eq!(shaped["paying_bank_account"], "****8901", "masked");
+        assert_eq!(shaped["voucher_count"], 1, "receipts counted");
+        assert!(
+            shaped["modify_fields"].is_null(),
+            "empty corrections left out"
+        );
+
+        let mut hidden = base.clone();
+        hidden["client_to_see_remark"] = json!(false);
+        assert!(
+            shape_deposit_detail(&decode(hidden))["remark"].is_null(),
+            "an internal note is not shown"
+        );
+        let mut credited = base;
+        credited["state_code"] = json!(1);
+        assert!(
+            shape_deposit_detail(&decode(credited))["remark"].is_null(),
+            "no note once credited, as in the app"
+        );
+    }
+
+    #[test]
+    fn withdrawal_detail_keeps_both_notes_and_the_progress() {
+        let detail: WithdrawalDetail = decode(json!({"id": "88", "state": 1,
+            "admin_remark": "需补充资料", "statement_remark": "月结单备注", "account": "012345678901",
+            "name": "CHAN TAI MAN", "bank_account_name": "CHAN TAI MAN",
+            "payee_address": {"payee_city": "Hong Kong", "payee_street": "1 Queen's Rd"},
+            "items": [{"node": "apply", "title": "提交申请", "state": 1, "time": 1785916526,
+                "sub_items": [{"node": "n", "title": "t", "time": 1785916526}]},
+                {"node": "remit", "title": "汇出", "state": 0, "estimate_time": 1786000000}]}));
+        let shaped = shape_withdrawal_detail(&detail);
+        assert_eq!(shaped["admin_remark"], "需补充资料", "admin remark");
+        assert_eq!(shaped["statement_remark"], "月结单备注", "statement remark");
+        assert_eq!(shaped["status"], "Pending", "processing is Pending");
+        assert_eq!(shaped["bank_account"], "****8901", "masked");
+        for personal in ["name", "bank_account_name", "payee_address"] {
+            assert!(shaped.get(personal).is_none(), "{personal} not given");
+        }
+        let progress = shaped["progress"].as_array().expect("progress");
+        assert_eq!(progress.len(), 2, "two steps");
+        assert!(
+            progress[0].get("node").is_none(),
+            "internal node keys left out"
+        );
+        assert_eq!(progress[0]["sub_steps"][0]["title"], "t", "sub-steps");
+        assert_eq!(
+            progress[0]["reached"], true,
+            "a step with a time was reached"
+        );
+        assert_eq!(progress[1]["reached"], false, "a step without one was not");
+        assert!(progress[1]["estimate_time"].is_string(), "estimate kept");
+    }
+
+    /// A failed SDK call with OpenAPI `code`; the SDK's error type is large.
+    #[allow(clippy::result_large_err)]
+    fn openapi_error(code: i32, message: &str) -> longbridge::Result<()> {
+        Err(longbridge::Error::HttpClient(HttpClientError::OpenApi {
+            code,
+            message: message.into(),
+            trace_id: String::new(),
+        }))
+    }
+
+    /// A detail lookup that failed, whether with upstream's lookup-failed
+    /// code or the SDK's empty-record code, may be an outage, so it is
+    /// `backoff` / `upstream_unavailable`, never `fix_params` or `no_data`,
+    /// and its message forbids reporting the record as missing.
+    #[tokio::test]
+    async fn a_failed_detail_lookup_is_never_reported_as_missing() {
+        let cases = [
+            (
+                "deposit_detail",
+                "deposits",
+                DEPOSIT_LOOKUP_FAILED_CODE,
+                RECORD_NOT_FOUND_CODE,
+                "deposit 42 not found",
+            ),
+            (
+                "deposit_detail",
+                "deposits",
+                DEPOSIT_LOOKUP_FAILED_CODE,
+                DEPOSIT_LOOKUP_FAILED_CODE,
+                "internal server error",
+            ),
+            (
+                "withdrawal_detail",
+                "withdrawals",
+                WITHDRAWAL_LOOKUP_FAILED_CODE,
+                WITHDRAWAL_LOOKUP_FAILED_CODE,
+                "系统繁忙",
+            ),
+        ];
+        for (tool, list, lookup_failed, code, upstream) in cases {
+            let err = detail_call(list, "42", lookup_failed, openapi_error(code, upstream))
+                .await
+                .expect_err("lookup failed");
+            let result = crate::tools::tool_error(tool, &err);
+            let text = &result.content[0].as_text().expect("text envelope").text;
+            let envelope: Value = serde_json::from_str(text).expect("envelope JSON");
+            assert_eq!(envelope["recoverable"], "backoff", "{tool}: {envelope}");
+            assert_eq!(
+                envelope["error_reason"], "upstream_unavailable",
+                "{tool}: {envelope}"
+            );
+            assert_eq!(envelope["error_code"], code, "{tool}: upstream code kept");
+            let message = envelope["message"].as_str().expect("message");
+            assert!(
+                message.contains("Do not tell the user the record does not exist"),
+                "{tool}: {message}"
+            );
+        }
+
+        let other = detail_call(
+            "deposits",
+            "42",
+            DEPOSIT_LOOKUP_FAILED_CODE,
+            openapi_error(WITHDRAWAL_LOOKUP_FAILED_CODE, "系统繁忙"),
+        )
+        .await
+        .expect_err("still an error");
+        assert_ne!(
+            other.code,
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            "another tool's code is not this one's"
+        );
+    }
+
+    /// The hand-built detail shapes match the declared output schemas, after
+    /// the same null / empty stripping [`finish`] applies.
+    #[test]
+    fn detail_shapes_conform_to_their_output_schemas() {
+        let mut deposit = shape_deposit_detail(&decode(json!({"id": "1", "order_id": "D1",
+            "created_at": 1785916526, "updated_at": 1785916600, "account_at": 1785917000,
+            "currency": "HKD", "amount": "1000", "receivable_amount": "0", "fee": "0",
+            "state": "已驳回", "state_code": 5, "sub_state_code": 0, "remark": "r",
+            "client_to_see_remark": true, "bank_operation_type_name": "FPS",
+            "reference_no": "R", "can_cancel": false, "lb_bank_name": "HSBC",
+            "lb_bank_account": "123456789", "lb_bank_user_name": "LB", "fps_account": "123",
+            "user_bank_name": "BOC", "user_bank_account": "012345678901",
+            "user_bank_swift_code": "BKCHHKHH", "modify_fields": ["name"],
+            "vochers": [{"key": "k"}]})));
+        strip_empty_strings(&mut deposit);
+        strip_nulls(&mut deposit);
+        crate::tools::tests::assert_conforms_to_output_schema(
+            "deposit_detail",
+            "deposit detail",
+            &deposit,
+        );
+
+        let mut withdrawal = shape_withdrawal_detail(&decode(json!({"id": "88",
+            "order_id": "W1", "created_at": 1785916526, "updated_at": 1785916600,
+            "currency": "HKD", "amount": "5000", "fee": "0", "mmf_fee": "0", "state": 1,
+            "state_description": "处理中", "admin_remark": "a", "statement_remark": "s",
+            "payment_method": "FPS", "bank": "BOC", "bank_en": "Bank of China",
+            "account": "012345678901", "swift_code": "BKCHHKHH", "can_edit_card": false,
+            "can_edit_address": false,
+            "items": [{"node": "apply", "title": "提交申请", "desc": "d", "state": 1,
+                "time": 1785916526, "sub_items": [{"node": "n", "title": "t", "time": 1785916526}]},
+                {"node": "remit", "title": "汇出", "state": 0, "estimate_time": 1786000000,
+                "estimate_desc": "1 个工作日"}]})));
+        strip_empty_strings(&mut withdrawal);
+        strip_nulls(&mut withdrawal);
+        crate::tools::tests::assert_conforms_to_output_schema(
+            "withdrawal_detail",
+            "withdrawal detail",
+            &withdrawal,
+        );
+    }
+
+    #[test]
+    fn detail_ids_must_be_the_numeric_list_id() {
+        assert_eq!(record_id("id", " 2275166 ").expect("digits"), "2275166");
+        for bad in [
+            "",
+            "../withdrawals",
+            "700.HK",
+            "2275166/x",
+            "最新",
+            "12345678901234567890",
+        ] {
+            let err = record_id("id", bad).expect_err("rejected");
+            assert!(
+                err.message.contains("expected the numeric id"),
+                "{bad}: {}",
+                err.message
+            );
+        }
+    }
 
     /// Decode an SDK type from JSON, as the SDK does upstream replies.
     fn decode<T>(value: Value) -> T

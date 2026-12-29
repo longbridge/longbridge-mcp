@@ -14,7 +14,7 @@
   <a href="https://longbridge.com"><img alt="Longbridge" src="https://img.shields.io/badge/brokerage-Longbridge-ffe000?labelColor=000"></a>
 </p>
 
-Official MCP server for the [Longbridge](https://longbridge.com) brokerage. **203 tools** across real-time quotes, options, order routing, fundamentals, analyst ratings, calendars, IPO, price alerts, DCA plans, grid trading, portfolio analytics and community sharelists — covering **US and HK markets**. Built with Rust using [rmcp](https://github.com/anthropics/rmcp) and [axum](https://github.com/tokio-rs/axum).
+Official MCP server for the [Longbridge](https://longbridge.com) brokerage. **205 tools** across real-time quotes, options, order routing, fundamentals, analyst ratings, calendars, IPO, price alerts, DCA plans, grid trading, portfolio analytics and community sharelists — covering **US, HK and A-share markets**. Real-time quotes for Singapore securities are not available through this server (as for the Longbridge API and CLI); use the Longbridge app or desktop client for SG quotes. Built with Rust using [rmcp](https://github.com/anthropics/rmcp) and [axum](https://github.com/tokio-rs/axum).
 
 ---
 
@@ -37,7 +37,7 @@ Sign in once with your Longbridge account. Every request runs over the same host
 
 ## Highlights
 
-- **203 tools, one endpoint** — quotes, options, order routing, fundamentals, analyst research, screeners, IPO, alerts, DCA, grid trading and portfolio analytics across **US and HK markets**.
+- **205 tools, one endpoint** — quotes, options, order routing, fundamentals, analyst research, screeners, IPO, alerts, DCA, grid trading and portfolio analytics across **US, HK and A-share markets** (no Singapore real-time quotes).
 - **Stateless by design** — every request forwards its Bearer token straight to the Longbridge SDK. No sessions, no database, nothing stored server-side.
 - **OAuth 2.1, auto-discovered** — RFC 9728 protected-resource and RFC 8414 authorization-server metadata; clients complete the flow with no token to paste.
 - **Clean, typed responses** — snake_case fields, RFC 3339 timestamps, human-readable symbols, and typed response schemas available as MCP resources.
@@ -189,7 +189,7 @@ On first use, the client reads the `WWW-Authenticate` challenge, fetches `/.well
 
 </details>
 
-## The 203 tools
+## The 205 tools
 
 Twenty-five categories spanning market data, trading, research and account management.
 
@@ -203,14 +203,14 @@ Twenty-five categories spanning market data, trading, research and account manag
 | **Grid** | 10 | Grid trading order submit/replace/cancel/suspend/restart, list/detail/trigger-history reads, per-symbol setup info |
 | **DCA** | 9 | Dollar-cost averaging plan create/update/pause/resume/stop, execution history, statistics, support check |
 | **Sharelist** | 8 | Community sharelist CRUD, member add/remove/sort, popular lists |
-| **ATM** | 7 | Bank cards, deposit and withdrawal records, eDDA authorizations and status, stock transfers in/out |
+| **ATM** | 9 | Bank cards, deposit and withdrawal records and their details, eDDA authorizations and status, stock transfers in/out |
 | **IPO** | 7 | IPO subscriptions, calendar, listed stocks, order detail, profit/loss analysis |
 | **Content** | 7 | News list/detail, discussion topic CRUD and replies |
 | **Alert** | 5 | Price alert CRUD (add, delete, enable, disable, list) |
 | **Screener** | 5 | Stock screener search, indicators, strategy recommendation/management |
 | **Portfolio** | 4 | Exchange rates, profit/loss analysis (summary, detail, realized) |
 | **Reward** | 3 | Reward records, coupons and coupon orders |
-| **Signal** | 3 | Trading signals, signal detail, security facts (signals and signal detail are not available to Hong Kong accounts, channel `lb` / `lb_hk`) |
+| **Signal** | 3 | Trading signals, signal detail, security facts (signals and signal detail are not available to Hong Kong accounts: channel `lb` / `lb_hk`, or a paper-trading account on the Hong Kong app, `app_id` `longbridge`) |
 | **Macrodata** | 2 | Macroeconomic indicator list and detail |
 | **Search** | 2 | News search, community topic search |
 | **Statement** | 2 | Account statement listing and export |
@@ -247,6 +247,7 @@ Config lives at `~/.longbridge/mcp/config.json` (override the directory with `LO
 | Option | Config Key | CLI Flag | Default | Description |
 |--------|-----------|----------|---------|-------------|
 | Bind address | `bind` | `--bind` | `127.0.0.1:8000` | HTTP server listen address |
+| Metrics address | `metrics_bind` | `--metrics-bind` | `--bind` IP on `9090`; `127.0.0.1:9090` with TLS | Internal Prometheus listener serving `/metrics`, or `off`. Must not be routed publicly. An address you set (flag or config key) that overlaps `--bind` (same port on the same IP, or either side a wildcard) or cannot be bound stops startup, naming that setting; the default address degrades to no metrics instead, and the banner says why |
 | Base URL | `base_url` | `--base-url` | auto | Public base URL for resource metadata |
 | Log directory | `log_dir` | `--log-dir` | *(stderr)* | Directory for rolling log files |
 | TLS certificate | `tls_cert` | `--tls-cert` | *(none)* | PEM certificate file for HTTPS |
@@ -314,12 +315,11 @@ Send `x-papertrading: true` (or `1`) on a request to run it against the paper-tr
 | GET | `/.well-known/oauth-authorization-server` | Authorization Server Metadata (RFC 8414); advertises direct Longbridge authorize/register and proxied token/revoke endpoints |
 | POST | `/oauth2/token` | OAuth token proxy; derives `x-dc-region` from the code/refresh token, defaulting to AP |
 | POST | `/oauth2/revoke` | OAuth revocation proxy; derives `x-dc-region` from the token, defaulting to AP |
-| GET | `/metrics` | Prometheus metrics |
 | POST/GET/DELETE | `/mcp` | MCP Streamable HTTP endpoint (requires Bearer token) |
-| POST | `/public` | Login-free MCP endpoint for a gateway: read-only market data, fundamentals, news and research tools only, stateless JSON responses. The caller's `Authorization: Bearer` token is forwarded to OpenAPI as-is on every request; a missing or upstream-rejected token gets `401` with `WWW-Authenticate: Bearer error="invalid_token"` (no OAuth metadata). Upstream 403/429/5xx come back as `isError` tool results and are never retried. Only `Accept-Language`, `X-Forwarded-For`, `X-Real-IP`, `X-Request-Id`, `traceparent` and `tracestate` are forwarded |
+| POST | `/public` | Login-free MCP endpoint for a gateway: read-only market data, fundamentals, news and research tools only, stateless JSON responses. The caller's `Authorization: Bearer` token is forwarded to OpenAPI as-is on every request; a missing or upstream-rejected token gets `401` with `WWW-Authenticate: Bearer error="invalid_token"` (no OAuth metadata). Upstream 403/429/5xx come back as `isError` tool results and are never retried. Only `Accept-Language` (sent upstream as `en`, `zh-CN` or `zh-HK` by its preferred tag; English when the caller sends none, `*` or another language), `X-Forwarded-For`, `X-Real-IP`, `X-Request-Id`, `traceparent` and `tracestate` are forwarded |
 | GET | `/public/tools.json` | Tool manifest for `/public` |
 
-Prometheus metrics: `mcp_tool_calls_total` (counter), `mcp_tool_call_duration_seconds` (histogram), and `mcp_tool_call_errors_total` (counter) — each labelled by `tool_name`.
+Prometheus metrics are served at `GET /metrics` on a separate internal listener, never on the public port (there `/metrics` returns `404`): `--metrics-bind` (default: the `--bind` IP on port `9090`, so `0.0.0.0:9090` in the container; `127.0.0.1:9090` when TLS is on, since the server then faces the internet; `off` disables it). Point the scraper there and do not route that port publicly. If an address you set overlaps `--bind` or cannot be bound, startup fails; if the default does, the server runs without metrics and the startup banner says why. Without TLS but reachable from the internet (e.g. a VM behind a load balancer that terminates TLS), set `--metrics-bind 127.0.0.1:9090` or `off`, since the default follows the `--bind` IP. Locally on macOS, a Prometheus already listening on `*:9090` does not stop the default `127.0.0.1:9090` from binding, and `localhost:9090` then reaches this server; pass `--metrics-bind` with another port, or `off`. Metrics (labelled by `client`, `tool_name` and similar; no account or user data): `mcp_auth_expired_total`, `mcp_fx_rate_cache_total`, `mcp_oauth_authorize_total`, `mcp_oauth_revoke_total`, `mcp_oauth_token_total`, `mcp_skill_requests_total`, `mcp_task_requests_total`, `mcp_tool_backoff_retries_total`, `mcp_tool_call_duration_seconds`, `mcp_tool_call_errors_total`, `mcp_tool_calls_total`, `mcp_tool_jq_errors_total`, `mcp_tool_legacy_param_total`, `mcp_tool_output_schema_violations_total`, `mcp_tool_response_bytes`, `mcp_tool_response_truncated_total`, `mcp_tool_terminal_degraded_total`.
 
 </details>
 

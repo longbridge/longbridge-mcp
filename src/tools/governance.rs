@@ -39,6 +39,7 @@ const REQUIRED_META_KEYS: &[&str] = &[
     "scope",
     "regions",
     "excluded_channels",
+    "excluded_papertrading_apps",
     "requires_account",
     "confirmation",
     "max_response_bytes",

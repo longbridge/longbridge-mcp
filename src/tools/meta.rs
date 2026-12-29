@@ -11,6 +11,26 @@
 //! - `excluded_channels`: the account channels (the token's channel claim,
 //!   e.g. `lb_hk`) the tool is withheld from; empty when every channel may
 //!   use it. Taken from the same list `tools/list` and `call_tool` filter on.
+//! - `excluded_papertrading_apps`: the app ids (e.g. `longbridge`) whose
+//!   paper-trading accounts the tool is also withheld from; empty when none.
+//!   A paper-trading token names a shared channel whatever the user's
+//!   region, so the app it was issued for decides. An account matches when
+//!   its channel contains `papertrading` and its app id equals one of these.
+//!   Together with `excluded_channels` this is the whole rule `tools/list`
+//!   and `call_tool` apply, and both labels are matched the same way:
+//!   - the channel is the token's first non-empty channel claim (`ac`, then
+//!     `account_channel` inside the JSON-string `sub` claim, then a top-level
+//!     `account_channel`), `lb` when it names none; other channel claims are
+//!     not consulted;
+//!   - the app id is `app_id` inside `sub`, else a top-level `app_id`;
+//!     API-key tokens name none, so they never match by app;
+//!   - values are trimmed and compared case-insensitively (ASCII);
+//!     `excluded_channels` compares whole channels, the paper-trading test is
+//!     a substring match.
+//!
+//!   A call refused by either label gets `error_code`
+//!   `account_channel_restricted`, with the token's `account_channel` and
+//!   `app_id` as structured data.
 //! - `requires_account`: whether the tool needs an opened securities account,
 //!   i.e. it reads or changes the brokerage account: assets, positions,
 //!   balances, cash, statements, orders and executions, fund holdings and
@@ -39,7 +59,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::tools::support::response_limit::MAX_RESPONSE_BYTES;
-use crate::tools::{AP_ONLY_TOOLS, HK_CHANNELS, HK_HIDDEN_TOOLS, US_ONLY_TOOLS};
+use crate::tools::{AP_ONLY_TOOLS, HK_APP_IDS, HK_CHANNELS, HK_HIDDEN_TOOLS, US_ONLY_TOOLS};
 
 /// Domains whose tools act on an opened securities account; see the module
 /// docs for `requires_account`.
@@ -103,6 +123,15 @@ fn excluded_channels(name: &str) -> &'static [&'static str] {
     }
 }
 
+/// The apps whose paper-trading accounts a tool is withheld from.
+fn excluded_papertrading_apps(name: &str) -> &'static [&'static str] {
+    if HK_HIDDEN_TOOLS.contains(&name) {
+        HK_APP_IDS
+    } else {
+        &[]
+    }
+}
+
 /// Whether a tool needs an opened securities account.
 fn requires_account(label: &Label) -> bool {
     ACCOUNT_DOMAINS.contains(&label.domain.as_str())
@@ -135,6 +164,7 @@ pub fn annotate(tool: &mut Tool) {
         "scope": scope,
         "regions": regions(name),
         "excluded_channels": excluded_channels(name),
+        "excluded_papertrading_apps": excluded_papertrading_apps(name),
         "requires_account": requires_account(label),
         "confirmation": confirmation,
         "max_response_bytes": MAX_RESPONSE_BYTES,
@@ -422,18 +452,39 @@ mod tests {
                     .unwrap_or_else(|| panic!("{name} has excluded_channels")),
             )
             .unwrap_or_else(|_| panic!("{name}: excluded_channels is a list of strings"));
+            let apps: Vec<String> = serde_json::from_value(
+                meta.get("excluded_papertrading_apps")
+                    .cloned()
+                    .unwrap_or_else(|| panic!("{name} has excluded_papertrading_apps")),
+            )
+            .unwrap_or_else(|_| panic!("{name}: excluded_papertrading_apps is a list of strings"));
             for channel in ["lb", "lb_hk", "lb_sg", "lb_us", "lb_papertrading"] {
-                assert_eq!(
-                    published.iter().any(|c| c == channel),
-                    crate::tools::is_hidden_for_account_channel(name, channel),
-                    "{name}: excluded_channels disagrees with the runtime filter for {channel}"
-                );
+                for app in [None, Some("longbridge"), Some("longbridge_sg")] {
+                    let by_channel = published.iter().any(|c| c == channel);
+                    let by_app = channel.contains("papertrading")
+                        && app.is_some_and(|a| apps.iter().any(|x| x == a));
+                    assert_eq!(
+                        by_channel || by_app,
+                        crate::tools::is_hidden_for_account(name, channel, app),
+                        "{name}: _meta disagrees with the runtime filter for {channel} / {app:?}"
+                    );
+                }
             }
         }
         assert_eq!(
             meta_of("signals").get("excluded_channels"),
             Some(&json!(["lb", "lb_hk"])),
             "signals is withheld from Hong Kong channels"
+        );
+        assert_eq!(
+            meta_of("signals").get("excluded_papertrading_apps"),
+            Some(&json!(["longbridge"])),
+            "signals is withheld from Hong Kong app paper trading"
+        );
+        assert_eq!(
+            meta_of("quote").get("excluded_papertrading_apps"),
+            Some(&json!([])),
+            "quote is open to every paper-trading account"
         );
         assert_eq!(
             meta_of("quote").get("excluded_channels"),

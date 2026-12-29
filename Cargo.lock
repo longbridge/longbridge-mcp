@@ -1651,8 +1651,8 @@ checksum = "0ceec5bc11778974d1bcb055b18002eba7f4b3518b6a0081b3af5f21666da9ad"
 
 [[package]]
 name = "longbridge"
-version = "5.7.0"
-source = "git+https://github.com/longbridge/openapi?rev=814876d776e08afeb4c972caa57c80ee4a177886#814876d776e08afeb4c972caa57c80ee4a177886"
+version = "5.8.0"
+source = "git+https://github.com/longbridge/openapi?rev=bf1fd4a4610c24d3df35d1d5199b50400aa31c64#bf1fd4a4610c24d3df35d1d5199b50400aa31c64"
 dependencies = [
  "anyhow",
  "bitflags 2.13.1",
@@ -1667,6 +1667,7 @@ dependencies = [
  "longbridge-proto",
  "longbridge-wscli",
  "num_enum",
+ "percent-encoding",
  "prost",
  "rust_decimal",
  "serde",
@@ -1687,8 +1688,8 @@ dependencies = [
 
 [[package]]
 name = "longbridge-candlesticks"
-version = "5.7.0"
-source = "git+https://github.com/longbridge/openapi?rev=814876d776e08afeb4c972caa57c80ee4a177886#814876d776e08afeb4c972caa57c80ee4a177886"
+version = "5.8.0"
+source = "git+https://github.com/longbridge/openapi?rev=bf1fd4a4610c24d3df35d1d5199b50400aa31c64#bf1fd4a4610c24d3df35d1d5199b50400aa31c64"
 dependencies = [
  "bitflags 2.13.1",
  "num-traits",
@@ -1699,16 +1700,16 @@ dependencies = [
 
 [[package]]
 name = "longbridge-geo"
-version = "5.7.0"
-source = "git+https://github.com/longbridge/openapi?rev=814876d776e08afeb4c972caa57c80ee4a177886#814876d776e08afeb4c972caa57c80ee4a177886"
+version = "5.8.0"
+source = "git+https://github.com/longbridge/openapi?rev=bf1fd4a4610c24d3df35d1d5199b50400aa31c64#bf1fd4a4610c24d3df35d1d5199b50400aa31c64"
 dependencies = [
  "reqwest",
 ]
 
 [[package]]
 name = "longbridge-httpcli"
-version = "5.7.0"
-source = "git+https://github.com/longbridge/openapi?rev=814876d776e08afeb4c972caa57c80ee4a177886#814876d776e08afeb4c972caa57c80ee4a177886"
+version = "5.8.0"
+source = "git+https://github.com/longbridge/openapi?rev=bf1fd4a4610c24d3df35d1d5199b50400aa31c64#bf1fd4a4610c24d3df35d1d5199b50400aa31c64"
 dependencies = [
  "dotenv",
  "eventsource-stream",
@@ -1730,7 +1731,7 @@ dependencies = [
 
 [[package]]
 name = "longbridge-mcp"
-version = "0.20.1"
+version = "0.23.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1771,8 +1772,8 @@ dependencies = [
 
 [[package]]
 name = "longbridge-oauth"
-version = "5.7.0"
-source = "git+https://github.com/longbridge/openapi?rev=814876d776e08afeb4c972caa57c80ee4a177886#814876d776e08afeb4c972caa57c80ee4a177886"
+version = "5.8.0"
+source = "git+https://github.com/longbridge/openapi?rev=bf1fd4a4610c24d3df35d1d5199b50400aa31c64#bf1fd4a4610c24d3df35d1d5199b50400aa31c64"
 dependencies = [
  "dirs",
  "futures-util",
@@ -1788,8 +1789,8 @@ dependencies = [
 
 [[package]]
 name = "longbridge-proto"
-version = "5.7.0"
-source = "git+https://github.com/longbridge/openapi?rev=814876d776e08afeb4c972caa57c80ee4a177886#814876d776e08afeb4c972caa57c80ee4a177886"
+version = "5.8.0"
+source = "git+https://github.com/longbridge/openapi?rev=bf1fd4a4610c24d3df35d1d5199b50400aa31c64#bf1fd4a4610c24d3df35d1d5199b50400aa31c64"
 dependencies = [
  "prost",
  "serde",
@@ -1797,8 +1798,8 @@ dependencies = [
 
 [[package]]
 name = "longbridge-wscli"
-version = "5.7.0"
-source = "git+https://github.com/longbridge/openapi?rev=814876d776e08afeb4c972caa57c80ee4a177886#814876d776e08afeb4c972caa57c80ee4a177886"
+version = "5.8.0"
+source = "git+https://github.com/longbridge/openapi?rev=bf1fd4a4610c24d3df35d1d5199b50400aa31c64#bf1fd4a4610c24d3df35d1d5199b50400aa31c64"
 dependencies = [
  "byteorder",
  "flate2",

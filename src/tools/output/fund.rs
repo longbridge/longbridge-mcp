@@ -473,7 +473,7 @@ pub struct FundComparisonPoint {
     /// Point date, as sent upstream.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<String>,
-    /// Point date formatted for display.
+    /// Point date, `yyyy-mm-dd` when upstream sends a date.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date_format: Option<String>,
     /// Value at that date (decimal string).
@@ -526,7 +526,7 @@ pub struct FundNavRow {
     pub change_percent: String,
     /// `change_percent` formatted for display.
     pub change_percent_format: String,
-    /// NAV date formatted for display.
+    /// NAV date, `yyyy-mm-dd` when upstream sends a date.
     pub date_format: String,
     /// Last update time (unix seconds as a string).
     pub last_update_time: String,

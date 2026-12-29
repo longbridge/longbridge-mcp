@@ -7,6 +7,7 @@ use rmcp::schemars::JsonSchema;
 use rmcp::serde::Deserialize;
 
 use crate::error::Error;
+use crate::tools::McpContext;
 use crate::tools::support::exchange_time::{localize_result, localize_tool_output};
 use crate::tools::support::http_client::{
     http_get_tool, http_get_tool_unix, http_get_tool_unix_dropping, http_post_raw,
@@ -27,7 +28,7 @@ use serde_json::Value;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SymbolsParam {
-    /// Security symbols, e.g. ["700.HK", "AAPL.US"]. Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbols, e.g. ["700.HK", "AAPL.US"].
     #[serde(deserialize_with = "tolerant_vec_string")]
     #[schemars(extend("maxItems" = 500))]
     pub symbols: Vec<String>,
@@ -46,13 +47,13 @@ pub struct OptionSymbolsParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SymbolParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct IntradayParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// Trade sessions: `intraday` is regular hours only; `all` adds pre-market and post-market.
     #[schemars(extend("enum" = TRADE_SESSIONS_VALUES, "default" = "intraday"))]
@@ -61,7 +62,7 @@ pub struct IntradayParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SymbolCountParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// Maximum number of results (max 1000)
     #[serde(deserialize_with = "tolerant_usize")]
@@ -71,7 +72,7 @@ pub struct SymbolCountParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CandlesticksParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// Candle period. Minute periods are `1m`–`60m` (`60m` is one hour); `120m`–`240m` are 2–4 hours.
     #[serde(default = "default_candlestick_period")]
@@ -107,7 +108,7 @@ fn default_trade_sessions() -> String {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct HistoryCandlesticksByOffsetParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// Candle period. Minute periods are `1m`–`60m` (`60m` is one hour); `120m`–`240m` are 2–4 hours.
     #[serde(default = "default_candlestick_period")]
@@ -119,7 +120,7 @@ pub struct HistoryCandlesticksByOffsetParam {
     /// Whether to query forward in time (true) or backward (false; default)
     #[serde(default, deserialize_with = "tolerant_bool")]
     pub forward: bool,
-    /// Reference datetime (yyyy-mm-ddTHH:MM:SS), omit to start from latest
+    /// Reference time in the exchange's local time: yyyy-mm-ddTHH:MM:SS (seconds ignored) or yyyy-mm-dd (00:00). A bar `timestamp` these tools return is accepted as is (not for crypto, whose exchange clock is unknown); any other UTC offset, such as a trailing Z, is rejected. At a bar's open time that bar is included in both directions; inside a bar, backward includes it and forward starts at the next bar. A bare date means 00:00 of that day; for one day's bars use history_candlesticks_by_date with start_date = end_date. Omit to start from the newest bar.
     pub time: Option<String>,
     /// Number of candlesticks (optional, max 1000; default 100)
     #[serde(
@@ -136,7 +137,7 @@ pub struct HistoryCandlesticksByOffsetParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct HistoryCandlesticksByDateParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// Candle period. Minute periods are `1m`–`60m` (`60m` is one hour); `120m`–`240m` are 2–4 hours.
     #[serde(default = "default_candlestick_period")]
@@ -145,11 +146,11 @@ pub struct HistoryCandlesticksByDateParam {
     /// Whether to forward-adjust for splits/dividends (default: false / no adjust)
     #[serde(default, deserialize_with = "tolerant_bool")]
     pub forward_adjust: bool,
-    /// Start date (yyyy-mm-dd), optional
+    /// Start date (yyyy-mm-dd), the exchange's trading date; for a datetime such as a bar `timestamp`, the date as written is used. Optional
     // Published as `start` before the parameter dictionary.
     #[serde(alias = "start")]
     pub start_date: Option<String>,
-    /// End date (yyyy-mm-dd), optional
+    /// End date (yyyy-mm-dd), the exchange's trading date; for a datetime such as a bar `timestamp`, the date as written is used. Optional
     // Published as `end` before the parameter dictionary.
     #[serde(alias = "end")]
     pub end_date: Option<String>,
@@ -183,7 +184,7 @@ pub struct MarketDateRangeParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct OptionChainByDateParam {
-    /// Underlying security symbol, e.g. "AAPL.US". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Underlying security symbol, e.g. "AAPL.US".
     pub symbol: String,
     /// Expiry date (yyyy-mm-dd). Required — list the tradable ones with
     /// `option_chain_expiry_date_list`.
@@ -241,7 +242,7 @@ pub struct WarrantListParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CalcIndexesParam {
-    /// Security symbols, e.g. ["700.HK", "AAPL.US"]. Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbols, e.g. ["700.HK", "AAPL.US"].
     #[serde(deserialize_with = "tolerant_vec_string")]
     #[schemars(extend("maxItems" = 500))]
     pub symbols: Vec<String>,
@@ -373,16 +374,36 @@ pub async fn static_info(
                 }
             }
         }
+        // Upstream's `dividend_yield` holds the dividend per share.
+        rename_dividend_per_share(&mut arr);
         if let serde_json::Value::Array(items) = arr {
             results.extend(items);
         }
     }
-    // eps/eps_ttm/bps/dividend_yield arrive with ~16 fractional digits of bogus
+    // eps/eps_ttm/bps/dividend_per_share arrive with ~16 fractional digits of bogus
     // precision (e.g. eps "27.3458639853059994"); cap at 6 dp. Integer share
     // counts and non-numeric fields are left untouched.
     let mut results = serde_json::Value::Array(results);
     crate::serialize::round_decimals(&mut results, 6);
     tool_json(&results)
+}
+
+/// Rename `static_info`'s `dividend_yield` to `dividend_per_share`, keeping
+/// the value: upstream fills it with the dividend per share in the trading
+/// currency (179.HK: 0.61 = HKD 0.61 a share, a ~4.2% yield at HKD 14.39).
+/// Applies to each row of the top-level array.
+fn rename_dividend_per_share(value: &mut Value) {
+    let Some(rows) = value.as_array_mut() else {
+        return;
+    };
+    for row in rows {
+        let Some(obj) = row.as_object_mut() else {
+            continue;
+        };
+        if let Some(dps) = obj.remove("dividend_yield") {
+            obj.insert("dividend_per_share".to_owned(), dps);
+        }
+    }
 }
 
 /// True when an extended-hours session has actually traded. The upstream fills
@@ -985,7 +1006,7 @@ pub async fn history_candlesticks_by_offset(
     let adjust = parse::parse_adjust_type(p.forward_adjust);
     let sessions = parse::parse_trade_sessions(&p.trade_sessions)?;
     let time = match p.time {
-        Some(ref s) => Some(parse::parse_primitive_datetime(s)?),
+        Some(ref s) => Some(parse::parse_exchange_local_datetime(s, &p.symbol)?),
         None => None,
     };
     let (date_s, minute_s) = match time {
@@ -1043,11 +1064,11 @@ pub async fn history_candlesticks_by_date(
     let ymd = |d: time::Date| format!("{:04}{:02}{:02}", d.year(), d.month() as u8, d.day());
     let unbounded = p.start_date.is_none() && p.end_date.is_none();
     let start_s = match p.start_date {
-        Some(ref s) => ymd(parse::parse_date(s)?),
+        Some(ref s) => ymd(parse::parse_exchange_local_date(s)?),
         None => String::new(),
     };
     let end_s = match p.end_date {
-        Some(ref s) => ymd(parse::parse_date(s)?),
+        Some(ref s) => ymd(parse::parse_exchange_local_date(s)?),
         None => String::new(),
     };
     let client = mctx.create_http_client();
@@ -1921,10 +1942,24 @@ pub async fn calc_indexes(
     } else {
         p.indexes.iter().map(String::as_str).collect()
     };
-    let indexes: Vec<longbridge::quote::CalcIndex> = index_strs
+    let indexes: Vec<CalcIndex> = index_strs
         .iter()
         .map(|s| parse::parse_calc_index(s))
         .collect::<Result<_, _>>()?;
+    let value = calc_index_rows(mctx, p.symbols, &indexes).await?;
+    tool_json(&value)
+}
+
+/// Fetch `indexes` for `symbols` in one upstream call and return the
+/// `calc_indexes` rows: a top-level array, one object per symbol holding
+/// `symbol` and the requested index fields (`null` when the security has no
+/// value). Shared by `calc_indexes` and the tools that enrich their rows with
+/// a calc index (`industry_valuation`, `valuation_comparison`).
+pub async fn calc_index_rows(
+    mctx: &McpContext,
+    symbols: Vec<String>,
+    indexes: &[CalcIndex],
+) -> Result<Value, McpError> {
     // WS→HTTP (id 520, POST /quote/calc-indexes). Body uses `symbols` (plural) +
     // `calc_index` proto ints. Unwrap `security_calc_index`, rename `change_val`
     // → `change_value`, drop `volume_str`. The backend fills unrequested fields
@@ -1938,7 +1973,7 @@ pub async fn calc_indexes(
     let mut value = http_post_value(
         &client,
         "/quote/calc-indexes",
-        serde_json::json!({ "symbols": p.symbols, "calc_index": index_ints }),
+        serde_json::json!({ "symbols": symbols, "calc_index": index_ints }),
         Some("security_calc_index"),
         &[("change_val", "change_value")],
         &["volume_str"],
@@ -1973,7 +2008,7 @@ pub async fn calc_indexes(
         .filter_map(|i| parse::calc_index_field(*i))
         .collect();
     keep_requested_calc_fields(&mut value, &fields);
-    tool_json(&value)
+    Ok(value)
 }
 
 /// Keep only the requested index fields on each calc-index row, with `null`
@@ -2277,6 +2312,28 @@ pub async fn option_volume_daily(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn static_info_dividend_yield_becomes_dividend_per_share() {
+        let mut value = serde_json::json!([
+            {"symbol": "179.HK", "currency": "HKD", "dividend_yield": "0.61"},
+            {"symbol": "BTCUSD.BKKT", "name": "Bitcoin"}
+        ]);
+        super::rename_dividend_per_share(&mut value);
+        assert_eq!(
+            value[0]["dividend_per_share"],
+            serde_json::json!("0.61"),
+            "value kept"
+        );
+        assert!(
+            value[0].get("dividend_yield").is_none(),
+            "misleading key removed"
+        );
+        assert!(
+            value[1].get("dividend_per_share").is_none(),
+            "rows without it untouched"
+        );
+    }
+
     #[test]
     fn calc_rows_keep_requested_fields_and_null_the_missing_ones() {
         let mut v = serde_json::json!([
