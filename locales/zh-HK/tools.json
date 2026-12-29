@@ -290,7 +290,7 @@
         "attached_time_in_force": "新的附加單有效期：`Day` / `GTC` / `GTD`",
         "attached_expire_time": "新的附加單到期時間，Unix 時間戳（秒）；`attached_time_in_force=GTD` 時必填",
         "attached_activate_order_type": "新的觸發後委託類型，例如 `LO` 或 `MO`",
-        "attached_outside_rth": "新的觸發後盤前盤後設置：`RTH_ONLY` / `ANY_TIME` / `OVERNIGHT` / `OPTION_PRE_MARKET`",
+        "attached_outside_rth": "新的觸發後盤前盤後設置：`RTH_ONLY` / `ANY_TIME` / `OVERNIGHT` / `OPTION_PRE_MARKET` / `PRE_MARKET_AND_OVERNIGHT`",
         "attached_main_id": "附加單所屬母單的單號；僅在不經母單、單獨修改某個附加單時需要",
         "attached_quantity": "新的附加單數量",
         "attached_market_price": "附加單的參考市價",
@@ -313,7 +313,7 @@
         "trailing_amount": "追蹤金額（絕對價格距離），`TSLPAMT` 必填",
         "trailing_percent": "追蹤百分比（小數形式，例如 `0.05` 表示 5%），`TSLPPCT` 必填",
         "expire_date": "到期日期（`yyyy-mm-dd`），`time_in_force=GTD` 時必填",
-        "outside_rth": "盤前盤後設置：`RTH_ONLY`（僅常規交易時段）、`ANY_TIME`（含盤前盤後任意時段）、`OVERNIGHT`（夜盤，僅美股）、`OPTION_PRE_MARKET`（美股期權盤前時段）",
+        "outside_rth": "盤前盤後設置：`RTH_ONLY`（僅常規交易時段）、`ANY_TIME`（含盤前盤後任意時段）、`OVERNIGHT`（夜盤，僅美股）、`OPTION_PRE_MARKET`（美股期權盤前時段）、`PRE_MARKET_AND_OVERNIGHT`（美股期權盤前及夜盤）",
         "remark": "委託備註（最多 255 字符）",
         "client_request_id": "冪等鍵，每筆委託唯一（例如一個 UUID）。兩次請求攜帶相同值時交易所只會下一筆單，第二次返回原有的 order_id，因此超時或斷線後的重試不會重複成交。可能重試時務必設置；下一筆新委託必須換一個新值",
         "attached_order_type": "附加止盈/止損單類型：`PROFIT_TAKER`（僅止盈）、`STOP_LOSS`（僅止損）、`BRACKET`（止盈止損同時掛）。普通委託請省略；不傳該參數時其餘 attached_* 參數均被忽略",
@@ -324,7 +324,7 @@
         "attached_time_in_force": "附加單有效期：`Day` / `GTC` / `GTD`；省略則沿用母單設置",
         "attached_expire_time": "附加單到期時間，Unix 時間戳（秒），例如 `\"1767139200\"`；`attached_time_in_force=GTD` 時必填",
         "attached_activate_order_type": "附加單觸發後提交的委託類型，例如 `LO`（需同時給出對應的 `attached_*_submit_price`）或 `MO`",
-        "attached_outside_rth": "附加單觸發後的盤前盤後設置：`RTH_ONLY` / `ANY_TIME` / `OVERNIGHT` / `OPTION_PRE_MARKET`",
+        "attached_outside_rth": "附加單觸發後的盤前盤後設置：`RTH_ONLY` / `ANY_TIME` / `OVERNIGHT` / `OPTION_PRE_MARKET` / `PRE_MARKET_AND_OVERNIGHT`",
         "execute": "本次試執行返回的 confirmation_code。省略（預設）表示 DRY RUN：只校驗並回顯請求，同時返回一個三位確認碼，不會發往交易所。必須先不帶該參數呼叫一次，把預覽展示給用戶，待用戶明確確認後才可再次呼叫並回填該碼。確認碼由訂單本身（代碼、方向、數量、價格）推導而來，只對這一筆完全相同的請求生效——改動任何欄位即失效。不可自行決定回填。",
         "delayed_until": "時間條件單：訂單先掛起（狀態 `DelayedNotReported`），到該時間自動提交。Unix 秒或帶時區的 RFC3339 時間，如 \"2026-12-16T09:30:00+08:00\"；必須晚於當前時間且不超過 90 天。訂單類型：LO、MO、LIT、MIT，港股另支持 ELO（加密貨幣：LO、MO）。普通訂單不傳（或傳 0）"
       }

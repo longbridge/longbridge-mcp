@@ -290,7 +290,7 @@
         "attached_time_in_force": "新しい付随注文の有効期限：`Day` / `GTC` / `GTD`",
         "attached_expire_time": "新しい付随注文の有効期限日時。Unix タイムスタンプ（秒）。`attached_time_in_force=GTD` の場合は必須",
         "attached_activate_order_type": "新しいトリガー後の注文種別。例：`LO` または `MO`",
-        "attached_outside_rth": "新しいトリガー後の時間外取引設定：`RTH_ONLY` / `ANY_TIME` / `OVERNIGHT` / `OPTION_PRE_MARKET`",
+        "attached_outside_rth": "新しいトリガー後の時間外取引設定：`RTH_ONLY` / `ANY_TIME` / `OVERNIGHT` / `OPTION_PRE_MARKET` / `PRE_MARKET_AND_OVERNIGHT`",
         "attached_main_id": "付随注文が属する親注文の番号。親注文を経由せず、特定の付随注文を単独で訂正する場合のみ必要",
         "attached_quantity": "新しい付随注文の数量",
         "attached_market_price": "付随注文の参考市場価格",
@@ -313,7 +313,7 @@
         "trailing_amount": "トレーリング金額（価格の絶対差）。`TSLPAMT` では必須",
         "trailing_percent": "トレーリングのパーセンテージ（小数形式、例：`0.05` は 5% を表す）。`TSLPPCT` では必須",
         "expire_date": "有効期限日（`yyyy-mm-dd`）。`time_in_force=GTD` の場合は必須",
-        "outside_rth": "時間外取引設定：`RTH_ONLY`（通常取引時間のみ）、`ANY_TIME`（プレマーケット・アフターマーケットを含む任意の時間帯）、`OVERNIGHT`（夜間取引、米国株のみ）、`OPTION_PRE_MARKET`（米国株オプションのプレマーケット時間帯）",
+        "outside_rth": "時間外取引設定：`RTH_ONLY`（通常取引時間のみ）、`ANY_TIME`（プレマーケット・アフターマーケットを含む任意の時間帯）、`OVERNIGHT`（夜間取引、米国株のみ）、`OPTION_PRE_MARKET`（米国株オプションのプレマーケット時間帯）、`PRE_MARKET_AND_OVERNIGHT`（米国株オプションのプレマーケットおよび夜間取引）",
         "remark": "注文メモ（最大 255 文字）",
         "client_request_id": "冪等キー。注文ごとに一意（例：UUID）。2 回のリクエストが同じ値を持つ場合、取引所は 1 件のみ発注し、2 回目は元の order_id を返すため、タイムアウトや切断後の再試行で重複約定は発生しません。再試行の可能性がある場合は必ず設定してください。次の新しい注文では必ず新しい値に変更してください",
         "attached_order_type": "利確/損切り付随注文の種別：`PROFIT_TAKER`（利確のみ）、`STOP_LOSS`（損切りのみ）、`BRACKET`（利確と損切りを同時に設定）。通常の注文では省略してください。このパラメータを渡さない場合、その他の attached_* パラメータはすべて無視されます",
@@ -324,7 +324,7 @@
         "attached_time_in_force": "付随注文の有効期限：`Day` / `GTC` / `GTD`。省略すると親注文の設定を引き継ぎます",
         "attached_expire_time": "付随注文の有効期限日時。Unix タイムスタンプ（秒）。例：`\"1767139200\"`。`attached_time_in_force=GTD` の場合は必須",
         "attached_activate_order_type": "付随注文がトリガーされた後に発注する注文種別。例：`LO`（対応する `attached_*_submit_price` も同時に指定する必要あり）または `MO`",
-        "attached_outside_rth": "付随注文がトリガーされた後の時間外取引設定：`RTH_ONLY` / `ANY_TIME` / `OVERNIGHT` / `OPTION_PRE_MARKET`",
+        "attached_outside_rth": "付随注文がトリガーされた後の時間外取引設定：`RTH_ONLY` / `ANY_TIME` / `OVERNIGHT` / `OPTION_PRE_MARKET` / `PRE_MARKET_AND_OVERNIGHT`",
         "execute": "今回のドライランで返された confirmation_code。省略（デフォルト）すると ドライラン となり、リクエストの検証とエコーバックのみを行い、同時に 3 桁の確認コードを返します。取引所には送信されません。まずこのパラメータなしで一度呼び出し、プレビューをユーザーに提示し、ユーザーが明確に確認した後に限り再度呼び出してこのコードを入力できます。確認コードは注文そのもの（コード、売買区分、数量、価格）から導出され、まったく同一のこの 1 件のリクエストにのみ有効です。いずれかのフィールドを変更すると無効になります。独断で入力してはいけません。",
         "delayed_until": "時間条件付き注文：注文を保留（ステータス `DelayedNotReported`）し、この時刻に自動で発注します。Unix 秒、またはタイムゾーン付きの RFC3339 日時（例：\"2026-12-16T09:30:00+08:00\"）。現在より後かつ 90 日以内である必要があります。注文種別：LO、MO、LIT、MIT、香港株は ELO も可（暗号資産：LO、MO）。通常の注文では省略（または 0）"
       }

@@ -4,8 +4,10 @@ version = "0.23.1"
 edition = "2024"
 
 [dependencies]
-longbridge = "5.8"
-longbridge-proto = "5.8"
+# OutsideRTH::PreMarketAndOvernight (longbridge/openapi#649); back to a crates.io
+# version once the SDK release ships it.
+longbridge = { git = "https://github.com/longbridge/openapi", rev = "bf1fd4a4610c24d3df35d1d5199b50400aa31c64" }
+longbridge-proto = { git = "https://github.com/longbridge/openapi", rev = "bf1fd4a4610c24d3df35d1d5199b50400aa31c64" }
 rust_decimal = "1"
 rmcp = { version = "3.11", features = [
     "skills-fs",
