@@ -29,10 +29,16 @@ const MAX_PAGES_PER_DAY: usize = 5;
 /// Attempts per page before a rate-limited request counts as failed.
 const ATTEMPTS: usize = 4;
 
-/// Accepted `category` values, in the order shown to callers on a bad input.
-const CATEGORIES: [&str; 6] = ["report", "dividend", "split", "ipo", "macrodata", "closed"];
+/// The canonical `category` values [`normalize_category`] accepts, most used
+/// first: the published `enum`, also listed to callers on a bad input. Aliases
+/// such as `earnings` or `holidays` are still accepted but not advertised.
+pub const CATEGORY_VALUES: &[&str] = &["report", "macrodata", "dividend", "ipo", "split", "closed"];
 
-/// Window length used when the caller supplies `start` but omits `end`.
+/// Markets the calendar filters by. Sent upper-cased as the upstream
+/// `markets[]` filter; wider than the quote markets.
+pub const CALENDAR_MARKET_VALUES: &[&str] = &["US", "HK", "CN", "SG", "JP", "UK", "DE", "AU"];
+
+/// Window length used when the caller supplies `start_date` but omits `end_date`.
 const DEFAULT_RANGE_DAYS: i64 = 7;
 
 const DATE_FORMAT: &[time::format_description::FormatItem<'_>] =
@@ -40,21 +46,23 @@ const DATE_FORMAT: &[time::format_description::FormatItem<'_>] =
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct FinanceCalendarParam {
-    /// Event category. One of:
-    /// - "report": earnings reports (includes financial statements)
-    /// - "dividend": dividend announcements
-    /// - "split": stock splits and reverse splits (share consolidations)
-    /// - "ipo": upcoming IPO listings
-    /// - "macrodata": macro economic data releases (CPI, NFP, rate decisions, etc.)
-    /// - "closed": market closure days
+    /// Event category: `report` earnings reports (with financial statements),
+    /// `macrodata` macro data releases (CPI, NFP, rate decisions), `dividend`
+    /// dividend announcements, `ipo` upcoming IPO listings, `split` splits and
+    /// reverse splits, `closed` market closure days.
+    #[schemars(extend("enum" = CATEGORY_VALUES))]
     pub category: String,
     /// Start date in YYYY-MM-DD format (inclusive). Defaults to today (UTC).
-    pub start: Option<String>,
-    /// End date in YYYY-MM-DD format (inclusive). Defaults to 7 days after `start`.
+    // Published as `start` before the parameter dictionary.
+    #[serde(alias = "start")]
+    pub start_date: Option<String>,
+    /// End date in YYYY-MM-DD format (inclusive). Defaults to 7 days after `start_date`.
     /// One call covers at most 31 days.
-    pub end: Option<String>,
-    /// Optional market filter. One of: HK, US, CN, SG, JP, UK, DE, AU.
-    /// Omit to include all markets.
+    // Published as `end` before the parameter dictionary.
+    #[serde(alias = "end")]
+    pub end_date: Option<String>,
+    /// Market filter. Omit to include all markets.
+    #[schemars(extend("enum" = CALENDAR_MARKET_VALUES))]
     pub market: Option<String>,
 }
 
@@ -104,16 +112,50 @@ struct DayError {
     reason: String,
 }
 
+/// The time between two calendar requests of one call. The gateway allows a
+/// member about 10 a second (read off production, 2026-12-14); since #228
+/// fetched the days side by side, 43% of the calendar's gateway calls from
+/// ChatGPT were 429s, retried until they passed.
+const REQUEST_SPACING: std::time::Duration = std::time::Duration::from_millis(110);
+
+/// Spaces the requests of one `finance_calendar` call. It lives for that call
+/// only: the server keeps no state between calls.
+struct Pace {
+    next: std::sync::Mutex<tokio::time::Instant>,
+}
+
+impl Pace {
+    fn new() -> Self {
+        Self {
+            next: std::sync::Mutex::new(tokio::time::Instant::now()),
+        }
+    }
+
+    /// Waits until this call may send its next request.
+    async fn turn(&self) {
+        let at = {
+            let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
+            let at = (*next).max(tokio::time::Instant::now());
+            *next = at + REQUEST_SPACING;
+            at
+        };
+        tokio::time::sleep_until(at).await;
+    }
+}
+
 /// GET one page of the calendar. A rate-limited (or otherwise retryable)
 /// request waits the delay the upstream suggests and is sent again, up to
 /// [`ATTEMPTS`] times: the days are fetched side by side, so a burst can
-/// briefly exceed the gateway's per-second limit.
+/// briefly exceed the gateway's per-second limit. Every request, retries
+/// included, first waits its turn in the call's [`Pace`].
 async fn fetch_page(
     mctx: &crate::tools::McpContext,
+    pace: &Pace,
     params: &[(&str, &str)],
 ) -> Result<serde_json::Value, DayError> {
     let mut attempt = 1;
     loop {
+        pace.turn().await;
         // A fresh client per request: the upstream closes the connection after
         // each response, so a reused one fails with SendRequest.
         let resp = mctx
@@ -153,6 +195,7 @@ async fn fetch_page(
 /// fetched; its bucket `count` tells the caller there are more.
 async fn fetch_day(
     mctx: &crate::tools::McpContext,
+    pace: &Pace,
     category: &str,
     market: Option<&str>,
     day: &str,
@@ -171,7 +214,7 @@ async fn fetch_day(
         if let Some(m) = market {
             params.push(("markets[]", m));
         }
-        let raw = fetch_page(mctx, &params).await?;
+        let raw = fetch_page(mctx, pace, &params).await?;
         let full = events_on(&raw, day) >= PAGE_SIZE;
         pages.push(raw);
         if !full {
@@ -274,21 +317,21 @@ fn normalize_category(raw: &str) -> Result<String, McpError> {
         "holiday" | "holidays" => "closed".to_string(),
         _ => lower,
     };
-    if CATEGORIES.contains(&lower.as_str()) {
+    if CATEGORY_VALUES.contains(&lower.as_str()) {
         Ok(lower)
     } else {
         Err(McpError::invalid_params(
             format!(
                 "invalid category '{raw}', expected one of: {}",
-                CATEGORIES.join(", ")
+                CATEGORY_VALUES.join(", ")
             ),
             None,
         ))
     }
 }
 
-/// Resolve the requested window: `start` defaults to today (UTC), `end` to
-/// [`DEFAULT_RANGE_DAYS`] after `start`.
+/// Resolve the requested window: `start_date` defaults to today (UTC),
+/// `end_date` to [`DEFAULT_RANGE_DAYS`] after `start_date`.
 fn resolve_range(start: Option<&str>, end: Option<&str>) -> Result<(String, String), McpError> {
     let start_date = match start {
         Some(s) => parse::parse_date(s)?,
@@ -300,7 +343,7 @@ fn resolve_range(start: Option<&str>, end: Option<&str>) -> Result<(String, Stri
     };
     if end_date < start_date {
         return Err(McpError::invalid_params(
-            format!("end date {end_date} is earlier than start date {start_date}"),
+            format!("end_date {end_date} is earlier than start_date {start_date}"),
             None,
         ));
     }
@@ -317,7 +360,7 @@ pub async fn finance_calendar(
     p: FinanceCalendarParam,
 ) -> Result<CallToolResult, McpError> {
     let category = normalize_category(&p.category)?;
-    let (start, end) = resolve_range(p.start.as_deref(), p.end.as_deref())?;
+    let (start, end) = resolve_range(p.start_date.as_deref(), p.end_date.as_deref())?;
     let market_upper = p.market.as_deref().map(str::to_uppercase);
 
     let (days, rest) = days_between(&start, &end)?;
@@ -332,9 +375,10 @@ pub async fn finance_calendar(
     // One request per day: the upstream answers each request with a single
     // date bucket, so walking its `next_date` cursor costs one sequential round
     // trip per date. Asking for each day directly lets them run side by side.
+    let pace = Pace::new();
     let results: Vec<(String, Result<Vec<serde_json::Value>, DayError>)> = stream::iter(days)
         .map(|day| async {
-            let pages = fetch_day(mctx, &category, market_upper.as_deref(), &day).await;
+            let pages = fetch_day(mctx, &pace, &category, market_upper.as_deref(), &day).await;
             (day, pages)
         })
         .buffered(CONCURRENCY)
@@ -410,6 +454,34 @@ pub async fn finance_calendar(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The days of one call go out one spacing apart, retries included, so a
+    /// call stays under the gateway's per-second limit on its own.
+    #[tokio::test]
+    async fn one_calls_requests_are_spaced() {
+        let pace = Pace::new();
+        let start = tokio::time::Instant::now();
+        for _ in 0..3 {
+            pace.turn().await;
+        }
+        assert!(
+            start.elapsed() >= 2 * REQUEST_SPACING,
+            "three requests take at least two spacings: {:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn finance_calendar_accepts_start_and_end_for_the_date_range() {
+        let p: FinanceCalendarParam = serde_json::from_value(serde_json::json!({
+            "category": "report",
+            "start": "2026-01-01",
+            "end": "2026-01-05",
+        }))
+        .expect("start/end must still deserialize");
+        assert_eq!(p.start_date.as_deref(), Some("2026-01-01"), "start");
+        assert_eq!(p.end_date.as_deref(), Some("2026-01-05"), "end");
+    }
 
     fn merge_pages_all(pages: impl IntoIterator<Item = serde_json::Value>) -> serde_json::Value {
         merge_pages(pages, "0000-00-00", "9999-99-99")
@@ -562,6 +634,24 @@ mod tests {
     fn normalize_category_accepts_known_values_case_insensitively() {
         assert_eq!(normalize_category("report").unwrap(), "report");
         assert_eq!(normalize_category("  MacroData ").unwrap(), "macrodata");
+    }
+
+    #[test]
+    fn every_advertised_category_and_market_is_accepted() {
+        for category in CATEGORY_VALUES {
+            assert_eq!(
+                normalize_category(category).expect("advertised category must be accepted"),
+                *category,
+                "category {category} must normalize to itself"
+            );
+        }
+        for market in CALENDAR_MARKET_VALUES {
+            assert_eq!(
+                market.to_uppercase(),
+                *market,
+                "market {market} must survive the upper-casing sent upstream"
+            );
+        }
     }
 
     #[test]

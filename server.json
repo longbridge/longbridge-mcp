@@ -1,8 +1,8 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.longbridge/mcp",
-  "description": "US/HK markets — 204 tools: quotes, options, orders, fundamentals, funds, screener, IPO, alerts, DCA & grid",
-  "version": "0.19.0",
+  "description": "US/HK markets: quotes, options, orders, fundamentals, funds, screener, IPO, alerts, DCA & grid",
+  "version": "0.23.2",
   "repository": {
     "url": "https://github.com/longbridge/longbridge-mcp",
     "source": "github"
@@ -25,7 +25,7 @@
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/longbridge/longbridge-mcp:0.19.0",
+      "identifier": "ghcr.io/longbridge/longbridge-mcp:0.23.2",
       "transport": {
         "type": "streamable-http",
         "url": "http://localhost:8000/mcp",
@@ -38,7 +38,7 @@
           }
         ]
       },
-      "runtimeArguments": [
+      "packageArguments": [
         {
           "type": "named",
           "name": "--bind",
@@ -52,6 +52,12 @@
           "description": "Externally reachable URL of the server. Required for public deployments; returned via OAuth protected resource metadata.",
           "isRequired": false,
           "default": "http://localhost:8000"
+        },
+        {
+          "type": "named",
+          "name": "--metrics-bind",
+          "description": "Address of the internal Prometheus listener serving GET /metrics, or off. Leave it unset for the default: the --bind IP on port 9090 (0.0.0.0:9090 in the container; 127.0.0.1:9090 with TLS). Setting it makes a bind failure fatal. /metrics is not served on the public port; do not expose this one publicly.",
+          "isRequired": false
         },
         {
           "type": "named",
@@ -80,10 +86,10 @@
         }
       },
       "localizedDescriptions": {
-        "en": "Longbridge — official MCP server for the Longbridge brokerage. 205 tools across real-time quotes, options, order routing, fundamentals, mutual funds, stock screener, shareholders, short selling, IPO, calendars, alerts, DCA, grid trading and portfolio analytics for US / HK markets.",
-        "zh-CN": "长桥证券官方 MCP 服务：205 个工具覆盖美股 / 港股的实时行情、期权、下单路由、基本面、基金、选股器、股东持仓、卖空数据、IPO 打新、财报日历、价格预警、定投计划、网格交易与组合分析。",
-        "zh-HK": "長橋證券官方 MCP 伺服器：205 個工具覆蓋美股 / 港股的即時行情、期權、下單路由、基本面、基金、選股器、股東持倉、賣空數據、IPO 打新、財報日曆、價格警示、定投計劃、網格交易與組合分析。",
-        "ja": "Longbridge 証券の公式 MCP サーバー：205 個のツールで、米国株・香港株のリアルタイム株価、オプション、注文ルーティング、ファンダメンタルズ、ファンド、スクリーナー、株主情報、空売りデータ、IPO、決算カレンダー、価格アラート、積立投資、グリッド取引、ポートフォリオ分析をカバーします。"
+        "en": "Longbridge — official MCP server for the Longbridge brokerage. 206 tools across real-time quotes, options, order routing, fundamentals, mutual funds, stock screener, shareholders, short selling, IPO, calendars, alerts, DCA, grid trading and portfolio analytics for US / HK markets.",
+        "zh-CN": "长桥证券官方 MCP 服务：206 个工具覆盖美股 / 港股的实时行情、期权、下单路由、基本面、基金、选股器、股东持仓、卖空数据、IPO 打新、财报日历、价格预警、定投计划、网格交易与组合分析。",
+        "zh-HK": "長橋證券官方 MCP 伺服器：206 個工具覆蓋美股 / 港股的即時行情、期權、下單路由、基本面、基金、選股器、股東持倉、賣空數據、IPO 打新、財報日曆、價格警示、定投計劃、網格交易與組合分析。",
+        "ja": "Longbridge 証券の公式 MCP サーバー：206 個のツールで、米国株・香港株のリアルタイム株価、オプション、注文ルーティング、ファンダメンタルズ、ファンド、スクリーナー、株主情報、空売りデータ、IPO、決算カレンダー、価格アラート、積立投資、グリッド取引、ポートフォリオ分析をカバーします。"
       },
       "icons": [
         {
@@ -127,7 +133,7 @@
           "name": "Hong Kong"
         }
       ],
-      "toolCount": 204,
+      "toolCount": 206,
       "toolCategories": {
         "quote": 32,
         "fundamental": 32,
@@ -141,7 +147,7 @@
         "content": 7,
         "sharelist": 8,
         "alert": 5,
-        "atm": 7,
+        "atm": 9,
         "portfolio": 4,
         "reward": 3,
         "signal": 3,
@@ -164,10 +170,26 @@
       },
       "observability": {
         "prometheusMetricsEndpoint": "/metrics",
+        "prometheusMetricsPort": 9090,
+        "prometheusMetricsNote": "Served only on the internal --metrics-bind listener (default: the --bind IP on port 9090), not on the public port, where /metrics returns 404.",
         "metrics": [
-          "mcp_tool_calls_total",
+          "mcp_auth_expired_total",
+          "mcp_fx_rate_cache_total",
+          "mcp_oauth_authorize_total",
+          "mcp_oauth_revoke_total",
+          "mcp_oauth_token_total",
+          "mcp_skill_requests_total",
+          "mcp_task_requests_total",
+          "mcp_tool_backoff_retries_total",
           "mcp_tool_call_duration_seconds",
-          "mcp_tool_call_errors_total"
+          "mcp_tool_call_errors_total",
+          "mcp_tool_calls_total",
+          "mcp_tool_jq_errors_total",
+          "mcp_tool_legacy_param_total",
+          "mcp_tool_output_schema_violations_total",
+          "mcp_tool_response_bytes",
+          "mcp_tool_response_truncated_total",
+          "mcp_tool_terminal_degraded_total"
         ]
       },
       "transport": {

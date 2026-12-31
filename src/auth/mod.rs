@@ -6,6 +6,7 @@ mod oauth_proxy;
 use std::sync::Arc;
 
 use axum::Router;
+use axum::http::StatusCode;
 use axum::response::Response;
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
@@ -336,8 +337,8 @@ async fn scopes_json() -> axum::Json<&'static serde_json::Value> {
     axum::Json(&*SCOPES_JSON)
 }
 
-async fn health() -> axum::http::StatusCode {
-    axum::http::StatusCode::OK
+async fn health() -> StatusCode {
+    StatusCode::OK
 }
 
 /// Human-facing landing page served at `/` for browser visits. Static
@@ -382,17 +383,39 @@ async fn landing_or_mcp(
 
     if is_browser_root {
         let public = metadata::public_url_from_headers(req.headers(), &state.base_url);
-        let html = LANDING_PAGE_HTML
-            .replace(LANDING_PAGE_URL_PLACEHOLDER, &public.url)
-            .replace(LANDING_PAGE_VERSION_PLACEHOLDER, env!("CARGO_PKG_VERSION"));
         return (
             [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")],
-            html,
+            metadata::HOST_DEPENDENT_HEADERS,
+            render_landing_page(&public.url),
         )
             .into_response();
     }
 
     next.run(req).await
+}
+
+/// [`LANDING_PAGE_HTML`] with `public_url` substituted for
+/// [`LANDING_PAGE_URL_PLACEHOLDER`], HTML-escaped.
+fn render_landing_page(public_url: &str) -> String {
+    LANDING_PAGE_HTML
+        .replace(LANDING_PAGE_URL_PLACEHOLDER, &escape_html(public_url))
+        .replace(LANDING_PAGE_VERSION_PLACEHOLDER, env!("CARGO_PKG_VERSION"))
+}
+
+/// Escapes `&`, `<`, `>`, `"` and `'` for use in HTML text and attributes.
+fn escape_html(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// Domain-verification token for the OpenAI Apps directory, served as plain text
@@ -402,6 +425,11 @@ const OPENAI_APPS_CHALLENGE: &str = "h5mgJvzRNVwtVXfT4QYbhlGhhNoni0WdHUFwIrZpbpE
 
 async fn openai_apps_challenge() -> &'static str {
     OPENAI_APPS_CHALLENGE
+}
+
+/// A bare `404 Not Found`.
+async fn not_found() -> StatusCode {
+    StatusCode::NOT_FOUND
 }
 
 pub struct AppState {
@@ -425,6 +453,7 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             "/.well-known/oauth-authorization-server",
             axum::routing::get(metadata::authorization_server_metadata),
         )
+        .layer(axum::middleware::from_fn(metadata::host_dependent_headers))
         .with_state(state.clone());
 
     // Serve the static server card at both the host-root well-known path and
@@ -438,19 +467,24 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route(
             "/mcp/.well-known/mcp/server-card.json",
             axum::routing::get(metadata::server_card),
-        );
+        )
+        .layer(axum::middleware::from_fn(metadata::host_dependent_headers));
 
     let health_route = Router::new().route("/health", axum::routing::get(health));
 
-    let openai_apps_challenge_route = Router::new().route(
-        "/.well-known/openai-apps-challenge",
-        axum::routing::get(openai_apps_challenge),
-    );
+    // `/metrics` lives on the internal metrics listener only. Answer it here
+    // with a plain 404 rather than letting it fall through to the MCP root,
+    // whose 401 and OAuth challenge suggest a token would unlock it.
+    let metrics_not_public_route = Router::new()
+        .route("/metrics", axum::routing::any(not_found))
+        .route("/metrics/", axum::routing::any(not_found));
 
-    let metrics_route = Router::new().route(
-        "/metrics",
-        axum::routing::get(crate::metrics::metrics_handler),
-    );
+    let openai_apps_challenge_route = Router::new()
+        .route(
+            "/.well-known/openai-apps-challenge",
+            axum::routing::get(openai_apps_challenge),
+        )
+        .layer(axum::middleware::from_fn(metadata::host_dependent_headers));
 
     let tools_route: Router = Router::new()
         .route("/mcp/tools.json", axum::routing::get(tools_json))
@@ -552,8 +586,8 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .merge(metadata_routes)
         .merge(server_card_route)
         .merge(health_route)
+        .merge(metrics_not_public_route)
         .merge(openai_apps_challenge_route)
-        .merge(metrics_route)
         .merge(tools_route)
         .merge(oauth_proxy_routes)
         .nest_service("/agent", mcp_agent)
@@ -589,6 +623,34 @@ mod tests {
         create_router(Arc::new(AppState {
             base_url: "http://127.0.0.1:8000".to_string(),
         }))
+    }
+
+    /// `/metrics` is not served on the public router (it would be reachable
+    /// through the ingress): a plain 404, not the MCP root's 401. It lives on
+    /// the internal metrics listener.
+    #[tokio::test]
+    async fn public_router_does_not_serve_metrics() {
+        crate::metrics::record_tool_call("quote", 0.001, false);
+        for path in ["/metrics", "/metrics/"] {
+            let response = router()
+                .oneshot(
+                    Request::builder()
+                        .uri(path)
+                        .body(Body::empty())
+                        .expect("request should build"),
+                )
+                .await
+                .expect("router should respond");
+            assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path} status");
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("body should read");
+            let text = String::from_utf8_lossy(&body);
+            assert!(
+                !text.contains("# HELP") && !text.contains("mcp_tool_calls_total"),
+                "the public router served metrics on {path}: {text}"
+            );
+        }
     }
 
     /// A declared length over the limit is refused before anything is read.
@@ -692,6 +754,85 @@ mod tests {
             .await
             .expect("body");
         assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    }
+
+    async fn agent_rpc(body: serde_json::Value) -> String {
+        let response = router()
+            .oneshot(mcp_post(Body::from(body.to_string())))
+            .await
+            .expect("router should respond");
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .expect("body");
+        let body = String::from_utf8_lossy(&body).into_owned();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    }
+
+    /// Without a token, `/agent` refuses by name every tool it hides from
+    /// `tools/list`, rather than running it.
+    #[tokio::test]
+    async fn unauthenticated_agent_can_only_call_listed_tools() {
+        let listed = agent_rpc(serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}
+        }))
+        .await;
+        assert!(listed.contains("\"authenticate\""), "{listed}");
+        assert!(!listed.contains("\"now\""), "{listed}");
+
+        for name in ["now", "fx_rate"] {
+            let called = agent_rpc(serde_json::json!({
+                "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": {"name": name, "arguments": {}}
+            }))
+            .await;
+            assert!(called.contains("\"isError\":true"), "{name}: {called}");
+            let envelope = tool_envelope(&called);
+            assert_eq!(
+                envelope["error_code"], "not_authenticated",
+                "{name}: {called}"
+            );
+            assert_eq!(envelope["error_reason"], "unauthorized", "{name}: {called}");
+            assert_eq!(envelope["recoverable"], "reauth", "{name}: {called}");
+            let message = envelope["message"].as_str().unwrap_or_default();
+            assert!(
+                message.contains(crate::endpoints::connect_page_url()),
+                "{name}: {message}"
+            );
+            let hint = envelope["hint"].as_str().unwrap_or_default();
+            assert!(hint.contains("`authenticate`"), "{name}: {hint}");
+            assert!(!hint.contains("reconnect"), "{name}: {hint}");
+        }
+
+        // An unregistered name gets the usual unknown-tool error, not the
+        // sign-in refusal.
+        let unknown = agent_rpc(serde_json::json!({
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": {"name": "no_such_tool", "arguments": {}}
+        }))
+        .await;
+        assert!(
+            unknown.contains(r#""error":{"code":-32602,"message":"tool not found"}"#),
+            "{unknown}"
+        );
+        assert!(!unknown.contains("not_authenticated"), "{unknown}");
+        assert!(!unknown.contains("Not authenticated"), "{unknown}");
+    }
+
+    /// The tool-error envelope (JSON in the first text block) of an SSE
+    /// `tools/call` response.
+    fn tool_envelope(sse: &str) -> serde_json::Value {
+        let message: serde_json::Value = sse
+            .lines()
+            .filter_map(|line| line.strip_prefix("data:"))
+            .filter_map(|data| serde_json::from_str(data.trim()).ok())
+            .find(|m: &serde_json::Value| m.get("result").is_some())
+            .expect("a JSON-RPC result event");
+        let text = message["result"]["content"][0]["text"]
+            .as_str()
+            .expect("a text content block");
+        serde_json::from_str(text).expect("the text is the error envelope")
     }
 
     /// `/oauth2/authorize` must be routed to the redirect handler, not swallowed
@@ -1031,6 +1172,158 @@ mod tests {
             .matches(super::LANDING_PAGE_URL_PLACEHOLDER)
             .count();
         assert_eq!(html.matches(dynamic_url).count(), expected_count);
+    }
+
+    #[test]
+    fn landing_page_escapes_the_substituted_url() {
+        let html = super::render_landing_page("https://a.example/\"><script>x</script>'");
+        assert!(!html.contains("<script>x</script>"), "unescaped markup");
+        assert!(html.contains("https://a.example/&quot;&gt;&lt;script&gt;x&lt;/script&gt;&#39;"));
+    }
+
+    fn assert_host_dependent_headers(response: &axum::response::Response, what: &str) {
+        assert_eq!(
+            response.headers().get(header::CACHE_CONTROL),
+            Some(&header::HeaderValue::from_static("no-store")),
+            "{what}"
+        );
+        assert_eq!(
+            response.headers().get(header::VARY),
+            Some(&header::HeaderValue::from_static(
+                "Host, X-Host, X-Forwarded-Host, X-Forwarded-Proto"
+            )),
+            "{what}"
+        );
+    }
+
+    #[tokio::test]
+    async fn landing_page_uses_validated_url_and_is_not_cacheable() {
+        let response = router()
+            .oneshot(
+                Request::get("/")
+                    .header(header::HOST, "mcp.longbridge.cn")
+                    .header(
+                        "x-forwarded-host",
+                        "a.example/\"><script>x</script>.longbridge.cn",
+                    )
+                    .header("x-forwarded-proto", "https://a.example/#")
+                    .header(header::ACCEPT, "text/html")
+                    .body(Body::empty())
+                    .expect("request should build"),
+            )
+            .await
+            .expect("router should respond");
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_host_dependent_headers(&response, "landing page");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body should read");
+        let html = String::from_utf8_lossy(&body);
+        assert!(!html.contains("<script>x</script>"));
+        assert!(!html.contains("a.example"));
+        assert!(html.contains("http://mcp.longbridge.cn"));
+    }
+
+    #[tokio::test]
+    async fn well_known_and_challenge_responses_are_not_cacheable() {
+        for path in [
+            "/.well-known/oauth-protected-resource",
+            "/.well-known/oauth-protected-resource/v2",
+            "/.well-known/oauth-authorization-server",
+            "/.well-known/mcp/server-card.json",
+            "/.well-known/openai-apps-challenge",
+        ] {
+            let response = router()
+                .oneshot(
+                    Request::get(path)
+                        .header(header::HOST, "127.0.0.1:8000")
+                        .body(Body::empty())
+                        .expect("request should build"),
+                )
+                .await
+                .expect("router should respond");
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            assert_host_dependent_headers(&response, path);
+        }
+    }
+
+    async fn challenge_for(host: Option<&str>, forwarded_host: &str) -> String {
+        let mut request = Request::post("/mcp")
+            .header("x-forwarded-host", forwarded_host)
+            .header("x-forwarded-proto", "https")
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(host) = host {
+            request = request.header(header::HOST, host);
+        }
+        let response = router()
+            .oneshot(
+                request
+                    .body(Body::from("{}"))
+                    .expect("request should build"),
+            )
+            .await
+            .expect("router should respond");
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_host_dependent_headers(&response, "401 challenge");
+        response
+            .headers()
+            .get(header::WWW_AUTHENTICATE)
+            .and_then(|v| v.to_str().ok())
+            .expect("401 carries WWW-Authenticate")
+            .to_string()
+    }
+
+    /// The 401 challenge advertises the Host entry (or, without a usable
+    /// Host, the configured URL), never a crafted `X-Forwarded-Host`.
+    #[tokio::test]
+    async fn challenge_ignores_crafted_forwarded_host() {
+        for crafted in ["attacker.example/.longbridge.cn", "attacker.example"] {
+            let challenge = challenge_for(Some("mcp.longbridge.cn"), crafted).await;
+            assert_eq!(
+                challenge,
+                "Bearer resource_metadata=\"https://mcp.longbridge.cn/.well-known/oauth-protected-resource\"",
+                "{crafted}"
+            );
+            let challenge = challenge_for(Some("bad host/#"), crafted).await;
+            assert_eq!(
+                challenge,
+                "Bearer resource_metadata=\"http://127.0.0.1:8000/.well-known/oauth-protected-resource\"",
+                "{crafted}"
+            );
+        }
+    }
+
+    /// Documents, rather than endorses, current behaviour: `/agent` decides
+    /// whether a session is signed in by the presence of a bearer token, not
+    /// its validity, so a junk token skips the unauthenticated gate and the
+    /// call reaches the tool. Upstream rejects such a token on any tool that
+    /// calls OpenAPI; `now` does not, so it runs.
+    #[tokio::test]
+    async fn documents_agent_gate_checks_bearer_presence_not_validity() {
+        let request = Request::post("/agent")
+            .header(header::HOST, "127.0.0.1:8000")
+            .header(header::AUTHORIZATION, "Bearer junk")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream")
+            .body(Body::from(
+                serde_json::json!({
+                    "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                    "params": {"name": "now", "arguments": {}}
+                })
+                .to_string(),
+            ))
+            .expect("request should build");
+        let response = router()
+            .oneshot(request)
+            .await
+            .expect("router should respond");
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .expect("body");
+        let body = String::from_utf8_lossy(&body);
+        assert!(!body.contains("not_authenticated"), "{body}");
+        assert!(body.contains("\"isError\":false"), "{body}");
     }
 
     #[test]

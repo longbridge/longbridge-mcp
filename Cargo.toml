@@ -1,11 +1,11 @@
 [package]
 name = "longbridge-mcp"
-version = "0.19.0"
+version = "0.23.2"
 edition = "2024"
 
 [dependencies]
-longbridge = { git = "https://github.com/longbridge/openapi.git", rev = "8cca2709cce0db08c5838be252f896d09fc4777e" }
-longbridge-proto = { git = "https://github.com/longbridge/openapi.git", rev = "8cca2709cce0db08c5838be252f896d09fc4777e" }
+longbridge = { git = "https://github.com/longbridge/openapi.git", rev = "1309a1e3c462409569c912bb50521ea800c6e708" }
+longbridge-proto = { git = "https://github.com/longbridge/openapi.git", rev = "1309a1e3c462409569c912bb50521ea800c6e708" }
 rust_decimal = "1"
 rmcp = { version = "3.11", features = [
     "skills-fs",
@@ -25,7 +25,7 @@ tokio = { version = "1", features = [
     "io-util",
 ] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 serde_urlencoded = "0.7"
 schemars = "1"
 clap = { version = "4", features = ["derive"] }
@@ -63,3 +63,7 @@ jaq-json = { version = "2.0", features = ["serde"] }
 # crate keeps `#![forbid(unsafe_code)]`).
 [target.'cfg(unix)'.dependencies]
 rlimit = "0.11"
+
+[dev-dependencies]
+# Already in the tree; used by the tool governance checks.
+regex = "1"

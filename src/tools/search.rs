@@ -13,6 +13,7 @@ pub struct NewsSearchParam {
     /// Search keyword
     pub keyword: String,
     /// Max results to return (default: 20; upstream returns at most 40)
+    #[schemars(range(min = 1, max = 40))]
     pub limit: Option<u32>,
 }
 
@@ -21,6 +22,7 @@ pub struct TopicSearchParam {
     /// Search keyword
     pub keyword: String,
     /// Max results to return (default: 20; upstream returns at most 30)
+    #[schemars(range(min = 1, max = 30))]
     pub limit: Option<u32>,
 }
 
@@ -114,7 +116,8 @@ fn display_source(
 /// `news_detail` use (`description`, `source`, `published_at`), keeping the
 /// citation fields (`content_via`, `source_url`, `source_logo`) a client needs
 /// to tell a Longbridge article from a third-party repost and link the original.
-/// `language` is the caller's `Accept-Language`, which picks the source name.
+/// `language` is the language tag sent upstream (`McpContext::accept_language`),
+/// which picks the source name to match the language of the rest.
 fn transform_news_item(item: &serde_json::Value, language: Option<&str>) -> serde_json::Value {
     let mut obj = serde_json::Map::new();
     if let Some(map) = item.as_object() {
@@ -241,7 +244,7 @@ pub async fn news_search(
         .map(|arr| {
             arr.iter()
                 .take(limit)
-                .map(|item| transform_news_item(item, mctx.language.as_deref()))
+                .map(|item| transform_news_item(item, Some(mctx.accept_language())))
                 .collect()
         })
         .unwrap_or_default();

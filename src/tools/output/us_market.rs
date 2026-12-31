@@ -34,7 +34,9 @@ pub struct FinancialReportField {
     /// generic `financial_statement` path drops it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value_type: Option<String>,
-    /// Year-over-year change. Empty string when not applicable.
+    /// Year-over-year change as a fraction (1.032137 = +103.21%), unlike
+    /// `financial_report`'s percent figures. Empty string when not
+    /// applicable.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub yoy: Option<String>,
     /// Row identifier.
@@ -100,12 +102,16 @@ pub struct FinancialStatementResponse {
 /// `financial_statement` kind, confirmed via a live US staging call.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct FinancialReportKeyMetricsResponse {
+    /// Reporting currency, e.g. "USD" (empty when upstream has none).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub currency: Option<String>,
+    /// Report period code, e.g. "af", "qf".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub report: Option<String>,
+    /// Metric keys with no data across every period in `list`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub empty_fields: Option<Vec<String>>,
+    /// Periods with their key metrics, as upstream orders them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub list: Option<Vec<FinancialStatementPeriod>>,
 }
@@ -342,12 +348,13 @@ pub struct PortfolioRealizedPlResponse {
 /// One document in `etf_docs`'s `files[]`.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct EtfDocFile {
+    /// Document title / file name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_name: Option<String>,
     /// Download URL.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_path: Option<String>,
-    /// Last-updated date, e.g. "06/18/2026".
+    /// Last-updated date, `yyyy-mm-dd` (e.g. "2026-06-18").
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update_date: Option<String>,
     /// Backend document-type code.
@@ -361,6 +368,7 @@ pub struct EtfDocFile {
 /// Returned by `etf_docs`. US accounts only.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct EtfDocsResponse {
+    /// The ETF's documents (prospectus, reports, fact sheets, ...).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub files: Option<Vec<EtfDocFile>>,
 }

@@ -17,10 +17,11 @@ use rmcp::model::CallToolResult;
 use rmcp::schemars::JsonSchema;
 use rmcp::serde::Deserialize;
 
-use crate::error::Error;
+use crate::error::{Error, LogSafe};
 use crate::serialize::{strip_nulls, strip_trailing_zeros};
 use crate::tools::support::confirm::{Confirmer, Decision};
 use crate::tools::support::dry_run;
+use crate::tools::support::enum_args::loose_key;
 use crate::tools::support::http_client::http_get_tool;
 use crate::tools::support::parse;
 use crate::tools::support::tolerant::{
@@ -64,16 +65,134 @@ pub struct TodayOrdersParam {
     /// carries that leg itself as an order entry. On its own it does nothing,
     /// and it has no effect for US accounts either.
     pub is_attached: Option<bool>,
-    /// US accounts only: filter by side, "Buy" or "Sell". Omit for
-    /// all. Ignored for AP accounts (the region is inferred from the
-    /// account — do not pass it).
+    #[serde(flatten)]
+    pub page: OrderPageParam,
+}
+
+/// Side filter and paging shared by `today_orders` and `history_orders`.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct OrderPageParam {
+    /// Only orders of this side. Omit for both.
+    #[schemars(extend("enum" = SIDE_VALUES))]
+    pub side: Option<String>,
+    /// Return just this page, counted from 1 (default: every order).
+    #[schemars(range(min = 1))]
+    pub page: Option<i32>,
+    /// Orders per page when paging (default 50).
+    #[schemars(range(min = 1, max = 500))]
+    pub page_size: Option<i32>,
+    /// Side filter for US accounts only; ignored for AP accounts.
+    #[serde(default)]
+    #[schemars(skip)]
     pub us_action: Option<String>,
-    /// US accounts only: return just this page (default: every page, up to
-    /// 500 orders). Ignored for AP accounts.
+    /// Page for US accounts only; ignored for AP accounts.
+    #[serde(default)]
+    #[schemars(skip)]
     pub us_page: Option<i32>,
-    /// US accounts only: page size when paging with us_page (default 50).
-    /// Ignored for AP accounts.
+    /// Page size for US accounts only; ignored for AP accounts.
+    #[serde(default)]
+    #[schemars(skip)]
     pub us_limit: Option<i32>,
+}
+
+/// The paging an AP order list was cut to, reported in the result's
+/// `_meta.page` when orders remain beyond the page.
+#[derive(Debug, PartialEq)]
+struct ApPage {
+    page: usize,
+    page_size: usize,
+    total: usize,
+    has_more: bool,
+}
+
+impl ApPage {
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "page": self.page,
+            "page_size": self.page_size,
+            "total": self.total,
+            "has_more": self.has_more,
+        })
+    }
+}
+
+impl OrderPageParam {
+    /// The side filter for the US order endpoint: `side`, else the US-only
+    /// `us_action`.
+    fn us_side(&self) -> longbridge::trade::OrderSide {
+        match self
+            .side
+            .as_deref()
+            .or(self.us_action.as_deref())
+            .map(str::trim)
+        {
+            Some(s) if s.eq_ignore_ascii_case("buy") => longbridge::trade::OrderSide::Buy,
+            Some(s) if s.eq_ignore_ascii_case("sell") => longbridge::trade::OrderSide::Sell,
+            _ => longbridge::trade::OrderSide::Unknown,
+        }
+    }
+
+    /// The page for the US order endpoint: `page`, else the US-only `us_page`.
+    fn us_page(&self) -> Option<i32> {
+        self.page.or(self.us_page)
+    }
+
+    /// The page size for the US order endpoint: `page_size`, else the US-only
+    /// `us_limit`.
+    fn us_page_size(&self) -> Option<i32> {
+        self.page_size.or(self.us_limit)
+    }
+
+    /// Applies the side filter and the page to an AP order list, which the
+    /// upstream returns whole and unfiltered by side. The US-only names are
+    /// ignored here. Paging applies only when `page` or `page_size` is given;
+    /// the page is returned when it leaves orders out.
+    fn apply_to_ap(&self, mut orders: serde_json::Value) -> (serde_json::Value, Option<ApPage>) {
+        let Some(list) = orders.as_array_mut() else {
+            return (orders, None);
+        };
+        if let Some(side) = self.side.as_deref().map(str::trim) {
+            list.retain(|order| {
+                order["side"]
+                    .as_str()
+                    .is_some_and(|value| value.eq_ignore_ascii_case(side))
+            });
+        }
+        if self.page.is_none() && self.page_size.is_none() {
+            return (orders, None);
+        }
+        let size =
+            usize::try_from(self.page_size.unwrap_or(US_ORDER_PAGE_SIZE).max(1)).unwrap_or(1);
+        let page = usize::try_from(self.page.unwrap_or(1).max(1)).unwrap_or(1);
+        let total = list.len();
+        let start = (page - 1).saturating_mul(size).min(total);
+        let end = start.saturating_add(size).min(total);
+        *list = list.drain(start..end).collect();
+        let cut = end - start < total;
+        let paging = cut.then_some(ApPage {
+            page,
+            page_size: size,
+            total,
+            has_more: end < total,
+        });
+        (orders, paging)
+    }
+}
+
+/// An AP order list as a tool result, with `_meta.page` when paging cut it.
+fn ap_orders_result(
+    page: &OrderPageParam,
+    orders: serde_json::Value,
+) -> Result<CallToolResult, McpError> {
+    let (orders, paging) = page.apply_to_ap(orders);
+    let mut result = tool_json(&orders)?;
+    if let Some(paging) = paging {
+        result
+            .meta
+            .get_or_insert_with(rmcp::model::MetaObject::default)
+            .insert("page".to_string(), paging.to_json());
+    }
+    Ok(result)
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -86,12 +205,13 @@ pub struct TodayExecutionsParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SubmitOrderParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
-    /// Order type (HK supports all; US supports LO/MO/LIT/MIT/TSLPAMT/TSLPPCT only):
+    /// Order type. HK supports every type; US supports LO, MO, LIT, MIT,
+    /// TSLPAMT and TSLPPCT only.
     /// - LO (Limit Order): requires submitted_price
-    /// - ELO (Enhanced Limit Order, HK only): requires submitted_price
     /// - MO (Market Order): no price required
+    /// - ELO (Enhanced Limit Order, HK only): requires submitted_price
     /// - AO (At-auction Order, HK only): executed at auction price, no price required
     /// - ALO (At-auction Limit Order, HK only): requires submitted_price
     /// - ODD (Odd Lots Order, HK only): requires submitted_price, for non-standard lot sizes
@@ -99,14 +219,19 @@ pub struct SubmitOrderParam {
     /// - MIT (Market If Touched): requires trigger_price only; executes at market when trigger_price is touched
     /// - TSLPAMT (Trailing Limit If Touched by Amount): requires trailing_amount and limit_offset; trailing stop by fixed amount
     /// - TSLPPCT (Trailing Limit If Touched by Percent): requires trailing_percent (0-1) and limit_offset; trailing stop by percentage
+    /// - TSMAMT / TSMPCT (Trailing Market If Touched by Amount / Percent): trailing stop that executes at market
     /// - SLO (Special Limit Order, HK only): requires submitted_price; cannot be replaced after submission
+    #[schemars(extend("enum" = ORDER_TYPE_VALUES))]
     pub order_type: String,
-    /// Buy or Sell
+    /// Order side.
+    #[schemars(extend("enum" = SIDE_VALUES))]
     pub side: String,
     /// Order quantity (number of shares)
     #[serde(deserialize_with = "tolerant_string")]
     pub submitted_quantity: String,
-    /// Order validity: "Day" (Day Order, expires end of session), "GTC" (Good Til Canceled), "GTD" (Good Til Date, requires expire_date)
+    /// Order validity: `Day` expires at the end of the session, `GTC` is good
+    /// til canceled, `GTD` good til `expire_date`.
+    #[schemars(extend("enum" = TIME_IN_FORCE_VALUES))]
     pub time_in_force: String,
     /// Limit price. Required for: LO, ELO, ALO, ODD, LIT, SLO
     #[serde(default, deserialize_with = "tolerant_option_string")]
@@ -125,8 +250,19 @@ pub struct SubmitOrderParam {
     pub trailing_percent: Option<String>,
     /// Expiry date (yyyy-mm-dd). Required when time_in_force is GTD
     pub expire_date: Option<String>,
-    /// Outside regular trading hours: "RTH_ONLY" (regular trading hours only), "ANY_TIME" (any time including pre/post market), "OVERNIGHT" (overnight session, US only), "OPTION_PRE_MARKET" (US option pre-market session)
+    /// Sessions the order may trade in: `RTH_ONLY` is regular hours only,
+    /// `ANY_TIME` adds pre/post market, `OVERNIGHT` is the US overnight
+    /// session, `OPTION_PRE_MARKET` the US option pre-market session.
+    #[schemars(extend("enum" = OUTSIDE_RTH_VALUES))]
     pub outside_rth: Option<String>,
+    /// Time-condition order: hold the order (status `DelayedNotReported`)
+    /// and submit it automatically at this time. Unix seconds or an RFC3339
+    /// datetime with an offset, e.g. "2026-12-16T09:30:00+08:00"; must be in
+    /// the future and at most 90 days ahead. Works with LO, MO, LIT and MIT
+    /// orders, and ELO in Hong Kong (crypto: LO and MO only). Buying power is
+    /// checked now, not at that time. Omit (or 0) for a regular order.
+    #[serde(default, deserialize_with = "tolerant_option_string")]
+    pub delayed_until: Option<String>,
     /// Order remark (max 255 characters)
     pub remark: Option<String>,
     /// Idempotency key, unique per intended order (e.g. a UUID). When two
@@ -135,10 +271,10 @@ pub struct SubmitOrderParam {
     /// dropped connection cannot double-fill. Set it whenever you may retry;
     /// generate a NEW value for a genuinely new order.
     pub client_request_id: Option<String>,
-    /// Attach a take-profit / stop-loss leg to this order: "PROFIT_TAKER"
-    /// (take-profit only), "STOP_LOSS" (stop-loss only) or "BRACKET" (both).
-    /// Omit for a plain order; every other attached_* field is ignored without
-    /// it.
+    /// Attach a take-profit / stop-loss leg to this order: `BRACKET` attaches
+    /// both. Omit for a plain order; every other attached_* field is ignored
+    /// without it.
+    #[schemars(extend("enum" = ATTACHED_ORDER_TYPE_VALUES))]
     pub attached_order_type: Option<String>,
     /// Take-profit trigger price. Required for PROFIT_TAKER and BRACKET.
     #[serde(default, deserialize_with = "tolerant_option_string")]
@@ -152,18 +288,20 @@ pub struct SubmitOrderParam {
     /// Limit price of the stop-loss leg, for an LO attached_activate_order_type.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub attached_stop_loss_submit_price: Option<String>,
-    /// Time-in-force of the attached leg: "Day" / "GTC" / "GTD". Defaults to
-    /// the parent order's setting when omitted.
+    /// Time-in-force of the attached leg. Defaults to the parent order's
+    /// setting when omitted.
+    #[schemars(extend("enum" = TIME_IN_FORCE_VALUES))]
     pub attached_time_in_force: Option<String>,
     /// Expiry of the attached leg as a unix timestamp in seconds (e.g.
     /// "1767139200"). Required when attached_time_in_force is GTD.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub attached_expire_time: Option<String>,
-    /// Order type the attached leg is submitted as once triggered, e.g. "LO"
-    /// (then set the matching attached_*_submit_price) or "MO".
+    /// Order type the attached leg is submitted as once triggered. With `LO`,
+    /// set the matching attached_*_submit_price.
+    #[schemars(extend("enum" = ATTACHED_ACTIVATE_ORDER_TYPE_VALUES))]
     pub attached_activate_order_type: Option<String>,
-    /// Outside-RTH setting of the triggered leg: "RTH_ONLY" / "ANY_TIME" /
-    /// "OVERNIGHT" / "OPTION_PRE_MARKET".
+    /// Outside-RTH setting of the triggered leg, as `outside_rth`.
+    #[schemars(extend("enum" = OUTSIDE_RTH_VALUES))]
     pub attached_outside_rth: Option<String>,
     /// The `confirmation_code` from this order's dry run. WITHOUT IT NOTHING IS
     /// SENT.
@@ -196,22 +334,30 @@ pub struct MultiLegParam {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SubmitMultiLegOrderParam {
     /// Strategy, which fixes how many legs are required and the direction of
-    /// each: CoveredCall / CoveredPut (stock + option) / VerticalCallSpread /
-    /// VerticalPutSpread / Collar / Straddle / Strangle / CalendarCallSpread /
-    /// CalendarPutSpread (the two calendar spreads pair the same strike across
-    /// two expiries)
+    /// each. CoveredCall and CoveredPut pair stock with an option; the two
+    /// calendar spreads pair the same strike across two expiries.
+    #[schemars(extend("enum" = MULTI_LEG_STRATEGY_VALUES))]
     pub strategy: String,
-    /// Buy or Sell — the direction of the strategy as a whole
+    /// The direction of the strategy as a whole.
+    #[schemars(extend("enum" = SIDE_VALUES))]
     pub side: String,
-    /// Order type: LO (Limit, requires submitted_price) or MO (Market)
+    /// Order type: `LO` (limit) requires submitted_price; `MO` is market.
+    #[schemars(extend("enum" = MULTI_LEG_ORDER_TYPE_VALUES))]
     pub order_type: String,
     /// Number of strategy units to trade (each unit is one set of legs in the
     /// ratios given by `legs`)
     pub submitted_quantity: String,
     /// The legs of the combination, in strategy order. Option symbols only.
+    #[schemars(extend("minItems" = 1, "maxItems" = 4))]
     pub legs: Vec<MultiLegParam>,
     /// Net limit price for the whole combination. Required for LO.
     pub submitted_price: Option<String>,
+    /// Time-condition order: hold the order (status `DelayedNotReported`)
+    /// and submit it automatically at this time. Unix seconds or an RFC3339
+    /// datetime with an offset; must be in the future and at most 90 days
+    /// ahead. Omit (or 0) for a regular order.
+    #[serde(default, deserialize_with = "tolerant_option_string")]
+    pub delayed_until: Option<String>,
     /// Order remark (max 255 characters)
     pub remark: Option<String>,
     /// Idempotency key, unique per intended order. See the field of the same
@@ -235,7 +381,8 @@ pub struct ReplaceOrderParam {
     /// Order ID to replace (returned by submit_order or listed in today_orders / history_orders)
     #[serde(deserialize_with = "tolerant_id_string")]
     pub order_id: String,
-    /// New order quantity (number of shares)
+    /// New order quantity (number of shares). Pass the current quantity to
+    /// change only other fields.
     #[serde(deserialize_with = "tolerant_string")]
     pub quantity: String,
     /// New limit price (for limit-style orders)
@@ -253,11 +400,20 @@ pub struct ReplaceOrderParam {
     /// New trailing percent as decimal e.g. 0.05 = 5% (for TSLPPCT)
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub trailing_percent: Option<String>,
+    /// New submit time of a time-condition order: Unix seconds or an RFC3339
+    /// datetime with an offset, in the future and at most 90 days ahead.
+    /// `"clear"` (or 1) turns it into a regular order that is submitted now.
+    /// Omit (or 0) to keep the current time condition. Also pass the order's
+    /// price fields (`price` for a limit order, `trigger_price` for MIT, both
+    /// for LIT): to change only the time, pass their current values.
+    #[serde(default, deserialize_with = "tolerant_option_string")]
+    pub delayed_until: Option<String>,
     /// Set to true to cancel every attached take-profit / stop-loss leg of this
     /// order, leaving the order itself in place.
     pub attached_cancel_all: Option<bool>,
-    /// Attached leg to add or update: "PROFIT_TAKER", "STOP_LOSS" or "BRACKET".
-    /// Required unless the only attached change is attached_cancel_all.
+    /// Attached leg to add or update; `BRACKET` is both. Required unless the
+    /// only attached change is attached_cancel_all.
+    #[schemars(extend("enum" = ATTACHED_ORDER_TYPE_VALUES))]
     pub attached_order_type: Option<String>,
     /// ID of the existing take-profit leg to update (from
     /// order_detail's attached_orders[]). Omit to add a new leg.
@@ -279,16 +435,19 @@ pub struct ReplaceOrderParam {
     /// New limit price for the stop-loss leg.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub attached_stop_loss_submit_price: Option<String>,
-    /// New time-in-force for the attached leg: "Day" / "GTC" / "GTD".
+    /// New time-in-force for the attached leg.
+    #[schemars(extend("enum" = TIME_IN_FORCE_VALUES))]
     pub attached_time_in_force: Option<String>,
     /// New expiry for the attached leg as a unix timestamp in seconds.
     /// Required when attached_time_in_force is GTD.
     #[serde(default, deserialize_with = "tolerant_option_string")]
     pub attached_expire_time: Option<String>,
-    /// New order type for the triggered leg, e.g. "LO" or "MO".
+    /// New order type for the triggered leg.
+    #[schemars(extend("enum" = ATTACHED_ACTIVATE_ORDER_TYPE_VALUES))]
     pub attached_activate_order_type: Option<String>,
-    /// New outside-RTH setting for the triggered leg: "RTH_ONLY" / "ANY_TIME"
-    /// / "OVERNIGHT" / "OPTION_PRE_MARKET".
+    /// New outside-RTH setting for the triggered leg, as submit_order's
+    /// `outside_rth`.
+    #[schemars(extend("enum" = OUTSIDE_RTH_VALUES))]
     pub attached_outside_rth: Option<String>,
     /// ID of the parent order that owns the attached leg, when the leg is
     /// modified on its own rather than through its parent.
@@ -371,16 +530,13 @@ pub struct HistoryOrdersParam {
     /// Filter by symbol (optional)
     pub symbol: Option<String>,
     /// Start time: RFC3339 (e.g. 2026-09-01T00:00:00Z), or a date (yyyy-mm-dd) for the start of that day in UTC (US accounts: in New York time)
-    pub start_at: String,
+    #[serde(alias = "start_at")]
+    pub start_time: String,
     /// End time: RFC3339 (e.g. 2026-09-30T23:59:59Z), or a date (yyyy-mm-dd) for the end of that day in UTC (US accounts: in New York time)
-    pub end_at: String,
-    /// US accounts only: return just this page (default: every page, up to
-    /// 500 orders). Ignored for AP accounts (the region is inferred from the
-    /// account — do not pass it).
-    pub us_page: Option<i32>,
-    /// US accounts only: page size when paging with us_page (default 50).
-    /// Ignored for AP accounts.
-    pub us_limit: Option<i32>,
+    #[serde(alias = "end_at")]
+    pub end_time: String,
+    #[serde(flatten)]
+    pub page: OrderPageParam,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -388,28 +544,34 @@ pub struct HistoryExecutionsParam {
     /// Filter by symbol (optional)
     pub symbol: Option<String>,
     /// Start time: RFC3339 (e.g. 2026-09-01T00:00:00Z), or a date (yyyy-mm-dd) for the start of that day in UTC (US accounts: in New York time)
-    pub start_at: String,
+    #[serde(alias = "start_at")]
+    pub start_time: String,
     /// End time: RFC3339 (e.g. 2026-09-30T23:59:59Z), or a date (yyyy-mm-dd) for the end of that day in UTC (US accounts: in New York time)
-    pub end_at: String,
+    #[serde(alias = "end_at")]
+    pub end_time: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CashFlowParam {
     /// Start time: RFC3339 (e.g. 2026-09-01T00:00:00Z), or a date (yyyy-mm-dd) for the start of that day in UTC
-    pub start_at: String,
+    #[serde(alias = "start_at")]
+    pub start_time: String,
     /// End time: RFC3339 (e.g. 2026-09-30T23:59:59Z), or a date (yyyy-mm-dd) for the end of that day in UTC
-    pub end_at: String,
+    #[serde(alias = "end_at")]
+    pub end_time: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct EstimateMaxQtyParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
-    /// Buy or Sell (case-insensitive; default: Buy)
+    /// Order side.
     #[serde(default = "default_order_side")]
+    #[schemars(extend("enum" = SIDE_VALUES, "default" = "Buy"))]
     pub side: String,
-    /// Order type, case-insensitive (default: LO): LO (Limit Order) / ELO (Enhanced Limit Order) / MO (Market Order) / AO (At-auction) / ALO (At-auction Limit Order)
+    /// Order type, as submit_order's `order_type`.
     #[serde(default = "default_order_type")]
+    #[schemars(extend("enum" = ORDER_TYPE_VALUES, "default" = "LO"))]
     pub order_type: String,
     /// Limit price for limit-style orders. Omit for market orders.
     pub price: Option<String>,
@@ -452,6 +614,7 @@ pub struct EstimateMultiLegQtyParam {
     /// covered strategies). Leg order does not matter: each leg's role is
     /// derived from `strategy` + `side` (e.g. Buy VerticalCallSpread = long
     /// the lower strike, short the higher strike)
+    #[schemars(extend("minItems" = 1, "maxItems" = 4))]
     pub legs: Vec<EstimateMultiLegParam>,
     /// Net limit price for the whole combination. Required for limit order
     /// types (LO); not currently used by the estimate itself.
@@ -617,11 +780,7 @@ pub async fn today_orders(
 ) -> Result<CallToolResult, McpError> {
     let (ctx, _) = TradeContext::new(mctx.create_config());
     if mctx.dc_region().await == longbridge::DcRegion::Us {
-        let side = match p.us_action.as_deref() {
-            Some(s) if s.eq_ignore_ascii_case("buy") => longbridge::trade::OrderSide::Buy,
-            Some(s) if s.eq_ignore_ascii_case("sell") => longbridge::trade::OrderSide::Sell,
-            _ => longbridge::trade::OrderSide::Unknown,
-        };
+        let side = p.page.us_side();
         let (start_at, end_at) = us_market::us_today_orders_window(time::OffsetDateTime::now_utc());
         let opts = GetUSHistoryOrders {
             symbol: p.symbol,
@@ -645,7 +804,7 @@ pub async fn today_orders(
             page: 1,
             limit: US_ORDER_PAGE_SIZE,
         };
-        let mut orders = us_orders(&ctx, opts, p.us_page, p.us_limit).await?;
+        let mut orders = us_orders(&ctx, opts, p.page.us_page(), p.page.us_page_size()).await?;
         // The US endpoint has no order-ID filter; apply it here so order_id
         // narrows the result as it does for AP accounts.
         if let Some(order_id) = p.order_id.as_deref() {
@@ -664,7 +823,7 @@ pub async fn today_orders(
         opts = opts.is_attached();
     }
     let result = ctx.today_orders(opts).await.map_err(Error::longbridge)?;
-    tool_json(&ap_orders_json(&result).map_err(Error::Serialize)?)
+    ap_orders_result(&p.page, ap_orders_json(&result).map_err(Error::Serialize)?)
 }
 
 /// The AP `today_orders`/`history_orders` output. Plain market/limit orders
@@ -857,12 +1016,19 @@ pub async fn cancel_order(
     {
         return Ok(r);
     }
-    let mut opts = CancelOrderOptions::new(p.order_id);
+    let mut opts = CancelOrderOptions::new(p.order_id.clone());
     if is_attached {
         opts = opts.is_attached();
     }
     ctx.cancel_order(opts).await.map_err(Error::longbridge)?;
-    Ok(tool_result("order cancelled".to_string()))
+    // Same envelope as the dry run (`dry_run` tells them apart); validates
+    // against `output::OrderActionResult`.
+    tool_json(&serde_json::json!({
+        "dry_run": false,
+        "order_id": p.order_id,
+        "status": "cancelled",
+        "is_attached": is_attached,
+    }))
 }
 
 pub async fn today_executions(
@@ -922,7 +1088,7 @@ pub async fn history_orders(
 ) -> Result<CallToolResult, McpError> {
     let (ctx, _) = TradeContext::new(mctx.create_config());
     let region = mctx.dc_region().await;
-    let (start, end) = history_range(region, &p.start_at, &p.end_at)?;
+    let (start, end) = history_range(region, &p.start_time, &p.end_time)?;
     if region == DcRegion::Us {
         // A bare date is a New York (US-market) day. today_orders' window
         // opens at 20:00 ET on the previous day, so a range ending yesterday
@@ -930,7 +1096,7 @@ pub async fn history_orders(
         // the two dedupe by order_id.
         let opts = GetUSHistoryOrders {
             symbol: p.symbol,
-            side: longbridge::trade::OrderSide::Unknown,
+            side: p.page.us_side(),
             start_at: start.unix_timestamp(),
             end_at: end.unix_timestamp(),
             // See the identical note in today_orders: query_type does not
@@ -942,7 +1108,7 @@ pub async fn history_orders(
             page: 1,
             limit: US_ORDER_PAGE_SIZE,
         };
-        let orders = us_orders(&ctx, opts, p.us_page, p.us_limit).await?;
+        let orders = us_orders(&ctx, opts, p.page.us_page(), p.page.us_page_size()).await?;
         return tool_json(&us_orders_json(&orders));
     }
     let mut opts = longbridge::trade::GetHistoryOrdersOptions::new()
@@ -952,10 +1118,10 @@ pub async fn history_orders(
         opts = opts.symbol(symbol);
     }
     let result = ctx.history_orders(opts).await.map_err(Error::longbridge)?;
-    tool_json(&ap_orders_json(&result).map_err(Error::Serialize)?)
+    ap_orders_result(&p.page, ap_orders_json(&result).map_err(Error::Serialize)?)
 }
 
-/// Parse a history tool's `start_at`/`end_at` for the account's region.
+/// Parse a history tool's `start_time`/`end_time` for the account's region.
 ///
 /// A bare `yyyy-mm-dd` is a New York (US-market) day for US accounts and a
 /// UTC day otherwise; full RFC3339 timestamps are taken as given.
@@ -1002,7 +1168,7 @@ pub async fn history_executions(
     p: HistoryExecutionsParam,
 ) -> Result<CallToolResult, McpError> {
     let region = mctx.dc_region().await;
-    let (start, end) = history_range(region, &p.start_at, &p.end_at)?;
+    let (start, end) = history_range(region, &p.start_time, &p.end_time)?;
 
     let (ctx, _) = TradeContext::new(mctx.create_config());
     let executions = match executions_source(region) {
@@ -1170,10 +1336,10 @@ async fn resolve_fill_sides<Q, QFut, QErr, D, DFut, DErr>(
 where
     Q: Fn(FillSideQuery) -> QFut,
     QFut: Future<Output = Result<UsPages<serde_json::Value>, QErr>>,
-    QErr: std::fmt::Display,
+    QErr: LogSafe,
     D: Fn(String) -> DFut,
     DFut: Future<Output = Result<Option<OrderSide>, DErr>>,
-    DErr: std::fmt::Display,
+    DErr: LogSafe,
 {
     let mut symbol_of: HashMap<&str, &str> = HashMap::new();
     let unmatched: Vec<&str> = executions
@@ -1196,7 +1362,7 @@ where
             Ok(pages) => pages,
             Err(err) => {
                 tracing::warn!(
-                    error = %err,
+                    error = %err.log_safe(),
                     "US order query for fill sides failed; leaving sides unresolved"
                 );
                 return HashMap::new();
@@ -1236,7 +1402,7 @@ where
                         sides.extend(us_align::order_sides(&pages.items));
                     }
                     Err(err) => tracing::warn!(
-                        error = %err,
+                        error = %err.log_safe(),
                         "symbol-filtered US order query for fill sides failed"
                     ),
                 }
@@ -1274,7 +1440,7 @@ where
             Ok(None) => {}
             Err(err) => tracing::warn!(
                 order_id = %id,
-                error = %err,
+                error = %err.log_safe(),
                 "US order detail lookup for a fill side failed"
             ),
         }
@@ -1358,8 +1524,8 @@ pub async fn cash_flow(
     mctx: &crate::tools::McpContext,
     p: CashFlowParam,
 ) -> Result<CallToolResult, McpError> {
-    let start = parse::parse_rfc3339(&p.start_at)?;
-    let end = parse::parse_rfc3339_end(&p.end_at)?;
+    let start = parse::parse_rfc3339(&p.start_time)?;
+    let end = parse::parse_rfc3339_end(&p.end_time)?;
     let (ctx, _) = TradeContext::new(mctx.create_config());
     if mctx.dc_region().await == DcRegion::Us {
         // The AP cash-flow endpoint is not deployed in the US data center (it
@@ -1649,6 +1815,7 @@ fn replace_scope(p: &ReplaceOrderParam) -> dry_run::Scope {
             ("offset", &p.limit_offset),
             ("trail_amount", &p.trailing_amount),
             ("trail_percent", &p.trailing_percent),
+            ("delayed", &p.delayed_until),
             ("attached", &p.attached_order_type),
             ("tp_id", &p.attached_profit_taker_id),
             ("sl_id", &p.attached_stop_loss_id),
@@ -1695,6 +1862,7 @@ fn submit_scope(p: &SubmitOrderParam) -> dry_run::Scope {
             ("trail_percent", &p.trailing_percent),
             ("expire", &p.expire_date),
             ("rth", &p.outside_rth),
+            ("delayed", &p.delayed_until),
         ],
     );
     // The protective legs are part of the order the user approves: a code
@@ -1729,28 +1897,184 @@ fn with_present(mut scope: dry_run::Scope, fields: &[(&str, &Option<String>)]) -
     scope
 }
 
-/// Order types `submit_order` accepts, as the SDK spells them.
-const ORDER_TYPES: &[&str] = &[
-    "LO", "ELO", "MO", "AO", "ALO", "ODD", "LIT", "MIT", "TSLPAMT", "TSLPPCT", "TSMAMT", "TSMPCT",
+/// Order types `submit_order` accepts, as the SDK spells them, most used
+/// first: the published `enum` of every full `order_type`.
+pub const ORDER_TYPE_VALUES: &[&str] = &[
+    "LO", "MO", "ELO", "AO", "ALO", "ODD", "LIT", "MIT", "TSLPAMT", "TSLPPCT", "TSMAMT", "TSMPCT",
     "SLO",
 ];
 
-/// `outside_rth` values, as the SDK spells them.
-const OUTSIDE_RTH: &[&str] = &["RTH_ONLY", "ANY_TIME", "OVERNIGHT", "OPTION_PRE_MARKET"];
+/// Order sides, as the SDK spells them.
+pub const SIDE_VALUES: &[&str] = &["Buy", "Sell"];
 
-/// The canonical spelling of `value` among `choices`, ignoring case, `_`, `-`
-/// and spaces; an unknown value lists the choices.
-fn canonical_choice(field: &str, value: &str, choices: &[&str]) -> Result<String, McpError> {
-    let key = |s: &str| {
-        s.chars()
-            .filter(|c| !matches!(c, '_' | '-' | ' '))
-            .collect::<String>()
-            .to_lowercase()
+/// Time-in-force values, as the SDK spells them.
+pub const TIME_IN_FORCE_VALUES: &[&str] = &["Day", "GTC", "GTD"];
+
+/// `outside_rth` values, as the SDK spells them.
+pub const OUTSIDE_RTH_VALUES: &[&str] = &["RTH_ONLY", "ANY_TIME", "OVERNIGHT", "OPTION_PRE_MARKET"];
+
+/// Attached take-profit / stop-loss leg types, as the SDK spells them.
+pub const ATTACHED_ORDER_TYPE_VALUES: &[&str] = &["BRACKET", "STOP_LOSS", "PROFIT_TAKER"];
+
+/// Order types a triggered attached leg is submitted as: a limit or a market
+/// order.
+pub const ATTACHED_ACTIVATE_ORDER_TYPE_VALUES: &[&str] = &["LO", "MO"];
+
+/// Multi-leg option strategies, as the SDK spells them.
+pub const MULTI_LEG_STRATEGY_VALUES: &[&str] = &[
+    "VerticalCallSpread",
+    "VerticalPutSpread",
+    "CoveredCall",
+    "CoveredPut",
+    "Straddle",
+    "Strangle",
+    "Collar",
+    "CalendarCallSpread",
+    "CalendarPutSpread",
+];
+
+/// Order types a multi-leg order can be placed as.
+pub const MULTI_LEG_ORDER_TYPE_VALUES: &[&str] = &["LO", "MO"];
+
+/// Order types a time-condition (`delayed_until`) order can take on
+/// `submit_order`, by the symbol's market: LO / MO / LIT / MIT for US and
+/// Singapore, plus ELO in Hong Kong. Other markets (crypto) take LO / MO.
+fn delayed_order_types(symbol: &str) -> &'static [&'static str] {
+    match symbol_market(symbol).as_deref() {
+        Some("HK") => &["LO", "ELO", "MO", "LIT", "MIT"],
+        Some("US" | "SG") => &["LO", "MO", "LIT", "MIT"],
+        _ => &["LO", "MO"],
+    }
+}
+
+/// The market suffix of `symbol` (`700.HK` → `HK`), upper-cased.
+fn symbol_market(symbol: &str) -> Option<String> {
+    symbol
+        .trim()
+        .rsplit_once('.')
+        .map(|(_, market)| market.to_ascii_uppercase())
+}
+
+/// `at` in the exchange time of `symbol`'s market (New York for US,
+/// UTC+8 for Hong Kong, Singapore and mainland China), so the preview shows
+/// the clock the user set the order by, beside the UTC time.
+fn exchange_time(at: time::OffsetDateTime, symbol: &str) -> Option<String> {
+    use time_tz::OffsetDateTimeExt;
+    let local = match symbol_market(symbol).as_deref()? {
+        "US" => at.to_timezone(time_tz::timezones::db::america::NEW_YORK),
+        "HK" | "SG" | "SH" | "SZ" | "CN" => at.to_offset(time::macros::offset!(+8)),
+        _ => return None,
     };
-    let wanted = key(value);
+    local
+        .format(&time::format_description::well_known::Rfc3339)
+        .ok()
+}
+
+/// The price fields a replace of an order of `order_type` must carry when it
+/// changes `delayed_until`, that this request leaves out. Upstream rejects
+/// the replace otherwise with 602001 ("price and quantity should not be
+/// empty" for LO, "quantity and trigger price should not be empty" for MIT;
+/// checked on HK and US accounts). A market order needs neither.
+fn delayed_replace_missing(
+    order_type: &str,
+    has_price: bool,
+    has_trigger: bool,
+) -> Vec<&'static str> {
+    let (price, trigger) = match order_type.to_ascii_uppercase().as_str() {
+        "LO" | "ELO" | "ALO" | "ODD" | "SLO" => (true, false),
+        "MIT" => (false, true),
+        "LIT" => (true, true),
+        _ => (false, false),
+    };
+    let mut missing = Vec::new();
+    if price && !has_price {
+        missing.push("price");
+    }
+    if trigger && !has_trigger {
+        missing.push("trigger_price");
+    }
+    missing
+}
+
+/// A `delayed_until` that means "no time condition" in the OpenAPI: `0` on
+/// submit, and `0` ("keep the current one") on replace.
+fn is_delayed_none(raw: &str) -> bool {
+    raw.trim() == "0"
+}
+
+/// The OpenAPI's `1` on replace: clear the time condition, as `"clear"` does.
+fn is_delayed_clear(raw: &str) -> bool {
+    let raw = raw.trim();
+    raw.eq_ignore_ascii_case(DELAYED_CLEAR) || raw == "1"
+}
+
+/// How far ahead a time-condition order can be scheduled.
+const DELAYED_MAX_AHEAD: time::Duration = time::Duration::days(90);
+
+/// The `replace_order` value that turns a time-condition order back into a
+/// regular one.
+const DELAYED_CLEAR: &str = "clear";
+
+/// Parse a `delayed_until` argument: Unix seconds, or an RFC3339 datetime with
+/// an offset. The time must be in the future and at most 90 days ahead, the
+/// same bounds upstream enforces, so a dry run reports what execute would.
+fn parse_delayed_until(raw: &str) -> Result<time::OffsetDateTime, McpError> {
+    let raw = raw.trim();
+    let at = if !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()) {
+        let secs = raw.parse::<i64>().map_err(|e| {
+            McpError::invalid_params(format!("invalid delayed_until '{raw}': {e}"), None)
+        })?;
+        time::OffsetDateTime::from_unix_timestamp(secs).map_err(|e| {
+            McpError::invalid_params(format!("invalid delayed_until '{raw}': {e}"), None)
+        })?
+    } else {
+        time::OffsetDateTime::parse(raw, &time::format_description::well_known::Rfc3339).map_err(
+            |_| {
+                McpError::invalid_params(
+                    format!(
+                        "invalid delayed_until '{raw}': expected Unix seconds or an RFC3339 \
+                         datetime with an offset, e.g. 2026-12-16T09:30:00+08:00"
+                    ),
+                    None,
+                )
+            },
+        )?
+    };
+    let now = time::OffsetDateTime::now_utc();
+    if at <= now {
+        return Err(McpError::invalid_params(
+            format!("delayed_until {} is not in the future", rfc3339_utc(at)),
+            None,
+        ));
+    }
+    if at > now + DELAYED_MAX_AHEAD {
+        return Err(McpError::invalid_params(
+            format!(
+                "delayed_until {} is more than 90 days ahead",
+                rfc3339_utc(at)
+            ),
+            None,
+        ));
+    }
+    Ok(at)
+}
+
+/// `at` as an RFC3339 string in UTC, the form previews and confirmation codes
+/// use, so `1767225600` and `2026-01-01T08:00:00+08:00` approve the same order.
+fn rfc3339_utc(at: time::OffsetDateTime) -> String {
+    at.to_offset(time::UtcOffset::UTC)
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_else(|_| at.unix_timestamp().to_string())
+}
+
+/// The canonical spelling of `value` among `choices`, by the same loose
+/// match the argument normalizer uses (`enum_args::loose_key`); an unknown
+/// value lists the choices.
+fn canonical_choice(field: &str, value: &str, choices: &[&str]) -> Result<String, McpError> {
+    let wanted = loose_key(value);
     choices
         .iter()
-        .find(|c| key(c) == wanted)
+        .find(|c| loose_key(c) == wanted)
         .map(|c| (*c).to_string())
         .ok_or_else(|| {
             McpError::invalid_params(
@@ -1797,11 +2121,20 @@ fn missing_order_fields(p: &SubmitOrderParam) -> Vec<&'static str> {
         .collect()
 }
 
-pub async fn submit_order(
-    mctx: &crate::tools::McpContext,
-    confirm: &Confirmer,
-    p: SubmitOrderParam,
-) -> Result<CallToolResult, McpError> {
+/// Validate a `submit_order` request and build what is sent upstream.
+///
+/// Normalizes `p` in place (enum spellings, the time condition as RFC3339
+/// UTC) so the preview and the confirmation scope show what is sent, and
+/// returns the SDK options with the parsed `delayed_until`.
+fn submit_options(
+    p: &mut SubmitOrderParam,
+) -> Result<
+    (
+        longbridge::trade::SubmitOrderOptions,
+        Option<time::OffsetDateTime>,
+    ),
+    McpError,
+> {
     use longbridge::Decimal;
     use longbridge::trade::{
         OrderSide, OrderType, OutsideRTH, SubmitOrderOptions, TimeInForceType,
@@ -1810,12 +2143,11 @@ pub async fn submit_order(
 
     // Normalize the enum spellings up front ("buy" → "Buy", "lo" → "LO") so
     // the preview, the confirmation scope and the order all use one form.
-    let mut p = p;
-    p.order_type = canonical_choice("order_type", &p.order_type, ORDER_TYPES)?;
-    p.side = canonical_choice("side", &p.side, &["Buy", "Sell"])?;
-    p.time_in_force = canonical_choice("time_in_force", &p.time_in_force, &["Day", "GTC", "GTD"])?;
+    p.order_type = canonical_choice("order_type", &p.order_type, ORDER_TYPE_VALUES)?;
+    p.side = canonical_choice("side", &p.side, SIDE_VALUES)?;
+    p.time_in_force = canonical_choice("time_in_force", &p.time_in_force, TIME_IN_FORCE_VALUES)?;
     if let Some(rth) = p.outside_rth.take() {
-        p.outside_rth = Some(canonical_choice("outside_rth", &rth, OUTSIDE_RTH)?);
+        p.outside_rth = Some(canonical_choice("outside_rth", &rth, OUTSIDE_RTH_VALUES)?);
     }
     let order_type = p
         .order_type
@@ -1832,7 +2164,29 @@ pub async fn submit_order(
         .parse::<TimeInForceType>()
         .map_err(|e| McpError::invalid_params(format!("invalid time_in_force: {e}"), None))?;
 
-    let missing = missing_order_fields(&p);
+    let delayed_until = match p.delayed_until.take() {
+        Some(raw) if !is_delayed_none(&raw) => {
+            let allowed = delayed_order_types(&p.symbol);
+            if !allowed.contains(&p.order_type.as_str()) {
+                return Err(McpError::invalid_params(
+                    format!(
+                        "a {} order on {} cannot be a time-condition order; delayed_until \
+                         supports {} there",
+                        p.order_type,
+                        p.symbol,
+                        allowed.join(", ")
+                    ),
+                    None,
+                ));
+            }
+            let at = parse_delayed_until(&raw)?;
+            p.delayed_until = Some(rfc3339_utc(at));
+            Some(at)
+        }
+        _ => None,
+    };
+
+    let missing = missing_order_fields(p);
     if !missing.is_empty() {
         return Err(McpError::invalid_params(
             format!(
@@ -1890,8 +2244,21 @@ pub async fn submit_order(
         opts = opts.client_request_id(v.clone());
     }
     if let Some(ref v) = p.attached_order_type {
-        opts = opts.attached_params(attached_submit_params(&p, v)?);
+        opts = opts.attached_params(attached_submit_params(p, v)?);
     }
+    if let Some(at) = delayed_until {
+        opts = opts.delayed_until(at);
+    }
+    Ok((opts, delayed_until))
+}
+
+pub async fn submit_order(
+    mctx: &crate::tools::McpContext,
+    confirm: &Confirmer,
+    p: SubmitOrderParam,
+) -> Result<CallToolResult, McpError> {
+    let mut p = p;
+    let (opts, delayed_until) = submit_options(&mut p)?;
 
     let scope = submit_scope(&p);
     // Two-step by design: nothing is placed until the user (through the
@@ -1910,6 +2277,8 @@ pub async fn submit_order(
         "trailing_percent": p.trailing_percent,
         "expire_date": p.expire_date,
         "outside_rth": p.outside_rth,
+        "delayed_until": p.delayed_until,
+        "delayed_until_exchange_time": delayed_until.and_then(|at| exchange_time(at, &p.symbol)),
         "remark": p.remark,
         "client_request_id": p.client_request_id,
         "attached": attached_submit_preview(&p),
@@ -1966,6 +2335,15 @@ pub async fn submit_multileg_order(
         .map_err(|e| McpError::invalid_params(format!("invalid order_type: {e}"), None))?;
     let quantity = Decimal::from_str(&p.submitted_quantity)
         .map_err(|e| McpError::invalid_params(format!("invalid submitted_quantity: {e}"), None))?;
+    let mut p = p;
+    let delayed_until = match p.delayed_until.take() {
+        Some(raw) if !is_delayed_none(&raw) => {
+            let at = parse_delayed_until(&raw)?;
+            p.delayed_until = Some(rfc3339_utc(at));
+            Some(at)
+        }
+        _ => None,
+    };
 
     // The strategy, order type and every leg (symbol and ratio, in order) are
     // part of what the user approves: a code confirmed for one spread must not
@@ -1980,6 +2358,9 @@ pub async fn submit_multileg_order(
     for leg in &p.legs {
         scope = scope.and("leg", &format!("{} x{}", leg.symbol, leg.ratio_quantity));
     }
+    if let Some(ref v) = p.delayed_until {
+        scope = scope.and("delayed", v);
+    }
     let preview = serde_json::json!({
         "action": "submit_multileg_order",
         "strategy": p.strategy,
@@ -1991,6 +2372,9 @@ pub async fn submit_multileg_order(
             "symbol": leg.symbol,
             "ratio_quantity": leg.ratio_quantity,
         })).collect::<Vec<_>>(),
+        "delayed_until": p.delayed_until,
+        "delayed_until_exchange_time": delayed_until
+            .and_then(|at| p.legs.first().and_then(|leg| exchange_time(at, &leg.symbol))),
         "remark": p.remark,
         "client_request_id": p.client_request_id,
     });
@@ -2031,6 +2415,9 @@ pub async fn submit_multileg_order(
     if let Some(ref v) = p.client_request_id {
         opts = opts.client_request_id(v.clone());
     }
+    if let Some(at) = delayed_until {
+        opts = opts.delayed_until(at);
+    }
 
     // Validate everything first, so the dry run reports the same errors a real
     // submit would; nothing is sent until the user approves this exact order.
@@ -2047,11 +2434,20 @@ pub async fn submit_multileg_order(
     }))
 }
 
-pub async fn replace_order(
-    mctx: &crate::tools::McpContext,
-    confirm: &Confirmer,
-    p: ReplaceOrderParam,
-) -> Result<CallToolResult, McpError> {
+/// Validate a `replace_order` request and build what is sent upstream.
+///
+/// Normalizes `p.delayed_until` in place (RFC3339 UTC, or `clear`) so the
+/// preview and the confirmation scope show what is sent, and returns the SDK
+/// options with the new submit time, if one is set.
+fn replace_options(
+    p: &mut ReplaceOrderParam,
+) -> Result<
+    (
+        longbridge::trade::ReplaceOrderOptions,
+        Option<time::OffsetDateTime>,
+    ),
+    McpError,
+> {
     use longbridge::Decimal;
     use longbridge::trade::ReplaceOrderOptions;
     use std::str::FromStr;
@@ -2059,6 +2455,18 @@ pub async fn replace_order(
     let quantity = Decimal::from_str(&p.quantity)
         .map_err(|e| McpError::invalid_params(format!("invalid quantity: {e}"), None))?;
     let mut opts = ReplaceOrderOptions::new(p.order_id.clone(), quantity);
+    let mut new_delayed_at = None;
+    if let Some(raw) = p.delayed_until.take() {
+        if is_delayed_clear(&raw) {
+            opts = opts.clear_delayed_until();
+            p.delayed_until = Some(DELAYED_CLEAR.to_string());
+        } else if !is_delayed_none(&raw) {
+            let at = parse_delayed_until(&raw)?;
+            opts = opts.delayed_until(at);
+            p.delayed_until = Some(rfc3339_utc(at));
+            new_delayed_at = Some(at);
+        }
+    }
     if let Some(ref v) = p.price {
         opts = opts.price(
             Decimal::from_str(v)
@@ -2088,14 +2496,52 @@ pub async fn replace_order(
         })?);
     }
     if p.has_attached_change() {
-        opts = opts.attached_params(attached_replace_params(&p)?);
+        opts = opts.attached_params(attached_replace_params(p)?);
     }
+    Ok((opts, new_delayed_at))
+}
+
+pub async fn replace_order(
+    mctx: &crate::tools::McpContext,
+    confirm: &Confirmer,
+    p: ReplaceOrderParam,
+) -> Result<CallToolResult, McpError> {
+    let mut p = p;
+    let (opts, new_delayed_at) = replace_options(&mut p)?;
     let (ctx, _) = TradeContext::new(mctx.create_config());
     let scope = replace_scope(&p);
     // Two-step by design: nothing changes until the user (through the
     // client) or a quoted confirmation code approves it.
     let preview = if confirm.needs_preview(p.execute.is_some()) {
         let existing = preview_existing_order(mctx, &ctx, &p.order_id, false).await;
+        // A time change needs the order's own price fields; checked here, where
+        // the order's type is known, so the user is not asked to confirm a
+        // replace upstream would refuse.
+        if p.delayed_until.is_some()
+            && let Some(order_type) = existing
+                .get("order_type")
+                .and_then(serde_json::Value::as_str)
+        {
+            let missing =
+                delayed_replace_missing(order_type, p.price.is_some(), p.trigger_price.is_some());
+            if !missing.is_empty() {
+                return Err(McpError::invalid_params(
+                    format!(
+                        "changing delayed_until on this {order_type} order also needs {}: pass \
+                         the order's current values (from current_order / order_detail) to \
+                         keep them",
+                        missing.join(" and ")
+                    ),
+                    None,
+                ));
+            }
+        }
+        let exchange_time = new_delayed_at.and_then(|at| {
+            existing
+                .get("symbol")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|symbol| exchange_time(at, symbol))
+        });
         serde_json::json!({
                 "action": "replace_order",
                 "order_id": p.order_id,
@@ -2106,6 +2552,8 @@ pub async fn replace_order(
                 "new_limit_offset": p.limit_offset,
                 "new_trailing_amount": p.trailing_amount,
                 "new_trailing_percent": p.trailing_percent,
+                "new_delayed_until": p.delayed_until,
+                "new_delayed_until_exchange_time": exchange_time,
                 "attached": attached_replace_preview(&p),
         })
     } else {
@@ -2118,7 +2566,13 @@ pub async fn replace_order(
         return Ok(r);
     }
     ctx.replace_order(opts).await.map_err(Error::longbridge)?;
-    Ok(tool_result("order replaced".to_string()))
+    // Same envelope as the dry run (`dry_run` tells them apart); validates
+    // against `output::OrderActionResult`.
+    tool_json(&serde_json::json!({
+        "dry_run": false,
+        "order_id": p.order_id,
+        "status": "replaced",
+    }))
 }
 
 pub async fn estimate_max_purchase_quantity(
@@ -2710,9 +3164,9 @@ mod tests {
     use time::macros::datetime;
 
     use super::{
-        ExecutionsSource, HistoryExecutionsParam, ORDER_TYPES, ReplaceOrderParam, SubmitOrderParam,
-        UsPages, canonical_choice, collect_us_pages, executions_source, history_range,
-        missing_order_fields, replace_scope, submit_scope,
+        ExecutionsSource, HistoryExecutionsParam, ORDER_TYPE_VALUES, ReplaceOrderParam,
+        SubmitOrderParam, UsPages, canonical_choice, collect_us_pages, executions_source,
+        history_range, missing_order_fields, replace_scope, submit_scope,
     };
 
     use std::collections::HashMap;
@@ -2912,6 +3366,46 @@ mod tests {
             None,
             "another action is unresolved"
         );
+    }
+
+    #[tokio::test]
+    async fn fill_side_failures_are_logged_without_the_upstream_body() {
+        use longbridge::httpclient::HttpClientError;
+
+        use crate::test_support::{UPSTREAM_BODY_MARKER, capture_logs, upstream_error_with_body};
+
+        let fills = v1_us_fills();
+        let ((), logged) = capture_logs(|| async {
+            resolve_fill_sides(
+                &fills,
+                Some(any_query()),
+                |_| async { Err::<UsPages<Value>, _>(upstream_error_with_body()) },
+                |_| -> Ready<Result<Option<OrderSide>, HttpClientError>> {
+                    panic!("no detail lookup runs after a failed order query")
+                },
+            )
+            .await;
+            resolve_fill_sides(
+                &fills,
+                None,
+                |_| -> Ready<Result<UsPages<Value>, HttpClientError>> {
+                    panic!("no order query runs without a query")
+                },
+                |_| async { Err::<Option<OrderSide>, _>(upstream_error_with_body()) },
+            )
+            .await;
+        })
+        .await;
+        assert!(
+            logged.contains("US order query for fill sides failed"),
+            "{logged}"
+        );
+        assert!(
+            logged.contains("US order detail lookup for a fill side failed"),
+            "{logged}"
+        );
+        assert!(logged.contains("trace-log"), "{logged}");
+        assert!(!logged.contains(UPSTREAM_BODY_MARKER), "{logged}");
     }
 
     #[tokio::test]
@@ -3339,7 +3833,7 @@ mod tests {
             .expect("schema must have properties");
         let mut keys: Vec<&str> = props.keys().map(String::as_str).collect();
         keys.sort_unstable();
-        assert_eq!(keys, ["end_at", "start_at", "symbol"]);
+        assert_eq!(keys, ["end_time", "start_time", "symbol"]);
     }
 
     /// Drive `collect_us_pages` over a fake endpoint holding `total` records,
@@ -3467,6 +3961,60 @@ mod tests {
         );
     }
 
+    /// Every value an order parameter's `enum` publishes is one the server
+    /// takes: the SDK parses it, and `submit_order`'s normalization keeps it.
+    #[test]
+    fn every_advertised_order_value_parses() {
+        use longbridge::trade::{
+            AttachedOrderType, MultiLegStrategy, OrderSide, OrderType, OutsideRTH, TimeInForceType,
+        };
+
+        use super::{
+            ATTACHED_ACTIVATE_ORDER_TYPE_VALUES, ATTACHED_ORDER_TYPE_VALUES,
+            MULTI_LEG_ORDER_TYPE_VALUES, MULTI_LEG_STRATEGY_VALUES, OUTSIDE_RTH_VALUES,
+            SIDE_VALUES, TIME_IN_FORCE_VALUES,
+        };
+
+        fn parses<T>(field: &str, values: &[&str])
+        where
+            T: std::str::FromStr + std::fmt::Display,
+        {
+            for value in values {
+                let parsed = value
+                    .parse::<T>()
+                    .unwrap_or_else(|_| panic!("advertised {field} {value} must parse"));
+                assert_eq!(
+                    parsed.to_string(),
+                    *value,
+                    "{field} {value} must parse to its own variant"
+                );
+            }
+        }
+
+        for (field, values) in [
+            ("order_type", ORDER_TYPE_VALUES),
+            ("side", SIDE_VALUES),
+            ("time_in_force", TIME_IN_FORCE_VALUES),
+            ("outside_rth", OUTSIDE_RTH_VALUES),
+        ] {
+            for value in values {
+                assert_eq!(
+                    canonical_choice(field, value, values).as_deref().ok(),
+                    Some(*value),
+                    "advertised {field} {value} must normalize to itself"
+                );
+            }
+        }
+        parses::<OrderType>("order_type", ORDER_TYPE_VALUES);
+        parses::<OrderType>("activate order type", ATTACHED_ACTIVATE_ORDER_TYPE_VALUES);
+        parses::<OrderType>("multi-leg order type", MULTI_LEG_ORDER_TYPE_VALUES);
+        parses::<OrderSide>("side", SIDE_VALUES);
+        parses::<TimeInForceType>("time_in_force", TIME_IN_FORCE_VALUES);
+        parses::<OutsideRTH>("outside_rth", OUTSIDE_RTH_VALUES);
+        parses::<AttachedOrderType>("attached_order_type", ATTACHED_ORDER_TYPE_VALUES);
+        parses::<MultiLegStrategy>("strategy", MULTI_LEG_STRATEGY_VALUES);
+    }
+
     #[test]
     fn canonical_choice_ignores_case_and_lists_choices() {
         assert_eq!(
@@ -3475,12 +4023,12 @@ mod tests {
             "case must not matter"
         );
         assert_eq!(
-            canonical_choice("order_type", "lo", ORDER_TYPES).expect("lo is an order type"),
+            canonical_choice("order_type", "lo", ORDER_TYPE_VALUES).expect("lo is an order type"),
             "LO",
             "order types are upper-cased"
         );
         assert_eq!(
-            canonical_choice("outside_rth", "any time", super::OUTSIDE_RTH)
+            canonical_choice("outside_rth", "any time", super::OUTSIDE_RTH_VALUES)
                 .expect("any time is valid"),
             "ANY_TIME",
             "separators must not matter"
@@ -3691,8 +4239,8 @@ mod ap_output_tests {
     use serde_json::Value;
 
     use super::{
-        ap_account_balance_json, ap_order_detail_json, ap_orders_json, ap_stock_positions_json,
-        risk_assessment_json,
+        ApPage, HistoryOrdersParam, OrderPageParam, TodayOrdersParam, ap_account_balance_json,
+        ap_order_detail_json, ap_orders_json, ap_stock_positions_json, risk_assessment_json,
     };
     use crate::serialize::to_tool_json;
 
@@ -3805,6 +4353,305 @@ mod ap_output_tests {
                 "pi_end_at must stay the raw server number"
             );
         }
+    }
+
+    #[test]
+    fn order_lists_filter_by_side_and_page_for_ap_accounts() {
+        let orders = serde_json::json!([
+            {"order_id": "1", "side": "Buy"},
+            {"order_id": "2", "side": "Sell"},
+            {"order_id": "3", "side": "Buy"},
+            {"order_id": "4", "side": "Buy"},
+        ]);
+        let param: TodayOrdersParam =
+            serde_json::from_value(serde_json::json!({"side": "buy", "page": 2, "page_size": 2}))
+                .expect("order paging params deserialize");
+        assert_eq!(
+            param.page.apply_to_ap(orders.clone()),
+            (
+                serde_json::json!([{"order_id": "4", "side": "Buy"}]),
+                Some(ApPage {
+                    page: 2,
+                    page_size: 2,
+                    total: 3,
+                    has_more: false
+                })
+            ),
+            "side filters before paging, and a cut list reports its page"
+        );
+        let first: TodayOrdersParam = serde_json::from_value(serde_json::json!({"page_size": 3}))
+            .expect("page_size alone deserializes");
+        let (_, paging) = first.page.apply_to_ap(orders.clone());
+        assert_eq!(
+            paging,
+            Some(ApPage {
+                page: 1,
+                page_size: 3,
+                total: 4,
+                has_more: true
+            }),
+            "page_size alone pages from the first page and says more remain"
+        );
+        let all = OrderPageParam::default();
+        assert_eq!(
+            all.apply_to_ap(orders.clone()),
+            (orders.clone(), None),
+            "no filter keeps every order"
+        );
+    }
+
+    #[test]
+    fn us_only_paging_names_are_ignored_for_ap_accounts() {
+        let orders = serde_json::json!([
+            {"order_id": "1", "side": "Buy"},
+            {"order_id": "2", "side": "Sell"},
+        ]);
+        let older: HistoryOrdersParam = serde_json::from_value(serde_json::json!({
+            "start_time": "2026-01-01", "end_time": "2026-01-02",
+            "us_page": 2, "us_limit": 1, "us_action": "Sell"
+        }))
+        .expect("the US-only names still deserialize");
+        assert_eq!(
+            older.page.apply_to_ap(orders.clone()),
+            (orders, None),
+            "on AP every order comes back, unfiltered, as before"
+        );
+        assert_eq!(
+            (older.page.us_page(), older.page.us_page_size()),
+            (Some(2), Some(1)),
+            "the US path still reads us_page and us_limit"
+        );
+        assert_eq!(
+            older.page.us_side(),
+            longbridge::trade::OrderSide::Sell,
+            "the US path still filters by us_action"
+        );
+        let both: HistoryOrdersParam = serde_json::from_value(serde_json::json!({
+            "start_time": "2026-01-01", "end_time": "2026-01-02",
+            "page": 3, "us_page": 2, "side": "Buy", "us_action": "Sell"
+        }))
+        .expect("current and US-only names together deserialize");
+        assert_eq!(both.page.us_page(), Some(3), "page wins over us_page");
+        assert_eq!(
+            both.page.us_side(),
+            longbridge::trade::OrderSide::Buy,
+            "side wins over us_action"
+        );
+    }
+}
+
+#[cfg(test)]
+mod delayed_until_tests {
+    use super::{
+        ReplaceOrderParam, SubmitOrderParam, delayed_order_types, delayed_replace_missing,
+        exchange_time, is_delayed_clear, is_delayed_none, parse_delayed_until, replace_options,
+        rfc3339_utc, submit_options, submit_scope,
+    };
+
+    fn in_three_days() -> i64 {
+        (time::OffsetDateTime::now_utc() + time::Duration::days(3)).unix_timestamp()
+    }
+
+    fn submit(delayed: Option<&str>) -> SubmitOrderParam {
+        let mut v = serde_json::json!({
+            "symbol": "700.HK",
+            "order_type": "lo",
+            "side": "buy",
+            "submitted_quantity": "100",
+            "time_in_force": "day",
+            "submitted_price": "400",
+        });
+        if let Some(d) = delayed {
+            v["delayed_until"] = serde_json::json!(d);
+        }
+        serde_json::from_value(v).expect("the order must deserialize")
+    }
+
+    fn replace(delayed: &str) -> ReplaceOrderParam {
+        serde_json::from_value(serde_json::json!({
+            "order_id": "1",
+            "quantity": "100",
+            "price": "400",
+            "delayed_until": delayed,
+        }))
+        .expect("the replace must deserialize")
+    }
+
+    /// Upstream answers 602001 when a time change leaves out the order's
+    /// price fields (checked on HK and US accounts: LO needs price, MIT needs
+    /// trigger_price); a market order needs neither.
+    #[test]
+    fn a_time_change_names_the_price_fields_it_needs() {
+        assert_eq!(delayed_replace_missing("LO", false, false), ["price"]);
+        assert_eq!(
+            delayed_replace_missing("MIT", true, false),
+            ["trigger_price"]
+        );
+        assert_eq!(
+            delayed_replace_missing("LIT", false, false),
+            ["price", "trigger_price"]
+        );
+        assert!(delayed_replace_missing("LO", true, false).is_empty());
+        assert!(delayed_replace_missing("MIT", false, true).is_empty());
+        assert!(delayed_replace_missing("MO", false, false).is_empty());
+    }
+
+    #[test]
+    fn submit_sends_the_time_it_previews() {
+        let at = in_three_days();
+        let mut p = submit(Some(&at.to_string()));
+        let (opts, parsed) = submit_options(&mut p).expect("a delayed LO must build");
+        let sent = serde_json::to_value(&opts).expect("the options must serialize");
+        assert_eq!(sent["delayed_until"], serde_json::json!(at));
+        assert_eq!(parsed.map(|t| t.unix_timestamp()), Some(at));
+        assert_eq!(
+            p.delayed_until.as_deref(),
+            parsed.map(rfc3339_utc).as_deref(),
+            "the preview shows the time that is sent"
+        );
+
+        for regular in [None, Some("0")] {
+            let mut p = submit(regular);
+            let (opts, parsed) = submit_options(&mut p).expect("a regular LO must build");
+            let sent = serde_json::to_value(&opts).expect("the options must serialize");
+            assert!(sent.get("delayed_until").is_none(), "{regular:?}: {sent}");
+            assert!(parsed.is_none() && p.delayed_until.is_none());
+        }
+    }
+
+    #[test]
+    fn submit_refuses_a_type_the_market_cannot_delay() {
+        let mut p = submit(Some(&in_three_days().to_string()));
+        p.order_type = "TSLPAMT".to_string();
+        let err = submit_options(&mut p).expect_err("a trailing order cannot be delayed");
+        assert!(err.message.contains("time-condition"), "{}", err.message);
+    }
+
+    #[test]
+    fn replace_sends_a_new_time_or_the_clear_marker() {
+        let at = in_three_days();
+        let (opts, parsed) =
+            replace_options(&mut replace(&at.to_string())).expect("a new time must build");
+        let sent = serde_json::to_value(&opts).expect("the options must serialize");
+        assert_eq!(sent["delayed_until"], serde_json::json!(at));
+        assert_eq!(parsed.map(|t| t.unix_timestamp()), Some(at));
+
+        for clear in ["clear", "1"] {
+            let mut p = replace(clear);
+            let (opts, parsed) = replace_options(&mut p).expect("clear must build");
+            let sent = serde_json::to_value(&opts).expect("the options must serialize");
+            assert_eq!(sent["delayed_until"], serde_json::json!(1), "{clear}");
+            assert!(parsed.is_none());
+            assert_eq!(p.delayed_until.as_deref(), Some("clear"));
+        }
+
+        let mut p = replace("0");
+        let (opts, _) = replace_options(&mut p).expect("0 must build");
+        let sent = serde_json::to_value(&opts).expect("the options must serialize");
+        assert!(
+            sent.get("delayed_until").is_none(),
+            "0 keeps the time: {sent}"
+        );
+    }
+
+    #[test]
+    fn the_openapi_zero_and_one_keep_their_meaning() {
+        assert!(is_delayed_none("0"), "0 is a regular order / keep the time");
+        assert!(is_delayed_clear("1"), "1 clears the time on replace");
+        assert!(is_delayed_clear(" Clear "), "clear is case-insensitive");
+        assert!(!is_delayed_none("1767225600"));
+        assert!(!is_delayed_clear("1767225600"));
+    }
+
+    #[test]
+    fn order_types_follow_the_market() {
+        assert!(delayed_order_types("700.HK").contains(&"ELO"));
+        assert!(!delayed_order_types("AAPL.US").contains(&"ELO"));
+        assert!(delayed_order_types("AAPL.US").contains(&"MIT"));
+        assert_eq!(delayed_order_types("BTCUSD.HAS"), &["LO", "MO"]);
+    }
+
+    #[test]
+    fn the_preview_shows_the_exchange_clock() {
+        let at = time::macros::datetime!(2026-12-16 01:30 UTC);
+        assert_eq!(
+            exchange_time(at, "700.HK").as_deref(),
+            Some("2026-12-16T09:30:00+08:00")
+        );
+        // December is EST (UTC-5) in New York.
+        assert_eq!(
+            exchange_time(at, "AAPL.US").as_deref(),
+            Some("2026-12-15T20:30:00-05:00")
+        );
+        assert_eq!(exchange_time(at, "BTCUSD.HAS"), None);
+    }
+
+    fn ahead(days: i64) -> time::OffsetDateTime {
+        time::OffsetDateTime::now_utc() + time::Duration::days(days)
+    }
+
+    #[test]
+    fn unix_seconds_and_rfc3339_name_the_same_time() {
+        let at = ahead(3)
+            .replace_nanosecond(0)
+            .expect("zero nanoseconds is valid");
+        let from_secs = parse_delayed_until(&at.unix_timestamp().to_string())
+            .expect("Unix seconds three days ahead must parse");
+        let hk = at
+            .to_offset(time::macros::offset!(+8))
+            .format(&time::format_description::well_known::Rfc3339)
+            .expect("an RFC3339 datetime must format");
+        let from_rfc = parse_delayed_until(&hk).expect("an RFC3339 datetime must parse");
+        assert_eq!(from_secs, from_rfc, "both spellings must be one instant");
+        assert_eq!(rfc3339_utc(from_secs), rfc3339_utc(from_rfc));
+        assert!(rfc3339_utc(from_rfc).ends_with('Z'), "previews show UTC");
+    }
+
+    #[test]
+    fn past_far_and_malformed_times_are_refused() {
+        let past = ahead(-1).unix_timestamp().to_string();
+        let err = parse_delayed_until(&past).expect_err("a past time must be refused");
+        assert!(err.message.contains("not in the future"), "{}", err.message);
+
+        let far = ahead(91).unix_timestamp().to_string();
+        let err = parse_delayed_until(&far).expect_err("91 days ahead must be refused");
+        assert!(err.message.contains("90 days"), "{}", err.message);
+
+        for raw in ["tomorrow", "2026-12-16", "2026-12-16T09:30:00", ""] {
+            let err =
+                parse_delayed_until(raw).expect_err("a value without an instant must be refused");
+            assert!(
+                err.message.contains("delayed_until"),
+                "{raw}: {}",
+                err.message
+            );
+        }
+    }
+
+    #[test]
+    fn the_confirmation_code_covers_the_submit_time() {
+        let order = |delayed: Option<&str>| -> SubmitOrderParam {
+            let mut v = serde_json::json!({
+                "symbol": "700.HK",
+                "order_type": "LO",
+                "side": "Buy",
+                "submitted_quantity": "100",
+                "time_in_force": "Day",
+                "submitted_price": "400",
+            });
+            if let Some(d) = delayed {
+                v["delayed_until"] = serde_json::json!(d);
+            }
+            serde_json::from_value(v).expect("the order must deserialize")
+        };
+        let plain = submit_scope(&order(None));
+        let first = submit_scope(&order(Some("2026-12-16T01:30:00Z")));
+        let second = submit_scope(&order(Some("2026-12-17T01:30:00Z")));
+        assert_ne!(
+            plain, first,
+            "a code for a regular order must not place a delayed one"
+        );
+        assert_ne!(first, second, "a code for one time must not place another");
     }
 }
 

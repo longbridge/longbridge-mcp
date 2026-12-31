@@ -369,11 +369,13 @@ pub async fn http_post_tool_unix_dropping(
     Ok(success_with_structured(json))
 }
 
-pub async fn http_delete_tool(
+/// DELETE `body` at `path` for its effect, returning the response body with
+/// the base transform applied, for callers that build their own result.
+pub async fn http_delete_value(
     client: &HttpClient,
     path: &str,
     body: serde_json::Value,
-) -> Result<CallToolResult, McpError> {
+) -> Result<serde_json::Value, McpError> {
     let resp: String = client
         .request(Method::DELETE, path)
         .body(Json(body))
@@ -381,7 +383,11 @@ pub async fn http_delete_tool(
         .send()
         .await
         .map_err(|e| Error::longbridge(e.into()))?;
-    result_from_raw_json(&resp)
+    let transformed = transform_json(resp.as_bytes()).map_err(Error::Serialize)?;
+    if transformed.trim().is_empty() {
+        return Ok(serde_json::Value::Null);
+    }
+    serde_json::from_str(&transformed).map_err(|e| Error::Serialize(e).into())
 }
 
 #[cfg(test)]

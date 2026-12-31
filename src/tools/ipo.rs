@@ -26,6 +26,13 @@ fn make_result(json: String) -> CallToolResult {
     }
 }
 
+/// Markets with an IPO channel. Sent unchanged.
+pub const IPO_MARKET_VALUES: &[&str] = &["HK", "US"];
+
+/// The `period` values the upstream IPO profit/loss endpoints take. Sent
+/// unchanged.
+pub const PROFIT_LOSS_PERIOD_VALUES: &[&str] = &["all", "ytd", "1y", "3y"];
+
 fn get_json(r: &CallToolResult) -> &str {
     r.content
         .first()
@@ -39,14 +46,18 @@ pub struct IpoListedParam {
     /// Page number (default: 1)
     pub page: Option<u32>,
     /// Page size (default: 20)
-    pub size: Option<u32>,
+    // Published as `size` before the parameter dictionary.
+    #[serde(alias = "size")]
+    #[schemars(range(min = 1, max = 1000))]
+    pub page_size: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct IpoDetailParam {
     /// Security symbol, e.g. "6871.HK" or "ARM.US"
     pub symbol: String,
-    /// Market: "HK" or "US" (default: inferred from symbol suffix)
+    /// Market. Omit to infer it from the symbol suffix.
+    #[schemars(extend("enum" = IPO_MARKET_VALUES))]
     pub market: Option<String>,
 }
 
@@ -54,14 +65,17 @@ pub struct IpoDetailParam {
 pub struct IpoOrdersParam {
     /// Filter by symbol, e.g. "6871.HK"
     pub symbol: Option<String>,
-    /// Filter by market: "HK" or "US"
+    /// Filter by market.
+    #[schemars(extend("enum" = IPO_MARKET_VALUES))]
     pub market: Option<String>,
     /// Filter by order status
     pub status: Option<String>,
     /// Page number (default: 1)
     pub page: Option<u32>,
     /// Page size (default: 20)
-    pub size: Option<u32>,
+    #[schemars(range(min = 1, max = 1000))]
+    #[serde(alias = "size")]
+    pub page_size: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -72,12 +86,15 @@ pub struct IpoOrderDetailParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct IpoProfitLossParam {
-    /// Period filter: "all", "ytd", "1y", "3y" (default: "all")
+    /// Period filter: `ytd` is the year to date, `1y` / `3y` trailing years.
+    #[schemars(extend("enum" = PROFIT_LOSS_PERIOD_VALUES, "default" = "all"))]
     pub period: Option<String>,
     /// Page number (default: 1)
     pub page: Option<u32>,
     /// Page size (default: 20)
-    pub size: Option<u32>,
+    #[schemars(range(min = 1, max = 1000))]
+    #[serde(alias = "size")]
+    pub page_size: Option<u32>,
 }
 
 /// One market's half of a combined HK + US IPO list.
@@ -193,7 +210,7 @@ pub async fn ipo_listed(
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
     let page_str = p.page.unwrap_or(1).to_string();
-    let size_str = p.size.unwrap_or(20).to_string();
+    let size_str = p.page_size.unwrap_or(20).to_string();
     let params = [("page", page_str.as_str()), ("size", size_str.as_str())];
     let (hk, us) = tokio::join!(
         ipo_market(&client, "/v1/ipo/listed", &params),
@@ -326,7 +343,7 @@ pub async fn ipo_orders(
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
     let page_str = p.page.unwrap_or(1).to_string();
-    let size_str = p.size.unwrap_or(20).to_string();
+    let size_str = p.page_size.unwrap_or(20).to_string();
 
     let mut active_params: Vec<(&str, &str)> = Vec::new();
     if let Some(ref sym) = p.symbol {
@@ -369,7 +386,7 @@ pub async fn ipo_profit_loss(
     let client = mctx.create_http_client();
     let period = p.period.as_deref().unwrap_or("all").to_string();
     let page_str = p.page.unwrap_or(1).to_string();
-    let size_str = p.size.unwrap_or(20).to_string();
+    let size_str = p.page_size.unwrap_or(20).to_string();
     let summary_params = [("period", period.as_str())];
     let items_params = [
         ("period", period.as_str()),
@@ -389,6 +406,23 @@ pub async fn ipo_profit_loss(
 #[cfg(test)]
 mod shape_tests {
     use super::*;
+
+    #[test]
+    fn ipo_listed_accepts_size_for_page_size() {
+        let p: IpoListedParam = serde_json::from_value(serde_json::json!({"size": 5}))
+            .expect("size must still deserialize");
+        assert_eq!(p.page_size, Some(5), "size fills page_size");
+    }
+
+    #[test]
+    fn every_advertised_ipo_market_is_a_market() {
+        for market in IPO_MARKET_VALUES {
+            assert!(
+                parse::parse_market(market).is_ok(),
+                "advertised market {market} must parse"
+            );
+        }
+    }
 
     fn denied() -> McpError {
         McpError::internal_error(

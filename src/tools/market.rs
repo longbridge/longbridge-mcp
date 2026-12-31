@@ -7,29 +7,32 @@ use rmcp::schemars::JsonSchema;
 use rmcp::serde::{Deserialize, Serialize};
 
 use crate::error::Error;
-use crate::serialize::{convert_unix_paths, transform_json};
+use crate::serialize::{convert_unix_paths, drop_keys, strip_trailing_zeros, transform_json};
 use crate::tools::support::exchange_time::{localize_result, localize_tool_output};
 use crate::tools::support::http_client::{
-    http_get_tool, http_get_tool_dropping, http_get_tool_trimming_zeros, http_get_tool_unix,
-    http_get_tool_unix_dropping,
+    http_get_tool, http_get_tool_trimming_zeros, http_get_tool_unix, http_get_tool_unix_dropping,
+    http_get_value, value_result,
 };
+use crate::tools::support::parse::{MARKET_VALUES, hk_or_us_symbol};
+use crate::tools::support::response_limit::MAX_RESPONSE_BYTES;
 use crate::tools::support::tolerant::{tolerant_option_csv, tolerant_option_usize};
 use crate::tools::tool_json;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SymbolParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct BrokerHoldingDetailParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// Number of brokers to return, largest holding first. Defaults to 50
     /// (~230 bytes each); a stock can have 400+.
     #[serde(default, deserialize_with = "tolerant_option_usize")]
     #[schemars(extend("default" = 50))]
+    #[schemars(range(min = 1, max = 2000))]
     pub count: Option<usize>,
 }
 
@@ -58,17 +61,19 @@ fn top_broker_holdings(value: &mut serde_json::Value, count: usize) {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct AnomalyParam {
-    /// Market code: HK, US, CN, SG
+    /// Market code.
+    #[schemars(extend("enum" = MARKET_VALUES))]
     pub market: String,
     /// Filter to a specific symbol, e.g. "700.HK" or "AAPL.US"
     pub symbol: Option<String>,
     /// Number of results to return (default: 50, max: 100)
+    #[schemars(range(min = 1, max = 100))]
     pub count: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct BrokerHoldingDailyParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// Broker participant number
     pub broker_id: String,
@@ -76,20 +81,56 @@ pub struct BrokerHoldingDailyParam {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct BrokerHoldingParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
-    /// Period: "rct_1" (1 day, default), "rct_5" (5 days), "rct_20" (20 days), "rct_60" (60 days)
+    /// Window: `rct_N` is the last N days.
+    #[schemars(extend("enum" = BROKER_HOLDING_PERIOD_VALUES, "default" = "rct_1"))]
     pub period: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct AhPremiumParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
-    /// K-line period: "1m", "5m", "15m", "30m", "60m", "day" (default), "week", "month", "year"
+    /// K-line period. `60m` is one hour.
+    #[schemars(extend("enum" = AH_PREMIUM_PERIOD_VALUES, "default" = "day"))]
     pub period: Option<String>,
     /// Number of K-lines to return (default: 100)
+    #[schemars(range(min = 1, max = 1000))]
     pub count: Option<u32>,
+}
+
+/// The `period` values `broker_holding` forwards upstream as its `type`.
+pub const BROKER_HOLDING_PERIOD_VALUES: &[&str] = &["rct_1", "rct_5", "rct_20", "rct_60"];
+
+/// The `period` values [`ah_premium_line_type`] maps, most used first.
+pub const AH_PREMIUM_PERIOD_VALUES: &[&str] = &[
+    "day", "week", "month", "1m", "5m", "15m", "30m", "60m", "year",
+];
+
+/// The upstream `line_type` of an `ah_premium` period. Any other period is
+/// refused with the accepted values, rather than quietly read as a day.
+fn ah_premium_line_type(period: &str) -> Result<&'static str, McpError> {
+    Ok(match period {
+        "1m" => "1",
+        "5m" => "5",
+        "15m" => "15",
+        "30m" => "30",
+        "60m" => "60",
+        "day" => "1000",
+        "week" => "2000",
+        "month" => "3000",
+        "year" => "4000",
+        other => {
+            return Err(McpError::invalid_params(
+                format!(
+                    "invalid period: '{other}', expected one of: {}",
+                    AH_PREMIUM_PERIOD_VALUES.join(", ")
+                ),
+                None,
+            ));
+        }
+    })
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -199,17 +240,7 @@ pub async fn ah_premium(
     p: AhPremiumParam,
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
-    let line_type = match p.period.as_deref().unwrap_or("day") {
-        "1m" => "1",
-        "5m" => "5",
-        "15m" => "15",
-        "30m" => "30",
-        "60m" => "60",
-        "week" => "2000",
-        "month" => "3000",
-        "year" => "4000",
-        _ => "1000", // day
-    };
+    let line_type = ah_premium_line_type(p.period.as_deref().unwrap_or("day"))?;
     let count_str = p.count.unwrap_or(100).to_string();
     let result = http_get_tool_unix_dropping(
         &client,
@@ -362,15 +393,160 @@ pub async fn constituent(
     }
 
     let client = mctx.create_http_client();
-    // Per-constituent noise: `intro` (long blurb), `market` (derivable from
-    // symbol), constant `delay`/`trade_status`.
-    http_get_tool_dropping(
+    let mut value = http_get_value(
         &client,
         "/v1/quote/index-constituents",
-        &[("symbol", p.symbol.as_str())],
-        &["intro", "market", "delay", "trade_status"],
+        &constituent_query(&p.symbol),
     )
-    .await
+    .await?;
+    // Per-constituent noise: `intro` (long blurb), `market` (derivable from
+    // symbol), constant `delay`/`trade_status`.
+    drop_keys(&mut value, &["intro", "market", "delay", "trade_status"]);
+    fit_constituents(&mut value);
+    value_result(&value)
+}
+
+/// Most constituents `constituent` asks upstream for. Upstream pages
+/// `/v1/quote/index-constituents` with `offset`/`limit` and returns only 20
+/// without them (`.NDX.US`: 20 of 101). Probed in production: the limit is
+/// honoured with no cap seen (`.IXIC.US` returns all 3377 at 5000). 520 covers
+/// the S&P 500 (~503), and that many rows fit in the slimmest row form even
+/// with English names longer than the S&P average (~63 bytes a row); a
+/// broader index keeps its largest 520.
+const CONSTITUENT_LIMIT: &str = "520";
+
+/// The `/v1/quote/index-constituents` query, as the Longbridge CLI sends it
+/// (`longbridge-terminal`, `cli/quote.rs` `cmd_constituent`): `offset`,
+/// `limit`, `indicator` (the sort key, `ConstituentSort::as_indicator` in
+/// `cli/mod.rs`: 1 change, 2 price, 3 turnover, 4 inflow, 5 turnover rate,
+/// 6 market cap) and `order` (`ConstituentOrder::as_indicator`: 0 descending,
+/// 1 ascending). Largest market cap first, so a capped or trimmed list keeps
+/// the members that weigh most. The SDK (`MarketContext::constituent`)
+/// sends only `symbol`, which returns upstream's default first page of 20.
+fn constituent_query(symbol: &str) -> Vec<(&str, &str)> {
+    vec![
+        ("symbol", symbol),
+        ("offset", "0"),
+        ("limit", CONSTITUENT_LIMIT),
+        ("indicator", "6"),
+        ("order", "0"),
+    ]
+}
+
+/// A count upstream sends as a JSON number or a numeric string.
+fn count_of(value: Option<&serde_json::Value>) -> Option<u64> {
+    match value? {
+        serde_json::Value::Number(n) => n.as_u64(),
+        serde_json::Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+}
+
+/// Bytes a constituent list may take. The size limit
+/// (`response_limit::limit_with`) measures only the result text;
+/// `structuredContent` is rebuilt from that text afterwards and `_meta` is
+/// not counted. That text is this value re-serialized after the tool returns
+/// (`iso_dates`, redundant counter-id removal), so the 2,000 bytes of headroom
+/// keep a list sized here clear of the generic trimmer even if the
+/// re-serialization comes out slightly longer.
+const CONSTITUENT_BYTE_BUDGET: usize = MAX_RESPONSE_BYTES - 2_000;
+
+/// Row fields kept, in order of preference, when the full rows (~234 bytes
+/// each in production) do not fit: about 80 and 57 bytes per row with English
+/// names. Measured on production `.SPX.US` (499 rows): full 157 KB, the first
+/// set 39 KB, the second 28 KB.
+const CONSTITUENT_SLIM_FIELDS: &[&[&str]] = &[
+    &["symbol", "name", "last_done", "chg"],
+    &["symbol", "name", "chg"],
+];
+
+/// Serialized size of `value`, in bytes.
+fn json_len(value: &serde_json::Value) -> usize {
+    serde_json::to_string(value).map_or(usize::MAX, |s| s.len())
+}
+
+/// Keeps an index's constituent list under the result limit, so it is never
+/// cut by the generic trimmer, and marks what is missing.
+///
+/// - Rows that fit are left whole. Otherwise every row keeps the first field
+///   set of [`CONSTITUENT_SLIM_FIELDS`] that fits, named in `row_fields`.
+/// - If even the slimmest rows do not fit (long, e.g. CJK, names), the
+///   largest-market-cap prefix that fits is kept and `size_capped: true` set.
+/// - `upstream_capped: true` when upstream sent fewer rows than `total` (an
+///   index over [`CONSTITUENT_LIMIT`] members).
+/// - `returned`, set last, is the number of rows actually in `stocks`, present
+///   whenever it is below `total`.
+fn fit_constituents(value: &mut serde_json::Value) {
+    let Some(received) = value
+        .get("stocks")
+        .and_then(serde_json::Value::as_array)
+        .map(Vec::len)
+    else {
+        return;
+    };
+    let total = count_of(value.get("total"));
+    let below_total = |n: usize| total.is_some_and(|t| (n as u64) < t);
+    let upstream_capped = below_total(received);
+    if upstream_capped && let Some(map) = value.as_object_mut() {
+        map.insert("upstream_capped".to_owned(), true.into());
+    }
+
+    if json_len(value) > CONSTITUENT_BYTE_BUDGET {
+        let full = value["stocks"].as_array().cloned().unwrap_or_default();
+        for fields in CONSTITUENT_SLIM_FIELDS {
+            let rows: Vec<serde_json::Value> = full
+                .iter()
+                .map(|row| {
+                    let kept = fields
+                        .iter()
+                        .filter_map(|f| row.get(*f).map(|v| ((*f).to_owned(), v.clone())))
+                        .collect::<serde_json::Map<_, _>>();
+                    serde_json::Value::Object(kept)
+                })
+                .collect();
+            value["stocks"] = serde_json::Value::Array(rows);
+            strip_trailing_zeros(&mut value["stocks"]);
+            value["row_fields"] = serde_json::json!(fields);
+            if json_len(value) <= CONSTITUENT_BYTE_BUDGET {
+                break;
+            }
+        }
+    }
+
+    // Bytes `"returned":N` adds when `n` rows are below `total`.
+    let returned_len = |n: usize| {
+        if below_total(n) {
+            r#","returned":"#.len() + n.to_string().len()
+        } else {
+            0
+        }
+    };
+    let kept = value["stocks"].as_array().map_or(0, Vec::len);
+    // Only once every slim tier was tried and the rows, with their markers,
+    // still do not fit: keep the largest prefix that does, reserving room for
+    // the markers added below.
+    if json_len(value) + returned_len(kept) > CONSTITUENT_BYTE_BUDGET
+        && let Some(rows) = value["stocks"].as_array()
+    {
+        let markers = r#","returned":99999,"size_capped":true"#.len();
+        let mut used = json_len(value) - json_len(&value["stocks"]) + 2 + markers;
+        let keep = rows
+            .iter()
+            .take_while(|row| {
+                used += json_len(row) + 1;
+                used <= CONSTITUENT_BYTE_BUDGET
+            })
+            .count();
+        if let Some(rows) = value["stocks"].as_array_mut() {
+            rows.truncate(keep);
+        }
+        value["size_capped"] = true.into();
+    }
+
+    let returned = value["stocks"].as_array().map_or(0, Vec::len);
+    if below_total(returned) || value.get("size_capped").is_some() {
+        value["returned"] = returned.into();
+    }
 }
 
 /// Fetch an ETF's asset allocation via the SDK `FundamentalContext`.
@@ -395,16 +571,49 @@ async fn etf_asset_allocation(
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct IndustryRankParam {
-    /// Market: "US" | "HK" | "SG" | "CN"
+    /// Market code.
+    #[schemars(extend("enum" = MARKET_VALUES))]
     pub market: String,
-    /// Ranking indicator (default: "0"):
-    ///   "0" = 领涨行业, "1" = 今日走势, "2" = 行业人气, "3" = 市值,
-    ///   "4" = 营收, "5" = 营收增长率, "6" = 净利润, "7" = 净利润增长率
+    /// What to rank industries by: `leading` is the top gainers, `trend` today's
+    /// move, `popularity` investor attention.
+    #[schemars(extend("enum" = INDUSTRY_RANK_INDICATOR_VALUES, "default" = "leading"))]
     pub indicator: Option<String>,
     /// Number of results to return (default: returns all)
-    pub limit: Option<String>,
-    /// Sort type: "0" = 单级 (default) | "1" = 多层
+    #[serde(default, deserialize_with = "tolerant_option_usize")]
+    #[schemars(range(min = 1, max = 1000))]
+    pub limit: Option<usize>,
+    /// `single_level` ranks one level of industries; `multi_level` ranks the
+    /// industry hierarchy.
+    #[schemars(extend("enum" = INDUSTRY_RANK_SORT_TYPE_VALUES, "default" = "single_level"))]
     pub sort_type: Option<String>,
+}
+
+/// The `indicator` names `industry_rank` advertises, in the order of their
+/// upstream codes `0`–`7`.
+pub const INDUSTRY_RANK_INDICATOR_VALUES: &[&str] = &[
+    "leading",
+    "trend",
+    "popularity",
+    "market_cap",
+    "revenue",
+    "revenue_growth",
+    "net_income",
+    "net_income_growth",
+];
+
+/// The `sort_type` names `industry_rank` advertises, in the order of their
+/// upstream codes `0`–`1`.
+pub const INDUSTRY_RANK_SORT_TYPE_VALUES: &[&str] = &["single_level", "multi_level"];
+
+/// The upstream code of a readable name: its position in `names`
+/// (case-insensitive). Anything else, such as the numeric code itself, is
+/// forwarded as given.
+fn upstream_code(names: &[&str], value: &str) -> String {
+    let wanted = value.trim().to_ascii_lowercase();
+    names
+        .iter()
+        .position(|name| *name == wanted)
+        .map_or_else(|| value.trim().to_string(), |code| code.to_string())
 }
 
 pub async fn industry_rank(
@@ -412,16 +621,22 @@ pub async fn industry_rank(
     p: IndustryRankParam,
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
-    let indicator = p.indicator.unwrap_or_else(|| "0".to_string());
-    let sort_type = p.sort_type.unwrap_or_else(|| "0".to_string());
+    let indicator = upstream_code(
+        INDUSTRY_RANK_INDICATOR_VALUES,
+        p.indicator.as_deref().unwrap_or("0"),
+    );
+    let sort_type = upstream_code(
+        INDUSTRY_RANK_SORT_TYPE_VALUES,
+        p.sort_type.as_deref().unwrap_or("0"),
+    );
     let mut params: Vec<(&str, &str)> = vec![
         ("market", p.market.as_str()),
         ("indicator", indicator.as_str()),
         ("sort_type", sort_type.as_str()),
     ];
-    let limit = p.limit.unwrap_or_default();
-    if !limit.is_empty() {
-        params.push(("limit", limit.as_str()));
+    let limit = p.limit.map(|limit| limit.to_string());
+    if let Some(limit) = limit.as_deref() {
+        params.push(("limit", limit));
     }
     // Use the raw HTTP response so the industry `symbol` (`IN00258.US`) and the
     // leading stock's fields reach the caller untouched by `transform_json`'s
@@ -448,11 +663,37 @@ pub async fn industry_rank(
     // 市值) was requested. Drop the empty-string fields; they are re-added
     // automatically when an indicator actually populates them.
     crate::serialize::strip_empty_strings(&mut data);
+    flatten_blank_industry_groups(&mut data);
     let out = serde_json::to_string(&data).map_err(crate::error::Error::Serialize)?;
-    let structured = serde_json::from_str::<serde_json::Value>(&out).ok();
-    let mut res = rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(out)]);
-    res.structured_content = structured;
-    Ok(res)
+    Ok(rmcp::model::CallToolResult::success(vec![
+        rmcp::model::ContentBlock::text(out),
+    ]))
+}
+
+/// Replace each blank group in `items` (no `symbol`, after empty strings are
+/// stripped) by the rows under its `lists`. A single-level ranking comes back
+/// as one such group holding every industry, so without this `items` has one
+/// row with no symbol to pass on. Real groups (multi-level sectors) stay.
+fn flatten_blank_industry_groups(data: &mut serde_json::Value) {
+    let Some(items) = data
+        .get_mut("items")
+        .and_then(serde_json::Value::as_array_mut)
+    else {
+        return;
+    };
+    let mut flat = Vec::with_capacity(items.len());
+    for mut item in items.drain(..) {
+        let blank = item.get("symbol").is_none_or(serde_json::Value::is_null);
+        match item.get_mut("lists").map(serde_json::Value::take) {
+            Some(serde_json::Value::Array(rows)) if blank => flat.extend(rows),
+            Some(rows) => {
+                item["lists"] = rows;
+                flat.push(item);
+            }
+            None => flat.push(item),
+        }
+    }
+    *items = flat;
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -462,7 +703,9 @@ pub struct ShortTradesParam {
     /// Query cutoff timestamp in seconds (pass current timestamp for latest data)
     pub last_timestamp: String,
     /// Page size: 1–100 (default: 20)
-    pub page_size: Option<String>,
+    #[serde(default, deserialize_with = "tolerant_option_usize")]
+    #[schemars(range(min = 1, max = 100))]
+    pub page_size: Option<usize>,
 }
 
 pub async fn short_trades(
@@ -470,8 +713,8 @@ pub async fn short_trades(
     p: ShortTradesParam,
 ) -> Result<CallToolResult, McpError> {
     let client = mctx.create_http_client();
-    let page_size = p.page_size.unwrap_or_else(|| "20".to_string());
-    let is_hk = p.symbol.to_uppercase().ends_with(".HK");
+    let page_size = p.page_size.unwrap_or(20).to_string();
+    let is_hk = hk_or_us_symbol(&p.symbol)?;
     let path = if is_hk {
         "/v1/quote/short-trades/hk"
     } else {
@@ -592,19 +835,23 @@ fn next_params_schema(_: &mut rmcp::schemars::SchemaGenerator) -> rmcp::schemars
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct StockEventsParam {
-    /// Market filter: markets to include, as a comma-separated string ("HK,US")
-    /// or an array (["HK", "US"]). Supported values: "HK", "US", "CN", "SG".
-    /// Omit to return all markets.
+    /// Markets to include. Omit to return all markets.
     #[serde(default, deserialize_with = "tolerant_option_csv")]
+    #[schemars(extend(
+        "type" = "array",
+        "items" = {"type": "string", "enum": MARKET_VALUES},
+        "maxItems" = 4,
+        "uniqueItems" = true
+    ))]
     pub markets: Option<String>,
-    /// Sort order (default: "2"):
-    ///   "0" = by time (most recent first)
-    ///   "1" = by price change magnitude (largest move first)
-    ///   "2" = by popularity (most-viewed first)
+    /// Sort order: `popularity` is most viewed first, `change` the largest price
+    /// move first, `time` the most recent first.
+    #[schemars(extend("enum" = TOP_MOVERS_SORT_VALUES, "default" = "popularity"))]
     pub sort: Option<String>,
     /// Date to query in "YYYY-MM-DD" format. Omit for today's movers.
     pub date: Option<String>,
     /// Number of events to return per page (default: 10, max: 100)
+    #[schemars(range(min = 1, max = 100))]
     pub limit: Option<u32>,
     /// Pagination cursor from previous response next_params field.
     /// Pass the entire next_params object returned by the previous call to get the next page.
@@ -614,6 +861,30 @@ pub struct StockEventsParam {
     pub next_params: Option<TopMoversNextParams>,
 }
 
+/// The `sort` names `top_movers` advertises.
+pub const TOP_MOVERS_SORT_VALUES: &[&str] = &["popularity", "change", "time"];
+
+/// The upstream sort code of a `top_movers` `sort`: a readable name or the
+/// numeric code itself (`0`–`2`). Anything else is refused with the accepted
+/// values, rather than quietly sorted by popularity.
+fn top_movers_sort(sort: Option<&str>) -> Result<u32, McpError> {
+    let Some(sort) = sort.map(str::trim) else {
+        return Ok(2);
+    };
+    match sort.to_ascii_lowercase().as_str() {
+        "popularity" | "2" => Ok(2),
+        "change" | "1" => Ok(1),
+        "time" | "0" => Ok(0),
+        _ => Err(McpError::invalid_params(
+            format!(
+                "invalid sort: '{sort}', expected one of: {}",
+                TOP_MOVERS_SORT_VALUES.join(", ")
+            ),
+            None,
+        )),
+    }
+}
+
 pub async fn top_movers(
     mctx: &crate::tools::McpContext,
     p: StockEventsParam,
@@ -621,7 +892,7 @@ pub async fn top_movers(
     let client = mctx.create_http_client();
     // ~2.6KB per event: 20 was ~51KB, past one tool result.
     let limit = p.limit.unwrap_or(10);
-    let sort: u32 = p.sort.as_deref().unwrap_or("2").parse().unwrap_or(2);
+    let sort = top_movers_sort(p.sort.as_deref())?;
     let markets: Vec<serde_json::Value> = p
         .markets
         .as_deref()
@@ -709,11 +980,14 @@ pub struct RankListParam {
     /// The "ib_" prefix is stripped from rank_categories keys and added back automatically.
     /// A key without a market suffix (e.g. "hot_all") gets one from `market`.
     pub key: String,
-    /// Market override: "US" | "HK" | "CN" | "SG".
-    /// The key's market suffix wins (e.g. "hot_all-hk" → HK); otherwise defaults to "US".
+    /// Market override. The key's market suffix wins (e.g. "hot_all-hk" → HK).
+    #[schemars(extend("enum" = MARKET_VALUES, "default" = "US"))]
     pub market: Option<String>,
     /// Number of results to return (default: 20; capped by the board's own length, typically 50)
-    pub size: Option<u32>,
+    // Published as `size` before the parameter dictionary.
+    #[serde(alias = "size")]
+    #[schemars(range(min = 1, max = 100))]
+    pub limit: Option<u32>,
     /// Whether to include related news articles (default: false)
     pub need_article: Option<bool>,
 }
@@ -726,8 +1000,8 @@ pub async fn rank_list(
     let need_article = p.need_article.unwrap_or(false).to_string();
     let (key, key_market) = rank_key_and_market(&p.key, p.market.as_deref());
     // The endpoint takes no page-size parameter and always returns its full
-    // board (e.g. 50 rows), so `size` is applied here after the fetch.
-    let size = p.size.unwrap_or(20) as usize;
+    // board (e.g. 50 rows), so `limit` is applied here after the fetch.
+    let size = p.limit.unwrap_or(20) as usize;
     let raw: String = client
         .request(Method::GET, "/v1/quote/market/rank/list")
         .query_params(vec![
@@ -833,9 +1107,399 @@ fn trim_rank_list_rows(value: &mut serde_json::Value) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn constituent_asks_upstream_for_every_member_up_to_the_limit() {
+        let query = constituent_query(".NDX.US");
+        let get = |key: &str| {
+            query
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| *v)
+                .unwrap_or_else(|| panic!("query must carry {key}"))
+        };
+        assert_eq!(get("symbol"), ".NDX.US", "symbol is forwarded");
+        assert_eq!(get("offset"), "0", "starts at the first member");
+        assert_eq!(
+            get("limit"),
+            CONSTITUENT_LIMIT,
+            "without a limit upstream returns only 20"
+        );
+        assert_eq!(get("indicator"), "6", "largest market cap first");
+    }
+
+    #[test]
+    fn constituent_marks_an_upstream_cap() {
+        for total in [serde_json::json!(3377), serde_json::json!("3377")] {
+            let mut value = serde_json::json!({"total": total, "stocks": [{"symbol": "AAPL.US"}]});
+            fit_constituents(&mut value);
+            assert_eq!(value["returned"], 1, "returned counts stocks");
+            assert_eq!(value["upstream_capped"], true, "fewer stocks than total");
+            assert!(
+                value.get("truncated").is_none(),
+                "not the generic marker's name"
+            );
+            assert!(value.get("size_capped").is_none(), "nothing cut to fit");
+        }
+    }
+
+    #[test]
+    fn constituent_leaves_a_complete_list_unmarked() {
+        let complete = serde_json::json!({"total": "1", "stocks": [{"symbol": "AAPL.US"}]});
+        let mut value = complete.clone();
+        fit_constituents(&mut value);
+        assert_eq!(value, complete, "a complete list is unchanged");
+        let etf = serde_json::json!({"info": []});
+        let mut value = etf.clone();
+        fit_constituents(&mut value);
+        assert_eq!(value, etf, "an ETF allocation is unchanged");
+    }
+
+    /// An index response of `n` rows shaped like production's (~234 bytes per
+    /// row) with the given symbol and name per row.
+    fn constituent_rows(n: usize, row: impl Fn(usize) -> (String, String)) -> serde_json::Value {
+        let stocks: Vec<serde_json::Value> = (0..n)
+            .map(|i| {
+                let (symbol, name) = row(i);
+                serde_json::json!({
+                    "symbol": symbol,
+                    "name": name,
+                    "last_done": "1234.560",
+                    "prev_close": "1220.120",
+                    "chg": "-0.0123",
+                    "inflow": "-21258315",
+                    "balance": "4460035088",
+                    "amount": "12929927",
+                    "total_shares": "14532182000",
+                    "circulating_shares": "14507516901",
+                    "tags": ["Top Mkt Cap"],
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "total": n, "rise_num": 250, "fall_num": 240, "flat_num": 13, "stocks": stocks
+        })
+    }
+
+    /// Names longer than the S&P 500's average (11.7 bytes).
+    fn english_row(i: usize) -> (String, String) {
+        (format!("Z{i:03}.US"), format!("Example Corp {i:03}"))
+    }
+
+    #[test]
+    fn an_s_and_p_sized_constituent_list_fits_whole() {
+        let mut value = constituent_rows(503, english_row);
+        let full = json_len(&value);
+        assert!(full > MAX_RESPONSE_BYTES, "full rows overflow: {full}");
+        fit_constituents(&mut value);
+        assert!(
+            json_len(&value) <= CONSTITUENT_BYTE_BUDGET,
+            "503 slimmed rows fit: {}",
+            json_len(&value)
+        );
+        let stocks = value["stocks"].as_array().expect("stocks");
+        assert_eq!(stocks.len(), 503, "every member is kept");
+        assert!(
+            stocks.iter().all(|row| row.get("symbol").is_some()
+                && row.get("name").is_some()
+                && row.get("chg").is_some()
+                && row.get("total_shares").is_none()),
+            "rows keep the essentials only"
+        );
+        assert!(value["row_fields"].is_array(), "the kept fields are named");
+        assert!(value.get("returned").is_none(), "nothing is missing");
+        assert_eq!(value["total"], 503, "totals are untouched");
+    }
+
+    #[test]
+    fn a_full_request_of_english_rows_fits_whole() {
+        let limit: usize = CONSTITUENT_LIMIT.parse().expect("a number");
+        let mut value = constituent_rows(limit, english_row);
+        fit_constituents(&mut value);
+        assert_eq!(
+            value["stocks"].as_array().map(Vec::len),
+            Some(limit),
+            "CONSTITUENT_LIMIT rows fit in the slimmest form"
+        );
+        assert!(value.get("size_capped").is_none(), "no row cut to fit");
+    }
+
+    #[test]
+    fn long_cjk_names_are_cut_to_fit_and_counted() {
+        let mut value = constituent_rows(520, |i| {
+            (
+                format!("{:06}.SH", 600_000 + i),
+                format!("中华人民共和国测试股份有限公司{i}"),
+            )
+        });
+        fit_constituents(&mut value);
+        let text = serde_json::to_string(&value).expect("serializes");
+        assert!(
+            text.len() <= CONSTITUENT_BYTE_BUDGET,
+            "the result fits the budget: {}",
+            text.len()
+        );
+        let kept = value["stocks"].as_array().map_or(0, Vec::len);
+        assert!(kept > 0 && kept < 520, "some rows are cut: {kept}");
+        assert_eq!(
+            value["returned"], kept,
+            "returned is the rows actually kept"
+        );
+        assert_eq!(value["size_capped"], true, "cut to fit is marked");
+        assert!(value.get("upstream_capped").is_none(), "upstream sent all");
+        assert_eq!(
+            value["stocks"][0]["symbol"], "600000.SH",
+            "the largest (first) members are kept"
+        );
+    }
+
+    #[test]
+    fn a_list_just_under_the_budget_is_not_cut() {
+        // Full rows that fit with less room to spare than the markers take.
+        let mut value = constituent_rows(120, english_row);
+        value.as_object_mut().expect("object").remove("total");
+        let gap = CONSTITUENT_BYTE_BUDGET - json_len(&value);
+        let padded = "x".repeat(gap - 10);
+        value["stocks"][0]["name"] = format!("Example Corp 000{padded}").into();
+        assert!(
+            json_len(&value) > CONSTITUENT_BYTE_BUDGET - 36
+                && json_len(&value) <= CONSTITUENT_BYTE_BUDGET,
+            "within the marker window: {}",
+            json_len(&value)
+        );
+        let before = value.clone();
+        fit_constituents(&mut value);
+        assert_eq!(value, before, "a list that fits is neither slimmed nor cut");
+    }
+
+    #[test]
+    fn a_size_capped_list_without_total_still_counts_its_rows() {
+        let mut value = constituent_rows(520, |i| {
+            (
+                format!("{:06}.SH", 600_000 + i),
+                format!("中华人民共和国测试股份有限公司{i}"),
+            )
+        });
+        value.as_object_mut().expect("object").remove("total");
+        fit_constituents(&mut value);
+        assert_eq!(value["size_capped"], true, "rows were cut to fit");
+        let kept = value["stocks"].as_array().map_or(0, Vec::len);
+        assert_eq!(
+            value["returned"], kept,
+            "returned is written without a total"
+        );
+        assert!(json_len(&value) <= CONSTITUENT_BYTE_BUDGET, "still fits");
+    }
+
+    #[test]
+    fn a_constituent_list_that_fits_keeps_its_full_rows() {
+        let mut value = constituent_rows(101, english_row);
+        let before = value.clone();
+        fit_constituents(&mut value);
+        assert_eq!(value, before, "an NDX-sized list is returned whole");
+    }
+
+    #[test]
+    fn rank_list_accepts_size_for_limit() {
+        let p: super::RankListParam =
+            serde_json::from_value(serde_json::json!({"key": "hot_all-us", "size": 5}))
+                .expect("size must still deserialize");
+        assert_eq!(p.limit, Some(5), "size fills limit");
+    }
+
     use super::{
-        hoist_intraday_prev_closes, rank_key_and_market, top_broker_holdings, trade_status_label,
+        AH_PREMIUM_PERIOD_VALUES, CONSTITUENT_BYTE_BUDGET, CONSTITUENT_LIMIT,
+        INDUSTRY_RANK_INDICATOR_VALUES, INDUSTRY_RANK_SORT_TYPE_VALUES, MAX_RESPONSE_BYTES,
+        TOP_MOVERS_SORT_VALUES, ah_premium_line_type, constituent_query, fit_constituents,
+        flatten_blank_industry_groups, hoist_intraday_prev_closes, json_len, rank_key_and_market,
+        top_broker_holdings, top_movers_sort, trade_status_label, upstream_code,
     };
+
+    #[test]
+    fn every_advertised_ah_premium_period_maps_to_its_line_type() {
+        let expected = ["1000", "2000", "3000", "1", "5", "15", "30", "60", "4000"];
+        assert_eq!(
+            AH_PREMIUM_PERIOD_VALUES.len(),
+            expected.len(),
+            "one line type per advertised period"
+        );
+        for (period, line_type) in AH_PREMIUM_PERIOD_VALUES.iter().zip(expected) {
+            assert_eq!(
+                ah_premium_line_type(period).expect("an advertised period maps"),
+                line_type,
+                "period {period} must map to line_type {line_type}"
+            );
+        }
+        for period in ["1h", "1M", "daily"] {
+            let error = ah_premium_line_type(period).expect_err("an unknown period is refused");
+            assert!(
+                error.message.contains("expected one of: day, week"),
+                "{period}: {}",
+                error.message
+            );
+        }
+    }
+
+    #[test]
+    fn industry_rank_flattens_the_blank_group_of_a_single_level_ranking() {
+        let mut data = serde_json::json!({"items": [
+            {"lists": [{"symbol": "IN1.US", "name": "A"}, {"symbol": "IN2.US", "name": "B"}]}
+        ]});
+        flatten_blank_industry_groups(&mut data);
+        assert_eq!(
+            data["items"],
+            serde_json::json!([{"symbol": "IN1.US", "name": "A"}, {"symbol": "IN2.US", "name": "B"}]),
+            "the industries become the items"
+        );
+
+        let mut sectors = serde_json::json!({"items": [
+            {"symbol": "S1.HK", "name": "Tech", "lists": [{"symbol": "IN3.HK"}]}
+        ]});
+        let before = sectors.clone();
+        flatten_blank_industry_groups(&mut sectors);
+        assert_eq!(sectors, before, "a real sector group keeps its rows");
+    }
+
+    #[test]
+    fn industry_rank_maps_readable_names_and_keeps_codes() {
+        let indicators: Vec<String> = INDUSTRY_RANK_INDICATOR_VALUES
+            .iter()
+            .map(|name| upstream_code(INDUSTRY_RANK_INDICATOR_VALUES, name))
+            .collect();
+        assert_eq!(
+            indicators,
+            ["0", "1", "2", "3", "4", "5", "6", "7"],
+            "indicator names must map to codes 0-7 in order"
+        );
+        assert_eq!(
+            upstream_code(INDUSTRY_RANK_INDICATOR_VALUES, "Market_Cap"),
+            "3",
+            "names are case-insensitive"
+        );
+        for code in ["0", "3", "7"] {
+            assert_eq!(
+                upstream_code(INDUSTRY_RANK_INDICATOR_VALUES, code),
+                code,
+                "a numeric indicator code is forwarded as given"
+            );
+        }
+        assert_eq!(
+            upstream_code(INDUSTRY_RANK_SORT_TYPE_VALUES, "single_level"),
+            "0",
+            "single_level is sort_type 0"
+        );
+        assert_eq!(
+            upstream_code(INDUSTRY_RANK_SORT_TYPE_VALUES, "multi_level"),
+            "1",
+            "multi_level is sort_type 1"
+        );
+        assert_eq!(
+            upstream_code(INDUSTRY_RANK_SORT_TYPE_VALUES, "1"),
+            "1",
+            "a numeric sort_type code is forwarded as given"
+        );
+    }
+
+    #[test]
+    fn size_params_take_integers_or_numeric_strings() {
+        for limit in [serde_json::json!(5), serde_json::json!("5")] {
+            let p: super::IndustryRankParam =
+                serde_json::from_value(serde_json::json!({"market": "US", "limit": limit}))
+                    .expect("industry_rank limit deserializes");
+            assert_eq!(p.limit, Some(5), "limit {limit} is the integer 5");
+        }
+        for page_size in [serde_json::json!(30), serde_json::json!("30")] {
+            let p: super::ShortTradesParam = serde_json::from_value(serde_json::json!({
+                "symbol": "AAPL.US", "last_timestamp": "0", "page_size": page_size
+            }))
+            .expect("short_trades page_size deserializes");
+            assert_eq!(
+                p.page_size,
+                Some(30),
+                "page_size {page_size} is the integer 30"
+            );
+        }
+        for (tool, param, max) in [
+            ("industry_rank", "limit", 1000),
+            ("short_trades", "page_size", 100),
+        ] {
+            let schema = tool_schema(tool);
+            let property = &schema["properties"][param];
+            assert_eq!(
+                property["type"], "integer",
+                "{tool}.{param} is published as an integer: {property}"
+            );
+            assert_eq!(
+                property["maximum"], max,
+                "{tool}.{param} publishes its maximum"
+            );
+        }
+    }
+
+    #[test]
+    fn top_movers_markets_schema_is_an_array_without_a_null_default() {
+        let schema = tool_schema("top_movers");
+        let markets = &schema["properties"]["markets"];
+        assert_eq!(markets["type"], "array", "markets is an array: {markets}");
+        assert!(
+            markets.get("default").is_none(),
+            "a null default contradicts type array: {markets}"
+        );
+        let p: super::StockEventsParam =
+            serde_json::from_value(serde_json::json!({"markets": ["hk", "US"]}))
+                .expect("an array of markets deserializes");
+        assert_eq!(
+            p.markets.as_deref(),
+            Some("hk,US"),
+            "an array is read as a list"
+        );
+        let p: super::StockEventsParam =
+            serde_json::from_value(serde_json::json!({})).expect("markets may be omitted");
+        assert_eq!(p.markets, None, "no markets means all markets");
+    }
+
+    fn tool_schema(name: &str) -> serde_json::Value {
+        let tool = crate::tools::all_tools_full_cached()
+            .iter()
+            .find(|tool| tool.name == name)
+            .expect("the tool is registered");
+        serde_json::Value::Object((*tool.input_schema).clone())
+    }
+
+    #[test]
+    fn top_movers_sort_maps_readable_names_and_keeps_codes() {
+        let codes: Vec<u32> = TOP_MOVERS_SORT_VALUES
+            .iter()
+            .map(|name| top_movers_sort(Some(name)).expect("an advertised sort maps"))
+            .collect();
+        assert_eq!(codes, [2, 1, 0], "sort names must map to their codes");
+        assert_eq!(
+            top_movers_sort(None).expect("no sort is the default"),
+            2,
+            "default is popularity"
+        );
+        assert_eq!(
+            top_movers_sort(Some("Time")).expect("case does not matter"),
+            0,
+            "names are case-insensitive"
+        );
+        for (code, expected) in [("0", 0), ("1", 1), ("2", 2)] {
+            assert_eq!(
+                top_movers_sort(Some(code)).expect("a numeric code maps"),
+                expected,
+                "numeric sort code {code} is still accepted"
+            );
+        }
+        for unknown in ["hot", "3"] {
+            let error = top_movers_sort(Some(unknown)).expect_err("an unknown sort is refused");
+            assert!(
+                error
+                    .message
+                    .contains("expected one of: popularity, change, time"),
+                "{unknown}: {}",
+                error.message
+            );
+        }
+    }
 
     #[test]
     fn top_broker_holdings_keeps_the_largest_holders() {
@@ -995,6 +1659,21 @@ mod tests {
             v,
             serde_json::json!({ "klines": [] }),
             "empty input is unchanged"
+        );
+    }
+
+    /// The labels `market_status` can return are the ones its schema lists.
+    #[test]
+    fn trade_status_labels_are_the_published_enum() {
+        use crate::tools::output::market::MARKET_TRADE_STATUS_VALUES;
+        let mut labels: Vec<&str> = (-10..=10_000).map(trade_status_label).collect();
+        labels.sort_unstable();
+        labels.dedup();
+        let mut published = MARKET_TRADE_STATUS_VALUES.to_vec();
+        published.sort_unstable();
+        assert_eq!(
+            labels, published,
+            "the schema's enum must be exactly the labels the SDK produces"
         );
     }
 

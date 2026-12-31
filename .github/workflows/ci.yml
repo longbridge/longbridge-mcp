@@ -25,14 +25,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@nightly
+      # Pinned: nightly-2026-12-18 (rustc 781473635, 2026-12-17) fails to
+      # compile poem 3.1.12, pulled in by longbridge-oauth, with E0477
+      # ("dyn DynEndpoint ... does not fulfill the required lifetime"). This
+      # is the last nightly main passed with. Move it forward once a newer
+      # nightly compiles poem again (`cargo +nightly clippy` locally), and
+      # update the toolchain named in CLAUDE.md with it.
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: nightly-2026-12-15
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
 
       - name: Format
-        run: cargo +nightly fmt --check
+        run: cargo fmt --check
 
       - name: Clippy
         run: cargo clippy --all-features --all-targets -- -D warnings

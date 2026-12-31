@@ -218,30 +218,39 @@ fn shape_coupon(card: &mut Value, with_terms: bool) {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct RewardRecordsParam {
-    /// Reward type filter: "cash", "gift", "coupon" or "task" (default: all)
+    /// Reward type filter. Omit for all types.
+    #[schemars(extend("enum" = KIND_VALUES))]
     pub kind: Option<String>,
-    /// Issued on or after this date (yyyy-mm-dd or RFC3339); with start/end the tool pages through the history itself
-    pub start: Option<String>,
+    /// Issued on or after this date (yyyy-mm-dd or RFC3339); with start_time/end_time the tool pages through the history itself
+    #[serde(alias = "start")]
+    pub start_time: Option<String>,
     /// Issued on or before this date (yyyy-mm-dd or RFC3339)
-    pub end: Option<String>,
-    /// Page number (default: 1; ignored when start or end is given)
+    #[serde(alias = "end")]
+    pub end_time: Option<String>,
+    /// Page number (default: 1; ignored when start_time or end_time is given)
     pub page: Option<u32>,
     /// Page size (default: 20, max 50)
-    pub size: Option<u32>,
+    #[schemars(range(min = 1, max = 50))]
+    #[serde(alias = "size")]
+    pub page_size: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CouponsParam {
-    /// "valid" (not yet expired, default) or "expired"
+    /// Validity filter: `valid` is every card not yet expired (unused, in use
+    /// or used).
+    #[schemars(extend("enum" = COUPON_STATUS_VALUES, "default" = "valid"))]
     pub status: Option<String>,
-    /// Card type filter, e.g. "commission", "platform_fee_deduct", "stock", "quote", "cash" (default: all)
+    /// Card type filter, as `coupons` rows report it in `card_type` (e.g. "commission"); omit for all.
     pub card_type: Option<String>,
     /// Include each card's full terms of use (`description`, `detail`); default false returns a short description only
     pub with_terms: Option<bool>,
     /// Page number (default: 1)
     pub page: Option<u32>,
     /// Page size (default: 20, max 50)
-    pub size: Option<u32>,
+    #[schemars(range(min = 1, max = 50))]
+    #[serde(alias = "size")]
+    pub page_size: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -316,6 +325,13 @@ fn shape_reward(record: &RewardRecord) -> Option<Value> {
     Some(row)
 }
 
+/// The `kind` values `reward_type_code` maps. `prize` and `card` are
+/// accepted aliases of `gift` and `coupon`.
+pub const KIND_VALUES: &[&str] = &["cash", "coupon", "gift", "task"];
+
+/// The `status` values `expired_requested` maps.
+pub const COUPON_STATUS_VALUES: &[&str] = &["valid", "expired"];
+
 /// Map the `kind` parameter to the reward type filter.
 fn reward_type_code(kind: Option<&str>) -> Result<Option<RewardType>, McpError> {
     match kind.map(|k| k.trim().to_ascii_lowercase()).as_deref() {
@@ -354,12 +370,12 @@ pub async fn reward_records(
     let ctx = mctx.create_asset_context();
     let reward_type = reward_type_code(p.kind.as_deref())?;
     let start = p
-        .start
+        .start_time
         .as_deref()
         .map(parse::parse_rfc3339_hong_kong)
         .transpose()?;
     let end = p
-        .end
+        .end_time
         .as_deref()
         .map(parse::parse_rfc3339_end_hong_kong)
         .transpose()?;
@@ -369,7 +385,7 @@ pub async fn reward_records(
     } else {
         (
             p.page.unwrap_or(1).max(1),
-            p.size.unwrap_or(20).clamp(1, 50),
+            p.page_size.unwrap_or(20).clamp(1, 50),
         )
     };
     let page_size_i32 = i32::try_from(page_size).unwrap_or(50);
@@ -548,7 +564,7 @@ pub async fn coupons(
     let page = p.page.unwrap_or(1).max(1);
     let mut options = GetCouponsOptions::new()
         .page(page as i32)
-        .page_size(p.size.unwrap_or(20).clamp(1, 50) as i32)
+        .page_size(p.page_size.unwrap_or(20).clamp(1, 50) as i32)
         .expired(expired);
     if let Some(t) = p
         .card_type
@@ -868,6 +884,22 @@ mod tests {
             "real coupon id"
         );
         assert!(!is_coupon_id("493082"), "bank card id");
+    }
+
+    #[test]
+    fn every_advertised_kind_and_status_maps() {
+        for kind in KIND_VALUES {
+            assert!(
+                reward_type_code(Some(kind)).is_ok_and(|t| t.is_some()),
+                "advertised kind {kind} must map to a reward type"
+            );
+        }
+        for status in COUPON_STATUS_VALUES {
+            assert!(
+                expired_requested(Some(status)).is_ok(),
+                "advertised status {status} must parse"
+            );
+        }
     }
 
     #[test]

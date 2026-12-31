@@ -7,14 +7,29 @@ use rmcp::serde::Deserialize;
 
 use crate::tools::support::confirm::{Confirmer, Decision};
 use crate::tools::support::dry_run::Scope;
-use crate::tools::support::http_client::{http_get_tool, http_get_tool_unix, http_post_tool};
+use crate::tools::support::http_client::{
+    http_get_tool, http_get_tool_unix, http_post_tool, http_post_value,
+};
 use crate::tools::support::tolerant::{
     tolerant_option_bool, tolerant_option_u32, tolerant_vec_string,
 };
+use crate::tools::tool_json;
+
+/// The plan statuses the upstream API takes, as the SDK's `DCAStatus` spells
+/// them. Sent unchanged.
+pub const STATUS_VALUES: &[&str] = &["Active", "Suspended", "Finished"];
+
+/// The investment frequencies the upstream API takes, as the SDK's
+/// `DCAFrequency` spells them, most used first. Sent unchanged.
+pub const FREQUENCY_VALUES: &[&str] = &["Monthly", "Weekly", "Daily", "Fortnightly"];
+
+/// The trading days a weekly plan can invest on. Sent unchanged.
+pub const DAY_OF_WEEK_VALUES: &[&str] = &["Mon", "Tue", "Wed", "Thu", "Fri"];
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct DcaListParam {
-    /// Filter by status: Active, Suspended, Finished. Omit to return all.
+    /// Filter by plan status. Omit to return all.
+    #[schemars(extend("enum" = STATUS_VALUES))]
     pub status: Option<String>,
     /// Filter by symbol, e.g. "AAPL.US". Omit to return all plans.
     pub symbol: Option<String>,
@@ -23,6 +38,7 @@ pub struct DcaListParam {
     pub page: Option<u32>,
     /// Records per page (default 20)
     #[serde(default, deserialize_with = "tolerant_option_u32")]
+    #[schemars(range(min = 1, max = 1000))]
     pub limit: Option<u32>,
 }
 
@@ -32,12 +48,15 @@ pub struct DcaCreateParam {
     pub symbol: String,
     /// Amount to invest per cycle, e.g. "100"
     pub amount: String,
-    /// Investment frequency: Daily, Weekly, Monthly
+    /// Investment frequency. `Fortnightly` is every two weeks.
+    #[schemars(extend("enum" = FREQUENCY_VALUES))]
     pub frequency: String,
-    /// Day of week for Weekly frequency: Mon, Tue, Wed, Thu, Fri
+    /// Day of week for Weekly or Fortnightly plans.
+    #[schemars(extend("enum" = DAY_OF_WEEK_VALUES))]
     pub day_of_week: Option<String>,
     /// Day of month for Monthly frequency (1-28)
     #[serde(default, deserialize_with = "tolerant_option_u32")]
+    #[schemars(range(min = 1, max = 28))]
     pub day_of_month: Option<u32>,
     /// Allow margin financing (default false)
     #[serde(default, deserialize_with = "tolerant_option_bool")]
@@ -60,12 +79,15 @@ pub struct DcaUpdateParam {
     pub plan_id: String,
     /// New investment amount per cycle
     pub amount: Option<String>,
-    /// New investment frequency: Daily, Weekly, Monthly
+    /// New investment frequency. `Fortnightly` is every two weeks.
+    #[schemars(extend("enum" = FREQUENCY_VALUES))]
     pub frequency: Option<String>,
-    /// Day of week for Weekly frequency: Mon, Tue, Wed, Thu, Fri
+    /// Day of week for Weekly or Fortnightly plans.
+    #[schemars(extend("enum" = DAY_OF_WEEK_VALUES))]
     pub day_of_week: Option<String>,
     /// Day of month for Monthly frequency (1-28)
     #[serde(default, deserialize_with = "tolerant_option_u32")]
+    #[schemars(range(min = 1, max = 28))]
     pub day_of_month: Option<u32>,
     /// Allow margin financing
     #[serde(default, deserialize_with = "tolerant_option_bool")]
@@ -107,6 +129,7 @@ pub struct DcaHistoryParam {
     pub page: Option<u32>,
     /// Records per page (default 20)
     #[serde(default, deserialize_with = "tolerant_option_u32")]
+    #[schemars(range(min = 1, max = 1000))]
     pub limit: Option<u32>,
 }
 
@@ -120,6 +143,7 @@ pub struct DcaStatsParam {
 pub struct DcaCheckParam {
     /// Security symbols to check, e.g. ["AAPL.US", "TSLA.US"]
     #[serde(deserialize_with = "tolerant_vec_string")]
+    #[schemars(extend("maxItems" = 500))]
     pub symbols: Vec<String>,
 }
 
@@ -147,11 +171,41 @@ pub async fn dca_list(
     .await
 }
 
+/// Refuses a day field that the frequency does not use: `day_of_month` goes
+/// with Monthly only, `day_of_week` with Weekly or Fortnightly. A field the
+/// plan ignores would otherwise look accepted.
+fn check_schedule(
+    frequency: Option<&str>,
+    day_of_week: Option<&str>,
+    day_of_month: Option<u32>,
+) -> Result<(), McpError> {
+    let Some(frequency) = frequency else {
+        return Ok(());
+    };
+    let frequency = frequency.trim().to_ascii_lowercase();
+    if day_of_month.is_some() && frequency != "monthly" {
+        return Err(McpError::invalid_params(
+            format!(
+                "day_of_month applies to Monthly plans only, not {frequency}; use day_of_week for Weekly or Fortnightly"
+            ),
+            None,
+        ));
+    }
+    if day_of_week.is_some() && !matches!(frequency.as_str(), "weekly" | "fortnightly") {
+        return Err(McpError::invalid_params(
+            format!("day_of_week applies to Weekly or Fortnightly plans only, not {frequency}"),
+            None,
+        ));
+    }
+    Ok(())
+}
+
 pub async fn dca_create(
     mctx: &crate::tools::McpContext,
     confirm: &Confirmer,
     p: DcaCreateParam,
 ) -> Result<CallToolResult, McpError> {
+    check_schedule(Some(&p.frequency), p.day_of_week.as_deref(), p.day_of_month)?;
     let allow_margin = if p.allow_margin.unwrap_or(false) {
         1
     } else {
@@ -191,6 +245,11 @@ pub async fn dca_update(
     confirm: &Confirmer,
     p: DcaUpdateParam,
 ) -> Result<CallToolResult, McpError> {
+    check_schedule(
+        p.frequency.as_deref(),
+        p.day_of_week.as_deref(),
+        p.day_of_month,
+    )?;
     let mut body = serde_json::json!({ "plan_id": p.plan_id });
 
     if let Some(ref amount) = p.amount {
@@ -267,7 +326,14 @@ async fn toggle(
     }
     let client = mctx.create_http_client();
     let body = serde_json::json!({ "plan_id": p.plan_id, "status": status });
-    http_post_tool(&client, "/v1/dailycoins/toggle", body).await
+    http_post_value(&client, "/v1/dailycoins/toggle", body, None, &[], &[], &[]).await?;
+    // Built here rather than passed through, so it always validates against
+    // `output::account::DcaStatusResult`.
+    tool_json(&serde_json::json!({
+        "dry_run": false,
+        "plan_id": p.plan_id,
+        "status": status,
+    }))
 }
 
 /// A plan request body with the tool's own parameter names, for the preview a
@@ -351,6 +417,55 @@ pub async fn dca_check(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The values are sent unchanged, so each must be a spelling the SDK's
+    /// own wire enums use.
+    #[test]
+    fn day_fields_must_match_the_frequency() {
+        use super::check_schedule;
+        assert!(
+            check_schedule(Some("Monthly"), None, Some(15)).is_ok(),
+            "monthly day"
+        );
+        assert!(
+            check_schedule(Some("Weekly"), Some("Mon"), None).is_ok(),
+            "weekly day"
+        );
+        assert!(
+            check_schedule(Some("Fortnightly"), Some("Fri"), None).is_ok(),
+            "fortnightly day"
+        );
+        assert!(
+            check_schedule(None, Some("Mon"), Some(3)).is_ok(),
+            "update without frequency"
+        );
+        assert!(
+            check_schedule(Some("Weekly"), None, Some(15)).is_err(),
+            "weekly with a month day"
+        );
+        assert!(
+            check_schedule(Some("Monthly"), Some("Mon"), None).is_err(),
+            "monthly with a weekday"
+        );
+        assert!(
+            check_schedule(Some("Daily"), Some("Mon"), None).is_err(),
+            "daily with a weekday"
+        );
+    }
+
+    #[test]
+    fn every_advertised_frequency_and_status_is_an_sdk_spelling() {
+        use longbridge::dca::{DCAFrequency, DCAStatus};
+
+        for value in FREQUENCY_VALUES {
+            serde_json::from_value::<DCAFrequency>(serde_json::json!(value))
+                .unwrap_or_else(|e| panic!("advertised frequency {value} must parse: {e}"));
+        }
+        for value in STATUS_VALUES {
+            serde_json::from_value::<DCAStatus>(serde_json::json!(value))
+                .unwrap_or_else(|e| panic!("advertised status {value} must parse: {e}"));
+        }
+    }
 
     fn body(amount: &str) -> serde_json::Value {
         serde_json::json!({

@@ -1,0 +1,12 @@
+[
+  "write_confirmation:create_watchlist_group",
+  "write_confirmation:delete_watchlist_group",
+  "write_confirmation:sharelist_add",
+  "write_confirmation:sharelist_create",
+  "write_confirmation:sharelist_delete",
+  "write_confirmation:sharelist_remove",
+  "write_confirmation:sharelist_sort",
+  "write_confirmation:topic_create",
+  "write_confirmation:topic_create_reply",
+  "write_confirmation:update_watchlist_group"
+]

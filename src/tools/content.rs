@@ -14,18 +14,19 @@ use crate::tools::tool_json;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SymbolParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct NewsParam {
-    /// Security symbol, e.g. "700.HK". Use the canonical form — a padded code like "00700.HK" returns an empty record, not an error.
+    /// Security symbol, e.g. "700.HK".
     pub symbol: String,
     /// Number of articles to return, newest first. Defaults to 20 (~700 bytes
     /// each); the upstream returns about 50.
     #[serde(default, deserialize_with = "tolerant_option_usize")]
     #[schemars(extend("default" = 20))]
+    #[schemars(range(min = 1, max = 50))]
     pub count: Option<usize>,
 }
 
@@ -38,6 +39,9 @@ pub struct TopicIdParam {
     pub topic_id: String,
 }
 
+/// Every `topic_type` `topic_create` accepts.
+pub const TOPIC_TYPE_VALUES: &[&str] = &["post", "article"];
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct TopicCreateParam {
     /// Topic title. Required when topic_type is "article", optional for "post".
@@ -46,8 +50,10 @@ pub struct TopicCreateParam {
     pub body: String,
     /// Related security symbols, e.g. ["700.HK", "TSLA.US"] (max 10).
     #[serde(default, deserialize_with = "tolerant_option_vec_string")]
+    #[schemars(extend("maxItems" = 10))]
     pub symbols: Option<Vec<String>>,
-    /// Topic type: "post" (default, plain text) or "article" (Markdown, title required).
+    /// Topic type: `post` (default, plain text) or `article` (Markdown, title required).
+    #[schemars(extend("enum" = TOPIC_TYPE_VALUES, "default" = "post"))]
     pub topic_type: Option<String>,
 }
 
@@ -70,9 +76,11 @@ pub struct TopicRepliesParam {
     #[schemars(extend("default" = 1))]
     pub page: Option<i32>,
     /// Records per page, 1-50 (default: 20).
-    #[serde(default, deserialize_with = "tolerant_option_i32")]
+    // Published as `size` before the parameter dictionary.
+    #[serde(alias = "size", default, deserialize_with = "tolerant_option_i32")]
     #[schemars(extend("default" = 20))]
-    pub size: Option<i32>,
+    #[schemars(range(min = 1, max = 50))]
+    pub page_size: Option<i32>,
 }
 
 pub async fn news(
@@ -145,6 +153,34 @@ fn tolerant_id_string<'de, D: rmcp::serde::Deserializer<'de>>(d: D) -> Result<St
     }
 }
 
+/// Whether the news detail endpoint said the article does not exist: 1901107
+/// (content missing or deleted) or a 400 whose message is "news not found".
+fn is_news_not_found(err: &longbridge::httpclient::HttpClientError) -> bool {
+    match err {
+        longbridge::httpclient::HttpClientError::OpenApi { code: 1901107, .. } => true,
+        longbridge::httpclient::HttpClientError::OpenApi {
+            code: 400, message, ..
+        } => message.to_ascii_lowercase().contains("not found"),
+        _ => false,
+    }
+}
+
+/// A news id that resolves to no article. Lists and search can hand out an
+/// article that is taken down or replaced by a later version before its detail
+/// is read, so this is not an argument error: retrying the id, or a shortened
+/// form of it, cannot help (`recoverable: none`).
+fn news_not_found(id: i64) -> McpError {
+    McpError::resource_not_found(
+        format!(
+            "news article {id} is not available: it may have been removed or merged into \
+             another article since it was listed. Do not retry this id or a shortened form \
+             of it; take another article from a fresh news / news_search call, or tell the \
+             user it is no longer available."
+        ),
+        Some(serde_json::json!({ "error_code": "news_not_found" })),
+    )
+}
+
 /// `GET /v1/content/news/{id}` — one article's full detail. This endpoint is
 /// not part of the language SDKs, so it is called through the signed raw HTTP
 /// client.
@@ -164,27 +200,18 @@ pub async fn news_detail(
         .response::<Json<serde_json::Value>>()
         .send()
         .await
-        .map_err(|e| match &e {
-            // 1901107: content does not exist or has been deleted — the
-            // caller's id was wrong, not a server fault.
-            longbridge::httpclient::HttpClientError::OpenApi { code: 1901107, .. } => {
-                McpError::invalid_params(
-                    format!("news article {id} not found; get a valid id from news/news_search"),
-                    None,
-                )
+        .map_err(|e| {
+            if is_news_not_found(&e) {
+                news_not_found(id)
+            } else {
+                Error::longbridge(e.into()).into()
             }
-            _ => Error::longbridge(e.into()).into(),
         })?;
     // The tool declares an outputSchema, so it must return a structured
     // object — never a bare `null` if the payload is missing `item`.
     let item = &resp.0["item"];
     if !item.is_object() {
-        // The id didn't resolve to an article — that's the caller's input,
-        // not a server fault, so signal it as such.
-        return Err(McpError::invalid_params(
-            format!("news article {id} not found; get a valid id from news/news_search"),
-            None,
-        ));
+        return Err(news_not_found(id));
     }
     let mut item = item.clone();
     // Rewrite `[st]…#Name.HK[/st]` ticker markup to the readable ticker, and
@@ -236,7 +263,7 @@ pub async fn topic_replies(
     let ctx = ContentContext::new(mctx.create_config());
     let opts = longbridge::content::ListTopicRepliesOptions {
         page: p.page,
-        size: p.size,
+        size: p.page_size,
     };
     let result = ctx
         .list_topic_replies(p.topic_id, opts)
@@ -286,6 +313,14 @@ pub async fn topic_create_reply(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn topic_replies_accepts_size_for_page_size() {
+        let p: super::TopicRepliesParam =
+            serde_json::from_value(serde_json::json!({"topic_id": "1", "size": "5"}))
+                .expect("size must still deserialize");
+        assert_eq!(p.page_size, Some(5), "size fills page_size");
+    }
+
     /// `news` passes the upstream items through, so fields the upstream adds
     /// (the `content_via`/`source*` citation fields) reach callers unchanged;
     /// `published_at` becomes RFC3339 and the list is newest first.
@@ -344,6 +379,76 @@ mod tests {
                 "2026-10-16T01:41:16Z",
                 "2026-10-16T01:15:11Z"
             ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod news_not_found_tests {
+    use longbridge::httpclient::HttpClientError;
+
+    use super::{is_news_not_found, news_not_found};
+
+    fn openapi(code: i32, message: &str) -> HttpClientError {
+        HttpClientError::OpenApi {
+            code,
+            message: message.to_owned(),
+            trace_id: String::new(),
+        }
+    }
+
+    #[test]
+    fn upstream_not_found_answers_are_recognised() {
+        assert!(
+            is_news_not_found(&openapi(1901107, "content not exist")),
+            "1901107"
+        );
+        assert!(
+            is_news_not_found(&openapi(400, "news not found")),
+            "400 news not found"
+        );
+        assert!(
+            !is_news_not_found(&openapi(400, "invalid request")),
+            "other 400s stay as they are"
+        );
+        assert!(
+            !is_news_not_found(&openapi(500, "news not found")),
+            "only 400 / 1901107"
+        );
+    }
+
+    #[test]
+    fn not_found_is_terminal_and_says_why() {
+        let err = news_not_found(307_397_794);
+        assert_ne!(
+            err.code,
+            rmcp::model::ErrorCode::INVALID_PARAMS,
+            "not an argument error"
+        );
+        assert!(err.message.contains("307397794"), "names the id");
+        assert!(
+            err.message.contains("shortened"),
+            "warns against truncating the id"
+        );
+        assert_eq!(
+            err.data.as_ref().expect("data")["error_code"],
+            "news_not_found",
+            "stable code"
+        );
+    }
+
+    #[test]
+    fn envelope_tells_the_model_not_to_retry() {
+        let result = crate::tools::tool_error("news_detail", &news_not_found(307_397_794));
+        let text = serde_json::to_value(&result.content[0]).expect("content")["text"]
+            .as_str()
+            .expect("text")
+            .to_owned();
+        let envelope: serde_json::Value = serde_json::from_str(&text).expect("envelope json");
+        assert_eq!(envelope["recoverable"], "none", "terminal, not fix_params");
+        assert_eq!(
+            envelope["error_code"], "news_not_found",
+            "stable error code"
         );
     }
 }

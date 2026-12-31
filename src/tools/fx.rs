@@ -30,7 +30,7 @@ const DEFAULT_BASE_URL: &str = "https://api.frankfurter.dev/v1";
 /// self-hosted Frankfurter instance where the public host is unreachable.
 const BASE_URL_ENV: &str = "LONGBRIDGE_MCP_FX_URL";
 
-/// Longest `start`..`end` span accepted, in days. Keeps a time series within a
+/// Longest `start_date`..`end_date` span accepted, in days. Keeps a time series within a
 /// size an LLM can usefully read.
 const MAX_RANGE_DAYS: i64 = 366;
 
@@ -42,14 +42,20 @@ const MAX_SERIES_CURRENCIES: usize = 5;
 const MIN_DATE: Date = date!(1999 - 01 - 04);
 
 /// Currencies the ECB currently publishes reference rates for (Frankfurter's
-/// `/currencies`). Checked locally because the upstream answers an unknown code
+/// `/currencies`), most used first: the published `enum` of `base` and
+/// `currencies`. Checked locally because the upstream answers an unknown code
 /// with a bare `not found`, which gives a caller nothing to correct. Retired
 /// codes (e.g. RUB, HRK) are left out even though old dates carry them.
-const SUPPORTED_CURRENCIES: &[&str] = &[
-    "AUD", "BRL", "CAD", "CHF", "CNY", "CZK", "DKK", "EUR", "GBP", "HKD", "HUF", "IDR", "ILS",
-    "INR", "ISK", "JPY", "KRW", "MXN", "MYR", "NOK", "NZD", "PHP", "PLN", "RON", "SEK", "SGD",
-    "THB", "TRY", "USD", "ZAR",
+pub const CURRENCY_VALUES: &[&str] = &[
+    "USD", "HKD", "CNY", "EUR", "JPY", "GBP", "SGD", "AUD", "CAD", "CHF", "KRW", "INR", "BRL",
+    "CZK", "DKK", "HUF", "IDR", "ILS", "ISK", "MXN", "MYR", "NOK", "NZD", "PHP", "PLN", "RON",
+    "SEK", "THB", "TRY", "ZAR",
 ];
+
+/// The `items` schema of `currencies`: one of [`CURRENCY_VALUES`].
+fn currencies_items_schema() -> serde_json::Value {
+    serde_json::json!({"type": "string", "enum": CURRENCY_VALUES})
+}
 
 /// Cache lifetime for answers that can still change: `latest`, and any date
 /// or series touching the last few days (the ECB may not have published yet).
@@ -184,17 +190,26 @@ impl Drop for Gate {
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct FxRateParam {
-    /// Base currency, ISO 4217 code (default "USD"). Rates are the amount of each quote currency worth 1 base unit.
+    /// Base currency, ISO 4217 code. Rates are the amount of each quote currency worth 1 base unit.
+    #[schemars(extend("enum" = CURRENCY_VALUES, "default" = "USD"))]
     pub base: Option<String>,
-    /// Quote currencies as ISO 4217 codes, e.g. ["HKD", "CNY"] (not security symbols like "700.HK"). Omit for all 30 supported currencies. Required with `start`, at most 5. CNH, TWD and crypto are not covered.
+    /// Quote currencies as ISO 4217 codes, e.g. ["HKD", "CNY"] (not security symbols like "700.HK"). Omit for all supported currencies. Required with `start_date`, at most 5. CNH, TWD and crypto are not covered.
     #[serde(alias = "symbols")]
+    #[schemars(extend(
+        "items" = currencies_items_schema(),
+        "maxItems" = CURRENCY_VALUES.len()
+    ))]
     pub currencies: Option<Vec<String>>,
-    /// Historical date (yyyy-mm-dd, from 1999-01-04). Returns the rate published on that day, or the closest prior business day. Mutually exclusive with `start`/`end`.
+    /// Historical date (yyyy-mm-dd, from 1999-01-04). Returns the rate published on that day, or the closest prior business day. Mutually exclusive with `start_date`/`end_date`.
     pub date: Option<String>,
-    /// Time-series start date (yyyy-mm-dd). Returns one entry per business day from `start` to `end`.
-    pub start: Option<String>,
-    /// Time-series end date (yyyy-mm-dd, default: latest). Only valid with `start`; the span may not exceed 366 days.
-    pub end: Option<String>,
+    /// Time-series start date (yyyy-mm-dd). Returns one entry per business day from `start_date` to `end_date`.
+    // Published as `start` before the parameter dictionary.
+    #[serde(alias = "start")]
+    pub start_date: Option<String>,
+    /// Time-series end date (yyyy-mm-dd, default: latest). Only valid with `start_date`; the span may not exceed 366 days.
+    // Published as `end` before the parameter dictionary.
+    #[serde(alias = "end")]
+    pub end_date: Option<String>,
 }
 
 /// What to request from Frankfurter, after validation.
@@ -220,7 +235,7 @@ fn currency_code(raw: &str) -> Result<String, McpError> {
             "invalid currency code '{raw}': expected a 3-letter ISO 4217 code such as USD"
         )));
     }
-    if SUPPORTED_CURRENCIES.contains(&code.as_str()) {
+    if CURRENCY_VALUES.contains(&code.as_str()) {
         return Ok(code);
     }
     let hint = if code == "CNH" {
@@ -230,7 +245,7 @@ fn currency_code(raw: &str) -> Result<String, McpError> {
     };
     Err(invalid(format!(
         "{code} is not covered by ECB reference rates.{hint} Supported: {}",
-        SUPPORTED_CURRENCIES.join(", ")
+        CURRENCY_VALUES.join(", ")
     )))
 }
 
@@ -283,11 +298,11 @@ fn build_query(p: FxRateParam) -> Result<FxQuery, McpError> {
 
     let settled_before = today() - time::Duration::days(SETTLED_AFTER_DAYS);
     let mut settled = false;
-    let path = match (p.date, p.start, p.end) {
+    let path = match (p.date, p.start_date, p.end_date) {
         (Some(_), Some(_), _) | (Some(_), _, Some(_)) => {
-            return Err(invalid("pass either date or start/end, not both"));
+            return Err(invalid("pass either date or start_date/end_date, not both"));
         }
-        (None, None, Some(_)) => return Err(invalid("end requires start")),
+        (None, None, Some(_)) => return Err(invalid("end_date requires start_date")),
         (Some(date), None, None) => {
             let date = parse_date("date", &date)?;
             settled = date < settled_before;
@@ -297,7 +312,7 @@ fn build_query(p: FxRateParam) -> Result<FxQuery, McpError> {
             match &symbols {
                 None => {
                     return Err(invalid(
-                        "currencies is required for a time series (start/end), e.g. [\"HKD\"]",
+                        "currencies is required for a time series (start_date/end_date), e.g. [\"HKD\"]",
                     ));
                 }
                 Some(codes) if codes.len() > MAX_SERIES_CURRENCIES => {
@@ -308,11 +323,11 @@ fn build_query(p: FxRateParam) -> Result<FxQuery, McpError> {
                 }
                 Some(_) => {}
             }
-            let start = parse_date("start", &start)?;
-            let end = end.map(|e| parse_date("end", &e)).transpose()?;
+            let start = parse_date("start_date", &start)?;
+            let end = end.map(|e| parse_date("end_date", &e)).transpose()?;
             let span_end = end.unwrap_or_else(today);
             if span_end < start {
-                return Err(invalid("end must not be earlier than start"));
+                return Err(invalid("end_date must not be earlier than start_date"));
             }
             if (span_end - start).whole_days() > MAX_RANGE_DAYS {
                 return Err(invalid(format!(
@@ -449,6 +464,18 @@ pub async fn fx_rate(p: FxRateParam) -> Result<CallToolResult, McpError> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn fx_rate_accepts_start_and_end_for_the_series_range() {
+        let p: FxRateParam = serde_json::from_value(serde_json::json!({
+            "currencies": ["HKD"],
+            "start": "2024-01-02",
+            "end": "2024-02-01",
+        }))
+        .expect("start/end must still deserialize");
+        assert_eq!(p.start_date.as_deref(), Some("2024-01-02"), "start");
+        assert_eq!(p.end_date.as_deref(), Some("2024-02-01"), "end");
+    }
+
     fn param() -> FxRateParam {
         FxRateParam::default()
     }
@@ -521,8 +548,8 @@ mod tests {
     fn series_paths() {
         let closed = build_query(FxRateParam {
             currencies: strs(&["HKD"]),
-            start: Some("2024-01-02".into()),
-            end: Some("2024-03-01".into()),
+            start_date: Some("2024-01-02".into()),
+            end_date: Some("2024-03-01".into()),
             ..param()
         })
         .unwrap();
@@ -531,7 +558,7 @@ mod tests {
         let today = time::OffsetDateTime::now_utc().date();
         let open = build_query(FxRateParam {
             currencies: strs(&["HKD"]),
-            start: Some((today - time::Duration::days(10)).to_string()),
+            start_date: Some((today - time::Duration::days(10)).to_string()),
             ..param()
         })
         .unwrap();
@@ -543,27 +570,27 @@ mod tests {
         let cases = [
             FxRateParam {
                 date: Some("2024-01-02".into()),
-                start: Some("2024-01-02".into()),
+                start_date: Some("2024-01-02".into()),
                 ..param()
             },
             FxRateParam {
-                end: Some("2024-01-02".into()),
+                end_date: Some("2024-01-02".into()),
                 ..param()
             },
             FxRateParam {
-                start: Some("2024-01-02".into()),
-                ..param()
-            },
-            FxRateParam {
-                currencies: strs(&["HKD"]),
-                start: Some("2024-03-01".into()),
-                end: Some("2024-01-02".into()),
+                start_date: Some("2024-01-02".into()),
                 ..param()
             },
             FxRateParam {
                 currencies: strs(&["HKD"]),
-                start: Some("2022-01-01".into()),
-                end: Some("2024-01-01".into()),
+                start_date: Some("2024-03-01".into()),
+                end_date: Some("2024-01-02".into()),
+                ..param()
+            },
+            FxRateParam {
+                currencies: strs(&["HKD"]),
+                start_date: Some("2022-01-01".into()),
+                end_date: Some("2024-01-01".into()),
                 ..param()
             },
             FxRateParam {
@@ -588,7 +615,7 @@ mod tests {
             "{}",
             err.message
         );
-        assert!(err.message.contains("HKD, HUF"), "{}", err.message);
+        assert!(err.message.contains("USD, HKD, CNY"), "{}", err.message);
 
         let err = build_query(FxRateParam {
             base: Some("cnh".into()),
@@ -633,8 +660,8 @@ mod tests {
     fn caps_currencies_in_a_series() {
         let err = build_query(FxRateParam {
             currencies: strs(&["HKD", "CNY", "JPY", "SGD", "GBP", "AUD"]),
-            start: Some("2024-01-02".into()),
-            end: Some("2024-02-01".into()),
+            start_date: Some("2024-01-02".into()),
+            end_date: Some("2024-02-01".into()),
             ..param()
         })
         .unwrap_err();
@@ -652,11 +679,17 @@ mod tests {
     }
 
     #[test]
-    fn supported_list_is_sorted_and_unique() {
-        assert!(
-            SUPPORTED_CURRENCIES.windows(2).all(|w| w[0] < w[1]),
-            "SUPPORTED_CURRENCIES must stay sorted and free of duplicates"
-        );
+    fn every_advertised_currency_is_accepted_once() {
+        let mut seen = std::collections::HashSet::new();
+        for value in CURRENCY_VALUES {
+            assert!(seen.insert(value), "currency {value} is listed twice");
+            assert_eq!(
+                currency_code(value).expect("advertised currency must be accepted"),
+                *value,
+                "currency {value} must be accepted as is"
+            );
+        }
+        assert_eq!(CURRENCY_VALUES.len(), 30, "the ECB publishes 30 currencies");
     }
 
     #[test]
@@ -688,8 +721,8 @@ mod tests {
             (
                 FxRateParam {
                     currencies: strs(&["HKD"]),
-                    start: Some("2024-01-02".into()),
-                    end: Some("2024-02-01".into()),
+                    start_date: Some("2024-01-02".into()),
+                    end_date: Some("2024-02-01".into()),
                     ..param()
                 },
                 true,
@@ -697,8 +730,8 @@ mod tests {
             (
                 FxRateParam {
                     currencies: strs(&["HKD"]),
-                    start: Some((today() - time::Duration::days(20)).to_string()),
-                    end: Some(recent),
+                    start_date: Some((today() - time::Duration::days(20)).to_string()),
+                    end_date: Some(recent),
                     ..param()
                 },
                 false,

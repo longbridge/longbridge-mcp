@@ -17,7 +17,8 @@ use rmcp::serde::Deserialize;
 use crate::error::Error;
 use crate::tools::support::confirm::{Confirmer, Decision};
 use crate::tools::support::dry_run;
-use crate::tools::{tool_json, tool_result};
+use crate::tools::support::tolerant::tolerant_option_string;
+use crate::tools::tool_json;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GridSymbolParam {
@@ -34,16 +35,19 @@ pub struct GridListParam {
     /// Page number (default 1).
     pub page: Option<i32>,
     /// Records per page (default 20).
+    #[schemars(range(min = 1, max = 1000))]
     pub limit: Option<i32>,
     /// Sort field (e.g. "created_at").
     pub sort_by: Option<String>,
-    /// Sort order ("asc" / "desc").
+    /// Sort order.
+    #[schemars(extend("enum" = SORT_ORDER_VALUES))]
     pub sort_order: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GridIdsParam {
     /// Grid order IDs to fetch, e.g. ["123", "456"].
+    #[schemars(extend("maxItems" = 500))]
     pub order_ids: Vec<String>,
 }
 
@@ -54,6 +58,7 @@ pub struct GridDetailParam {
     /// History cursor for paging the embedded trigger history.
     pub history_id: Option<String>,
     /// Page size for the embedded sub-order / history lists.
+    #[schemars(range(min = 1, max = 1000))]
     pub limit: Option<i32>,
 }
 
@@ -64,6 +69,7 @@ pub struct GridTriggerHistoryParam {
     /// Page number (default 1).
     pub page: Option<i32>,
     /// Records per page (default 20).
+    #[schemars(range(min = 1, max = 1000))]
     pub limit: Option<i32>,
 }
 
@@ -159,7 +165,8 @@ pub async fn grid_trigger_history(
 }
 
 /// Full grid trading rule — passed through to submit / replace verbatim.
-/// Prices and quantities are decimal strings; enum-like fields are raw ints.
+/// Prices and quantities are decimal strings; enum-like fields take a name
+/// from their `enum` (or, as before, the upstream integer code).
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct GridRuleParam {
     /// Base price the grid is anchored to (decimal string).
@@ -168,30 +175,40 @@ pub struct GridRuleParam {
     pub upper_limit_price: Option<String>,
     /// Lower price bound (decimal string).
     pub lower_limit_price: Option<String>,
-    /// Trigger price type: 1 = spread (absolute), 2 = percent.
-    pub trigger_price_type: Option<i32>,
-    /// Upward trigger spread, absolute (decimal string; use with type 1).
+    /// How a grid level triggers: by an absolute price `spread` or by a
+    /// `percent`.
+    #[serde(default, deserialize_with = "tolerant_option_string")]
+    #[schemars(extend("enum" = TRIGGER_PRICE_TYPE_VALUES))]
+    pub trigger_price_type: Option<String>,
+    /// Upward trigger spread, absolute (decimal string; use with `spread`).
     pub trigger_spread_up: Option<String>,
-    /// Downward trigger spread, absolute (decimal string; use with type 1).
+    /// Downward trigger spread, absolute (decimal string; use with `spread`).
     pub trigger_spread_down: Option<String>,
-    /// Upward trigger percent (decimal string; use with type 2).
+    /// Upward trigger percent (decimal string; use with `percent`).
     pub trigger_percent_up: Option<String>,
-    /// Downward trigger percent (decimal string; use with type 2).
+    /// Downward trigger percent (decimal string; use with `percent`).
     pub trigger_percent_down: Option<String>,
     /// Whether one grid level may trigger multiple times.
     pub multiple_trigger: Option<bool>,
-    /// Time in force: 0 = Day, 1 = GTC, 6 = GTD.
-    pub time_in_force: Option<i32>,
+    /// Time in force: `GTD` runs until `expire_time`.
+    #[serde(default, deserialize_with = "tolerant_option_string")]
+    #[schemars(extend("enum" = TIME_IN_FORCE_VALUES))]
+    pub time_in_force: Option<String>,
     /// Quantity handled when the upper bound is reached (decimal string).
     pub upper_limit_quantity: Option<String>,
     /// Quantity handled when the lower bound is reached (decimal string).
     pub lower_limit_quantity: Option<String>,
     /// Expiry time in unix seconds (use with GTD).
     pub expire_time: Option<i64>,
-    /// Action at upper bound: 1 = ignore (keep running), 2 = close at last price.
-    pub upper_limit_event: Option<i32>,
-    /// Action at lower bound: 1 = ignore (keep running), 2 = close at last price.
-    pub lower_limit_event: Option<i32>,
+    /// Action at the upper bound: `ignore` keeps the grid running,
+    /// `close_at_last` closes the position at the last price.
+    #[serde(default, deserialize_with = "tolerant_option_string")]
+    #[schemars(extend("enum" = LIMIT_EVENT_VALUES))]
+    pub upper_limit_event: Option<String>,
+    /// Action at the lower bound, as `upper_limit_event`.
+    #[serde(default, deserialize_with = "tolerant_option_string")]
+    #[schemars(extend("enum" = LIMIT_EVENT_VALUES))]
+    pub lower_limit_event: Option<String>,
     /// Sell-side order-book depth (-5..5; 0 = use grid_order_type_up).
     pub trigger_sell_depth: Option<i32>,
     /// Buy-side order-book depth (-5..5; 0 = use grid_order_type_down).
@@ -202,9 +219,11 @@ pub struct GridRuleParam {
     pub support_shortsell: Option<bool>,
     /// Regular-trading-hours flag: 0 / 1 / 2.
     pub rth: Option<i32>,
-    /// Sell-side order type when depth is 0: GMO / GLO / GTG.
+    /// Sell-side order type when depth is 0.
+    #[schemars(extend("enum" = GRID_ORDER_TYPE_VALUES))]
     pub grid_order_type_up: Option<String>,
-    /// Buy-side order type when depth is 0: GMO / GLO / GTG.
+    /// Buy-side order type when depth is 0.
+    #[schemars(extend("enum" = GRID_ORDER_TYPE_VALUES))]
     pub grid_order_type_down: Option<String>,
 }
 
@@ -283,18 +302,58 @@ fn parse_decimal(field: &str, value: &Option<String>) -> Result<Option<Decimal>,
     }
 }
 
-/// Validate an enum-like integer code against its allowed set before it is
-/// mapped into an SDK enum. Under the SDK's `num_enum` `catch_all`, an
+/// `grid_list` sort orders.
+pub const SORT_ORDER_VALUES: &[&str] = &["desc", "asc"];
+
+/// `trigger_price_type` names and their upstream codes.
+const TRIGGER_PRICE_TYPES: &[(&str, i32)] = &[("spread", 1), ("percent", 2)];
+
+/// `time_in_force` names and their upstream codes.
+const TIME_IN_FORCES: &[(&str, i32)] = &[("Day", 0), ("GTC", 1), ("GTD", 6)];
+
+/// `upper_limit_event` / `lower_limit_event` names and their upstream codes.
+const LIMIT_EVENTS: &[(&str, i32)] = &[("ignore", 1), ("close_at_last", 2)];
+
+/// The published `enum` of `trigger_price_type`.
+pub const TRIGGER_PRICE_TYPE_VALUES: &[&str] = &["spread", "percent"];
+
+/// The published `enum` of `time_in_force`.
+pub const TIME_IN_FORCE_VALUES: &[&str] = &["Day", "GTC", "GTD"];
+
+/// The published `enum` of the boundary events.
+pub const LIMIT_EVENT_VALUES: &[&str] = &["ignore", "close_at_last"];
+
+/// Order types a grid level is placed as when its depth is 0. Sent unchanged.
+pub const GRID_ORDER_TYPE_VALUES: &[&str] = &["GLO", "GMO", "GTG"];
+
+/// The upstream integer code of an enum-like grid field, from one of its
+/// names (any case) or, as earlier versions took it, the code itself.
+///
+/// Only listed codes pass: under the SDK's `num_enum` `catch_all`, an
 /// out-of-range code maps to `Unknown(i32)` and serializes verbatim to the
 /// trading gateway — so reject it here rather than ship an unvalidated code.
-fn checked_code(field: &str, value: Option<i32>, allowed: &[i32]) -> Result<Option<i32>, McpError> {
-    match value {
-        Some(v) if !allowed.contains(&v) => Err(McpError::invalid_params(
-            format!("invalid {field}: {v} (allowed: {allowed:?})"),
-            None,
-        )),
-        other => Ok(other),
-    }
+fn grid_code(
+    field: &str,
+    value: Option<&str>,
+    choices: &[(&str, i32)],
+) -> Result<Option<i32>, McpError> {
+    let Some(value) = value.map(str::trim) else {
+        return Ok(None);
+    };
+    choices
+        .iter()
+        .find(|(name, code)| name.eq_ignore_ascii_case(value) || code.to_string() == value)
+        .map(|(_, code)| Some(*code))
+        .ok_or_else(|| {
+            let names: Vec<&str> = choices.iter().map(|(name, _)| *name).collect();
+            McpError::invalid_params(
+                format!(
+                    "invalid {field}: {value} (expected one of: {})",
+                    names.join(", ")
+                ),
+                None,
+            )
+        })
 }
 
 fn build_rule(p: GridRuleParam) -> Result<GridTradeRule, McpError> {
@@ -302,22 +361,34 @@ fn build_rule(p: GridRuleParam) -> Result<GridTradeRule, McpError> {
         submitted_base_price: parse_decimal("submitted_base_price", &p.submitted_base_price)?,
         upper_limit_price: parse_decimal("upper_limit_price", &p.upper_limit_price)?,
         lower_limit_price: parse_decimal("lower_limit_price", &p.lower_limit_price)?,
-        trigger_price_type: checked_code("trigger_price_type", p.trigger_price_type, &[1, 2])?
-            .map(TriggerPriceType::from),
+        trigger_price_type: grid_code(
+            "trigger_price_type",
+            p.trigger_price_type.as_deref(),
+            TRIGGER_PRICE_TYPES,
+        )?
+        .map(TriggerPriceType::from),
         trigger_spread_up: parse_decimal("trigger_spread_up", &p.trigger_spread_up)?,
         trigger_spread_down: parse_decimal("trigger_spread_down", &p.trigger_spread_down)?,
         trigger_percent_up: parse_decimal("trigger_percent_up", &p.trigger_percent_up)?,
         trigger_percent_down: parse_decimal("trigger_percent_down", &p.trigger_percent_down)?,
         multiple_trigger: p.multiple_trigger,
-        time_in_force: checked_code("time_in_force", p.time_in_force, &[0, 1, 6])?
+        time_in_force: grid_code("time_in_force", p.time_in_force.as_deref(), TIME_IN_FORCES)?
             .map(GridTimeInForce::from),
         upper_limit_quantity: parse_decimal("upper_limit_quantity", &p.upper_limit_quantity)?,
         lower_limit_quantity: parse_decimal("lower_limit_quantity", &p.lower_limit_quantity)?,
         expire_time: p.expire_time,
-        upper_limit_event: checked_code("upper_limit_event", p.upper_limit_event, &[1, 2])?
-            .map(GridLimitEvent::from),
-        lower_limit_event: checked_code("lower_limit_event", p.lower_limit_event, &[1, 2])?
-            .map(GridLimitEvent::from),
+        upper_limit_event: grid_code(
+            "upper_limit_event",
+            p.upper_limit_event.as_deref(),
+            LIMIT_EVENTS,
+        )?
+        .map(GridLimitEvent::from),
+        lower_limit_event: grid_code(
+            "lower_limit_event",
+            p.lower_limit_event.as_deref(),
+            LIMIT_EVENTS,
+        )?
+        .map(GridLimitEvent::from),
         trigger_sell_depth: p.trigger_sell_depth,
         trigger_buy_depth: p.trigger_buy_depth,
         trigger_quantity: parse_decimal("trigger_quantity", &p.trigger_quantity)?,
@@ -373,6 +444,17 @@ pub async fn grid_submit(
     }))
 }
 
+/// The executed result of an action on an existing grid order, the same
+/// envelope as its dry run (`dry_run` tells them apart); validates against
+/// `output::grid::GridActionResult`.
+fn action_result(order_id: &str, status: &str) -> Result<CallToolResult, McpError> {
+    tool_json(&serde_json::json!({
+        "dry_run": false,
+        "order_id": order_id,
+        "status": status,
+    }))
+}
+
 pub async fn grid_replace(
     mctx: &crate::tools::McpContext,
     confirm: &Confirmer,
@@ -397,7 +479,7 @@ pub async fn grid_replace(
     }
     let ctx = GridContext::new(mctx.create_config());
     ctx.replace(opts).await.map_err(Error::longbridge)?;
-    Ok(tool_result("grid order replaced".to_string()))
+    action_result(&p.order_id, "replaced")
 }
 
 pub async fn grid_cancel(
@@ -419,8 +501,10 @@ pub async fn grid_cancel(
         return Ok(r);
     }
     let ctx = GridContext::new(mctx.create_config());
-    ctx.cancel(p.order_id).await.map_err(Error::longbridge)?;
-    Ok(tool_result("grid order cancelled".to_string()))
+    ctx.cancel(p.order_id.clone())
+        .await
+        .map_err(Error::longbridge)?;
+    action_result(&p.order_id, "cancelled")
 }
 
 pub async fn grid_suspend(
@@ -442,8 +526,10 @@ pub async fn grid_suspend(
         return Ok(r);
     }
     let ctx = GridContext::new(mctx.create_config());
-    ctx.suspend(p.order_id).await.map_err(Error::longbridge)?;
-    Ok(tool_result("grid order suspended".to_string()))
+    ctx.suspend(p.order_id.clone())
+        .await
+        .map_err(Error::longbridge)?;
+    action_result(&p.order_id, "suspended")
 }
 
 pub async fn grid_restart(
@@ -465,12 +551,91 @@ pub async fn grid_restart(
         return Ok(r);
     }
     let ctx = GridContext::new(mctx.create_config());
-    ctx.restart(p.order_id).await.map_err(Error::longbridge)?;
-    Ok(tool_result("grid order restarted".to_string()))
+    ctx.restart(p.order_id.clone())
+        .await
+        .map_err(Error::longbridge)?;
+    action_result(&p.order_id, "restarted")
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn names(choices: &[(&str, i32)]) -> Vec<String> {
+        choices
+            .iter()
+            .map(|(name, _)| (*name).to_string())
+            .collect()
+    }
+
+    /// The published names are exactly the mapped ones, each maps to its SDK
+    /// variant, and the integer codes earlier versions took still work.
+    #[test]
+    fn every_advertised_grid_code_maps_and_old_codes_still_work() {
+        assert_eq!(names(TRIGGER_PRICE_TYPES), TRIGGER_PRICE_TYPE_VALUES);
+        assert_eq!(names(TIME_IN_FORCES), TIME_IN_FORCE_VALUES);
+        assert_eq!(names(LIMIT_EVENTS), LIMIT_EVENT_VALUES);
+
+        let code = |field: &str, value: &str, choices: &[(&str, i32)]| {
+            grid_code(field, Some(value), choices)
+                .unwrap_or_else(|e| panic!("{field} {value} must map: {}", e.message))
+                .expect("a present value must map to a code")
+        };
+        assert_eq!(
+            TriggerPriceType::from(code("trigger_price_type", "spread", TRIGGER_PRICE_TYPES)),
+            TriggerPriceType::Spread,
+            "spread must map to the SDK's Spread"
+        );
+        assert_eq!(
+            TriggerPriceType::from(code("trigger_price_type", "percent", TRIGGER_PRICE_TYPES)),
+            TriggerPriceType::Percent,
+            "percent must map to the SDK's Percent"
+        );
+        for (name, variant) in [
+            ("Day", GridTimeInForce::Day),
+            ("GTC", GridTimeInForce::GoodTilCanceled),
+            ("GTD", GridTimeInForce::GoodTilDate),
+        ] {
+            assert_eq!(
+                GridTimeInForce::from(code("time_in_force", name, TIME_IN_FORCES)),
+                variant,
+                "time_in_force {name} must map to its SDK variant"
+            );
+        }
+        for (name, variant) in [
+            ("ignore", GridLimitEvent::Ignore),
+            ("close_at_last", GridLimitEvent::CloseAtLast),
+        ] {
+            assert_eq!(
+                GridLimitEvent::from(code("upper_limit_event", name, LIMIT_EVENTS)),
+                variant,
+                "limit event {name} must map to its SDK variant"
+            );
+        }
+
+        // Old integer codes (as numbers or numeric strings) and other cases.
+        let rule: GridRuleParam = serde_json::from_value(serde_json::json!({
+            "trigger_price_type": 2,
+            "time_in_force": "6",
+            "upper_limit_event": 1,
+            "lower_limit_event": "CLOSE_AT_LAST",
+        }))
+        .expect("integer codes must still deserialize");
+        let rule = build_rule(rule).expect("integer codes must still be accepted");
+        assert_eq!(rule.trigger_price_type, Some(TriggerPriceType::Percent));
+        assert_eq!(rule.time_in_force, Some(GridTimeInForce::GoodTilDate));
+        assert_eq!(rule.upper_limit_event, Some(GridLimitEvent::Ignore));
+        assert_eq!(rule.lower_limit_event, Some(GridLimitEvent::CloseAtLast));
+
+        let unknown = grid_code("time_in_force", Some("3"), TIME_IN_FORCES)
+            .expect_err("an unlisted code must be rejected");
+        assert!(
+            unknown.message.contains("Day, GTC, GTD"),
+            "the error must list the names: {}",
+            unknown.message
+        );
+    }
+
     #[test]
     fn grid_context_type_is_reachable() {
         // Compile-time proof the PR-branch SDK exposes the grid module.
