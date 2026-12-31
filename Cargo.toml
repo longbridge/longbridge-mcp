@@ -4,8 +4,8 @@ version = "0.23.2"
 edition = "2024"
 
 [dependencies]
-longbridge = "5.8"
-longbridge-proto = "5.8"
+longbridge = { git = "https://github.com/longbridge/openapi.git", rev = "1309a1e3c462409569c912bb50521ea800c6e708" }
+longbridge-proto = { git = "https://github.com/longbridge/openapi.git", rev = "1309a1e3c462409569c912bb50521ea800c6e708" }
 rust_decimal = "1"
 rmcp = { version = "3.11", features = [
     "skills-fs",

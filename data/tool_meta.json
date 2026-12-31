@@ -191,6 +191,10 @@
     "domain": "trade_query",
     "risk_tier": "R2"
   },
+  "estimate_multileg_available_quantity": {
+    "domain": "trade_query",
+    "risk_tier": "R2"
+  },
   "etf_docs": {
     "domain": "fundamentals",
     "risk_tier": "R0"

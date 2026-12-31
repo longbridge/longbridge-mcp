@@ -98,6 +98,24 @@ pub struct EstimateMaxQtyResponse {
     pub margin_max_qty: String,
 }
 
+/// Returned by `estimate_multileg_available_quantity`.
+///
+/// Every value is a `Decimal` upstream and becomes a string after the
+/// `to_tool_json` serializer pipeline.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct EstimateMultiLegQtyResponse {
+    /// Most combinations the account can open.
+    pub max_open_qty: String,
+    /// Funds per combination: net debit at market for debit combinations,
+    /// margin requirement for credit or short combinations.
+    pub unit_margin: String,
+    /// Initial-margin change for `submitted_quantity` combinations (0 for
+    /// debit combinations, which consume cash instead).
+    pub initial_margin_change: String,
+    /// Maintenance-margin change for `submitted_quantity` combinations.
+    pub maintenance_margin_change: String,
+}
+
 /// Returned by `margin_ratio`.
 ///
 /// Decimals are stringified by `to_tool_json`.
